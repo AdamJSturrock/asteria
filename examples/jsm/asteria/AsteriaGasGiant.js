@@ -714,7 +714,7 @@ export function ringProfile( planet ) {
 	const random = stream( planet.seed ^ 0x2b7e1516 ), salt = planet.seed ^ 0x19e3 | 0;
 	// Depths are relative to the densest ring.
 	const sheets = [], gaps = [];
-	const sheet = ( from, to, depth, rough = 0.4, bright = 0.8, warm = 0.4, dust = 0.05, soft = 0.002 ) => sheets.push( { from, to, depth, rough, bright, warm, dust, soft } );
+	const sheet = ( from, to, depth, rough = 0.4, bright = 0.8, warm = 0.4, dust = 0.09, soft = 0.002 ) => sheets.push( { from, to, depth, rough, bright, warm, dust, soft } );
 	let full = - Math.log( 1 - 0.97 * clamp( planet.ringOpacity ?? 0.8, 0.01, 0.98 ) );
 	if ( planet.name === 'Saturn' ) {
 
@@ -722,10 +722,10 @@ export function ringProfile( planet ) {
 		full = 2.1;
 		sheet( 1.11, 1.235, 0.006, 0.5, 0.5, 0.5, 0.6, 0.02 );
 		sheet( 1.239, 1.527, 0.055, 0.75, 0.42, 0.62, 0.08 );
-		sheet( 1.527, 1.66, 0.55, 0.65, 0.82, 0.62 );
-		sheet( 1.66, 1.95, 1, 0.42, 0.95, 0.5 );
+		sheet( 1.527, 1.66, 0.5, 0.7, 0.72, 0.72 );
+		sheet( 1.66, 1.95, 1, 0.5, 0.96, 0.6 );
 		sheet( 1.95, 2.027, 0.06, 0.8, 0.5, 0.4, 0.1 );
-		sheet( 2.027, 2.269, 0.27, 0.2, 0.76, 0.36 );
+		sheet( 2.027, 2.269, 0.27, 0.22, 0.66, 0.42 );
 		sheet( 2.322, 2.33, 0.05, 0.6, 0.6, 0.3, 0.8, 0.003 );
 		gaps.push( [ 1.452, 0.0035 ], [ 1.5, 0.002 ], [ 1.953, 0.004 ], [ 1.99, 0.002 ], [ 2.214, 0.0028 ], [ 2.265, 0.0012 ] );
 
@@ -807,7 +807,7 @@ export function ringProfile( planet ) {
 
 				const d = s.depth * exp( 1.5 * s.rough * waves ) * smooth( r, s.from - s.soft, s.from + s.soft ) * ( 1 - smooth( r, s.to - s.soft, s.to + s.soft ) );
 				depth += d;
-				bright += d * s.bright * ( 1 + 0.22 * waves * s.rough );
+				bright += d * s.bright * clamp( 1 + 0.42 * waves * ( 0.3 + s.rough ), 0.3, 1.4 );
 				warm += d * clamp( s.warm + 0.16 * waves );
 				dust += d * s.dust;
 				weight += d;

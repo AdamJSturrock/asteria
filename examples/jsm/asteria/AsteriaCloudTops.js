@@ -406,7 +406,7 @@ fn giantRingShade(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, l
 	let at = (radial-${ RING_INNER })/${ RING_OUTER - RING_INNER };
 	let block = textureSampleLevel(rings,ringsSampler,vec2f(at,0.5),log2(max(1.0,blur*${ ( RING_SAMPLES / ( RING_OUTER - RING_INNER ) ).toFixed( 1 ) }))).r;
 	let inside = smoothstep(0.0,0.004,plane)*step(0.0,at)*step(at,1.0);
-	return 1.0-inside*(1.0-pow(max(0.0,1.0-block),min(1.0/sine,14.0)));
+	return 1.0-0.94*inside*(1.0-pow(max(0.0,1.0-block),min(1.0/sine,14.0)));
 }
 ` );
 
@@ -446,7 +446,7 @@ fn giantRing(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, eye: v
 	let color = mix(vec3f(0.93,0.96,1.0),vec3f(0.95,0.72,0.5),here.b)*(0.18+0.82*here.g);
 	// The edge of the planet's shadow is sunset light bent through its air.
 	let rim = mix(vec3f(1.0,0.45,0.2),vec3f(1.0),smoothstep(0.0,1.0,day));
-	var light1 = color*bounce*(ice*(1.0-here.a)+0.55*dust*here.a)*5.4;
+	var light1 = color*bounce*(ice*(1.0-here.a)+1.1*dust*here.a)*6.6;
 	// Light off the planet keeps the dark side of the rings from going black.
 	let shine = 0.05*max(0.0,0.4+dot(normalize(p),light))/(radial*radial);
 	light1 = light1*sunlight*day*rim+color*body*sunlight*shine*cover;

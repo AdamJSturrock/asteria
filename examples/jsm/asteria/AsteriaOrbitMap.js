@@ -152,7 +152,7 @@ export function createOrbitMap( button, visit ) {
 		for ( let i = 0; i < entries.length; i ++ ) {
 
 			const entry = entries[ i ];
-			const { x, z } = system.bodies[ i ].mesh.position;
+			const { x, z } = system.bodies[ i ].plane ?? system.bodies[ i ].mesh.position;
 			const angle = Math.round( Math.atan2( z, x ) * 1000 );
 			if ( angle !== entry.angle ) {
 

@@ -48,7 +48,7 @@ fn keplerPosition( shape: vec4<f32>, motion: vec4<f32>, days: f32 ) -> vec3<f32>
 
 // Add light without painting coverage into the orbital pass's alpha, which
 // decides how much of the star field shows behind it.
-function addLight( material ) {
+export function addLight( material ) {
 
 	material.transparent = true;
 	material.depthWrite = false;

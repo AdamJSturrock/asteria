@@ -27,10 +27,12 @@ Every planet is made of real elements. Open **Elements** to see its core, air an
 
 Asteroid belts and comets are made of the same elements. Belts form where a giant planet's resonances kept rock from gathering into a planet: the Sun's main belt runs from Jupiter's 4:1 resonance to its 2:1, with the Kirkwood gaps in between. Trojans share a giant's orbit, and ice belts lie beyond the last planet. Each asteroid takes the colour of its rock: pale enstatite, tan stone, dark carbonaceous rock, metal, basalt or reddened ice. A comet wakes as it nears its star. Its head and tails glow by what it froze from: green diatomic carbon, violet cyanogen, blue carbon monoxide ions, orange water ions and yellow sodium. Choose a belt or comet in the system bar to see what it is made of.
 
+Every star system moves through its galaxy, and its plane faces its own way. The Sun's is tilted 60° to the Milky Way, as it is in the sky. Zoom out from a system and its orbits open into the paths it leaves behind: each planet winds a corkscrew around its star's wake. **Motion through galaxy** in **Galaxy settings** sets the pace. *Stylised* slows the star until the loops are easy to follow. *Realistic* uses its true speed, about 250 km/s for the Sun, so the outer planets' paths run almost straight. *Off* keeps the closed orbits.
+
 ## Build and test
 
 - `npm run build` prepares a static site in `dist/`. Serve it over HTTPS or on localhost. Run `npm start` to preview a build.
-- `npm test` checks terrain, rivers, planet composition, asteroid belts and comets, plants, orbital motion, photometry, weather and resource disposal.
+- `npm test` checks terrain, rivers, planet composition, asteroid belts and comets, plants, orbital motion, galactic motion, photometry, weather and resource disposal.
 - `npm run test:flight` builds and flies a regression route in Chrome. It needs a WebGPU-capable machine. Set `CHROME_BIN` to use a specific Chrome executable.
 
 The entry point is [webgpu_lights_galaxy.html](examples/webgpu_lights_galaxy.html). The [Asteria modules](examples/jsm/asteria/) contain the ship, surface flight, oceans, atmosphere, vegetation and orbital systems.

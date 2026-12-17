@@ -728,6 +728,9 @@
 				<label for="gs-light">Distant galaxies
 					<select id="gs-light"><option value="styled">Stylised</option><option value="real">Realistic</option></select>
 				</label>
+				<label for="gs-motion" title="Zoom out from a star system to see the paths its planets trace as it moves through the galaxy">Motion through galaxy
+					<select id="gs-motion"><option value="styled">Stylised</option><option value="real">Realistic</option><option value="off">Off</option></select>
+				</label>
 				<label for="gs-detailedDust">Detailed dust<input type="checkbox" id="gs-detailedDust"></label>
 				<label for="gs-infrared">Near-infrared vision<input type="checkbox" id="gs-infrared"></label>
 				<div id="gs-structure">
@@ -813,6 +816,8 @@
 			import { createAssay } from 'three/addons/asteria/AsteriaAssay.js';
 			import { smallBodiesFor } from 'three/addons/asteria/AsteriaSmallBodies.js';
 			import { createSmallBodies } from 'three/addons/asteria/AsteriaBelts.js';
+			import { MOTION_MODES, driftRandom, driftScale, flatSpeed, galacticVelocity, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
+			import { createTrails } from 'three/addons/asteria/AsteriaTrails.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
 			import { TODAY, END, ageToTrack, emissionAt, eventHorizonAt, expansionAt, fadingAt, hubbleRadiusAt, stellarFraction, trackToAge } from 'three/addons/asteria/AsteriaCosmos.js';
 			import { createHorizons } from 'three/addons/asteria/AsteriaHorizon.js';
@@ -7321,6 +7326,8 @@
 			}
 
 			const planetInverse = new THREE.Quaternion();
+			const spinAngles = new THREE.Euler();
+			const planeLight = new THREE.Vector3();
 
 			function orbitalFamily( star, planets ) {
 
@@ -7488,6 +7495,10 @@
 
 				}
 
+				// The system's plane faces its own way in the galaxy. Sol's is the
+				// real ecliptic, tilted 60° to the disc.
+				const motion = systemMotion( star );
+				const flat = new THREE.Quaternion().setFromAxisAngle( new THREE.Vector3( 1, 0, 0 ), half * 0.5 );
 				const orbitLine = new THREE.LineBasicMaterial( { color: 0x88accb, transparent: true, depthWrite: false } );
 
 				const strip = el( 'system-strip' );
@@ -7573,7 +7584,7 @@
 
 					const samples = new THREE.EllipseCurve( 0, 0, d, d ).getPoints( 192 );
 					const path = new THREE.Line( new THREE.BufferGeometry().setFromPoints( samples ), orbitLine );
-					path.rotation.x = half * 0.5;
+					path.quaternion.copy( motion.quaternion ).multiply( flat );
 
 					group.add( mesh, path );
 					const button = document.createElement( 'button' );
@@ -7584,7 +7595,7 @@
 					strip.append( button );
 					const body = {
 						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
-						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296,
+						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296, axial: mesh.rotation.z, plane: new THREE.Vector3(),
 						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance
 					};
 					addMoons( group, body, starlight );
@@ -7595,7 +7606,19 @@
 				const small = createSmallBodies( smallBodiesFor( star, planets, { mass: Math.max( 0.01, star.mass ) + ( binary?.secondary ?? 0 ), separation: binary?.separation ?? 0 } ), {
 					focal, luminosity, sunColour: irradiance, quality: matchMedia( '(pointer: coarse)' ).matches || innerWidth < 800 ? 0.5 : 1
 				} );
+				small.group.quaternion.copy( motion.quaternion );
 				group.add( small.group );
+				// The paths the stars and planets trace as the system moves.
+				const trails = createTrails( [
+					...( binary ? [
+						{ name: star.name + ' A', d: - binary.primaryD, rate: binary.rate, phase: 0.7, colour: sun, star: true },
+						{ name: star.name + ' B', d: binary.secondaryD, rate: binary.rate, phase: 0.7, colour: suns[ 1 ].tint, star: true }
+					] : [ { name: star.name, d: 0, rate: 0, phase: 0, colour: sun, star: true } ] ),
+					...planets.map( ( planet, i ) => ( {
+						name: planet.name, d: model.bodies[ i ].d, rate: model.bodies[ i ].rate, phase: planet.seed * turn / 4294967296, colour: planet.color
+					} ) )
+				] );
+				group.add( trails.group );
 				small.belts.forEach( ( belt, i ) => {
 
 					const button = document.createElement( 'button' );
@@ -7623,12 +7646,84 @@
 				orbitalScene.add( group );
 				const system = {
 					group, star, center, sunMesh, corona, binary, suns, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback, small,
-					au, radius, outerRadius, selected: - 1, moon: - 1, focus: new THREE.Vector3(), origin: new THREE.Vector3(), anchored: false, weight: 0
+					au, radius, outerRadius, selected: - 1, moon: - 1, focus: new THREE.Vector3(), origin: new THREE.Vector3(), anchored: false, weight: 0,
+					motion, trails, drift: null, driftVelocity: new THREE.Vector3()
 				};
 				system.photometry = createPhotometry( system );
+				configureTrails( system );
 				return system;
 
 			}
+
+			// Galactic axes at a point in the disc: U toward the centre, V along the
+			// rotation and W = U × V, galactic north.
+			const discNormal = new THREE.Vector3( 0, 1, 0 );
+			function galacticAxes( point ) {
+
+				const u = new THREE.Vector3( - point.x, 0, - point.z );
+				if ( u.lengthSq() < 1e-12 ) u.set( 1, 0, 0 );
+				u.normalize();
+				const v = new THREE.Vector3( - u.z, 0, u.x ).multiplyScalar( handedness.value );
+				return [ u, v, new THREE.Vector3().crossVectors( u, v ) ];
+
+			}
+
+			const galactic = ( axes, [ a, b, c ] ) => axes[ 0 ].clone().multiplyScalar( a ).addScaledVector( axes[ 1 ], b ).addScaledVector( axes[ 2 ], c );
+
+			// A system's plane stays fixed in space while its star goes round the
+			// galaxy, so it is laid out once, from where the star was when the clock
+			// started. The star's velocity turns with it.
+			function systemMotion( star ) {
+
+				const random = driftRandom( star.key );
+				const sol = star.name === 'Sol';
+				const r = orbitRadius( pick.id );
+				const start = pick.position.clone().applyAxisAngle( discNormal, orbitAngle( 0, r ) - orbitAngle( pick.time, r ) );
+				const plane = systemPlane( sol, random );
+				const axes = galacticAxes( start );
+				const x = galactic( axes, plane.x ), y = galactic( axes, plane.y ), z = galactic( axes, plane.z );
+				const orientation = new THREE.Matrix3().set( x.x, y.x, z.x, x.y, y.y, z.y, x.z, y.z, z.z );
+				const quaternion = new THREE.Quaternion().setFromRotationMatrix( new THREE.Matrix4().makeBasis( x, y, z ) );
+				const sector = colours[ pick.id * 4 + 2 ];
+				const part = shapeType.value === 1 ? 'elliptical' : shapeType.value === 2 ? 'irregular' : sector === - 2 ? 'bulge' : sector === - 1 ? 'halo' : 'disc';
+				const velocity = galacticVelocity( { sol, radius: r, edge: 108, part, speed: flatSpeed( physical( currentGalaxy ).population, 400e9 ), random } );
+				return { orientation, quaternion, inverse: quaternion.clone().invert(), velocity, speed: Math.hypot( ...velocity ) };
+
+			}
+
+			// Lay out the paths for the chosen motion. The galaxy clock stands
+			// still while a system is in view, so the direction of travel is set here.
+			function configureTrails( system ) {
+
+				const orbits = system.bodies.map( body => ( { d: body.d, period: turn / body.rate } ) ).sort( ( a, b ) => a.d - b.d );
+				const drift = system.drift = driftScale( galacticMotion, system.motion.speed, orbits, system.outerRadius );
+				const heading = galactic( galacticAxes( targetPoint() ), system.motion.velocity );
+				system.driftVelocity.copy( heading ).setLength( drift.speed );
+				if ( drift.span > 0 ) system.trails.configure( drift.span );
+				else system.trails.view( 0 );
+
+			}
+
+			// How fast a system seems to move through its galaxy when its paths
+			// are drawn. Realistic stretches them out at the true speed.
+			const motionChoice = preference( 'asteria.motion.v1', 'styled' );
+			let galacticMotion = '';
+
+			function setGalacticMotion( value, save = true ) {
+
+				galacticMotion = MOTION_MODES.includes( value ) ? value : 'styled';
+				el( 'gs-motion' ).value = galacticMotion;
+				if ( galacticMotion === 'styled' ) query.delete( 'motion' );
+				else query.set( 'motion', galacticMotion );
+				el( 'gs-link' ).hidden = true;
+				if ( save ) motionChoice.save( galacticMotion );
+				if ( planetary ) configureTrails( planetary );
+
+			}
+
+			setGalacticMotion( query.get( 'motion' ) ?? motionChoice.value, false );
+			el( 'gs-motion' ).onchange = event => setGalacticMotion( event.target.value );
+			el( 'gs-reset' ).addEventListener( 'click', () => setGalacticMotion( 'styled' ) );
 
 			// Keep the piloted destination when its meshes are unloaded en route
 			// to the web. Only the same picked star can resume this flight.
@@ -7641,6 +7736,7 @@
 				if ( planetary.anchored ) rebaseSystem( false );
 				orbitMap.close();
 				planetary.small.dispose();
+				planetary.trails.dispose();
 				orbitalScene.remove( group );
 				sunMesh.geometry.dispose();
 				orbitLine.dispose();
@@ -7691,7 +7787,8 @@
 				el( 'system-name' ).textContent = planet ? planet.name : star.name;
 				el( 'system-stats' ).textContent = planet ?
 					planet.kind + ' · ' + precision.format( planet.radius ) + ' R⊕ · ' + precision.format( planet.orbit ) + ' AU · ' + precision.format( planet.period ) + ' days · ' + precision.format( planet.gravity ) + ' g · ≈' + Math.round( planet.temperature ) + ' K equilibrium' + ( planet.name === 'Earth' ? ' · NASA Earth Observatory' : '' ) :
-					star.type + ' · ' + bodies.length + ( bodies.length === 1 ? ' planet' : ' planets' ) + smallBodyCount() + ' · Physical scale';
+					star.type + ' · ' + bodies.length + ( bodies.length === 1 ? ' planet' : ' planets' ) + smallBodyCount() + ' · Physical scale · ' +
+					integer.format( Math.round( planetary.motion.speed ) ) + ' km/s through the galaxy';
 				const { binary } = planetary;
 				const total = bodies.reduce( ( count, body ) => count + body.moons.length, 0 );
 				const stats = el( 'system-stats' );
@@ -7813,7 +7910,8 @@
 
 			function updateBodies() {
 
-				const { bodies, center, radius, sunMesh, corona, binary, lightOrigin } = planetary;
+				const { bodies, center, radius, sunMesh, corona, binary, lightOrigin, motion } = planetary;
+				const tilt = motion.quaternion;
 				if ( ! planetary.anchored ) center.value.copy( targetPoint() );
 				const au = planetary.au = unitsPerAU();
 				// During exploration a minute advances one orbital day. During
@@ -7823,8 +7921,8 @@
 				corona.scale.setScalar( radius * 19 );
 				if ( binary ) {
 
-					positionAt( sunMesh.position, binary, days, 0.7, 0, - binary.primaryD );
-					positionAt( binary.mesh.position, binary, days, 0.7, 0, binary.secondaryD );
+					positionAt( sunMesh.position, binary, days, 0.7, 0, - binary.primaryD ).applyQuaternion( tilt );
+					positionAt( binary.mesh.position, binary, days, 0.7, 0, binary.secondaryD ).applyQuaternion( tilt );
 					binary.corona.position.copy( binary.mesh.position );
 					corona.position.copy( sunMesh.position );
 					binary.mesh.scale.setScalar( binary.size );
@@ -7837,8 +7935,12 @@
 				for ( const body of bodies ) {
 
 					const { planet, mesh, size, moons, localLight } = body;
-					positionAt( mesh.position, body, days, planet.seed * turn / 4294967296 );
-					mesh.rotation.y = days * turn / body.spin - ( planet.name === 'Earth' ? Math.PI / 2 : 0 );
+					// Orbits and spin axes are laid out in the system's own plane,
+					// then turned to face the way it does in the galaxy.
+					positionAt( body.plane, body, days, planet.seed * turn / 4294967296 );
+					mesh.position.copy( body.plane ).applyQuaternion( tilt );
+					spinAngles.set( 0, days * turn / body.spin - ( planet.name === 'Earth' ? Math.PI / 2 : 0 ), body.axial, 'ZYX' );
+					mesh.quaternion.setFromEuler( spinAngles ).premultiply( tilt );
 					mesh.scale.setScalar( size );
 					body.worldSize = size * au;
 					body.worldCenter.copy( center.value ).addScaledVector( mesh.position, au );
@@ -7846,11 +7948,12 @@
 					localLight.value.copy( lightOrigin ).sub( mesh.position ).normalize().applyQuaternion( planetInverse );
 					for ( const moon of moons ) {
 
-						positionAt( moon.mesh.position, moon, days, moon.phase, moon.tilt, moon.d * size ).add( mesh.position );
+						positionAt( moon.mesh.position, moon, days, moon.phase, moon.tilt, moon.d * size ).applyQuaternion( tilt ).add( mesh.position );
 						moon.worldSize = moon.size * body.worldSize;
 						moon.mesh.scale.setScalar( moon.size * size );
 						// Orient the same hemisphere toward the parent throughout the orbit.
-						moon.mesh.rotation.set( 0, half - moon.phase + days * moon.rate, moon.tilt, 'ZYX' );
+						spinAngles.set( 0, half - moon.phase + days * moon.rate, moon.tilt, 'ZYX' );
+						moon.mesh.quaternion.setFromEuler( spinAngles ).premultiply( tilt );
 						planetInverse.copy( moon.mesh.quaternion ).invert();
 						moon.light.value.copy( lightOrigin ).sub( moon.mesh.position ).normalize().applyQuaternion( planetInverse );
 
@@ -7858,7 +7961,9 @@
 
 				}
 
-				planetary.small.update( days, lightOrigin );
+				// The belts are drawn in the system's own plane.
+				planetary.small.update( days, planeLight.copy( lightOrigin ).applyQuaternion( motion.inverse ) );
+				planetary.trails.update( days, motion.orientation, planetary.driftVelocity );
 
 			}
 
@@ -7893,12 +7998,17 @@
 
 				}
 
+				const ratio = camera.position.distanceTo( controls.target ) / ( au * outerRadius );
+				// Zoomed out, the closed orbits give way to the paths the system
+				// leaves behind it as it moves through the galaxy.
+				const moving = planetary.drift.span > 0 && ! expedition.cruising && ! hiddenBody;
+				const paths = moving ? THREE.MathUtils.smoothstep( ratio, 0.8, 2.5 ) * weight : 0;
+				planetary.trails.view( paths );
 				orbitalCamera.near = Math.max( 1e-12, clearance * 0.08 );
-				orbitalCamera.far = eye.length() + outerRadius * 3;
+				orbitalCamera.far = eye.length() + outerRadius * 3 + ( paths > 0 ? planetary.drift.wake : 0 );
 				orbitalCamera.updateProjectionMatrix();
 				orbitalPass.setResolutionScale( 1 );
-				const ratio = camera.position.distanceTo( controls.target ) / ( au * outerRadius );
-				orbitLine.opacity = 0.22 * THREE.MathUtils.smoothstep( ratio, 0.012, 0.32 ) * ( 1 - THREE.MathUtils.smoothstep( ratio, 6, 50 ) );
+				orbitLine.opacity = 0.22 * THREE.MathUtils.smoothstep( ratio, 0.012, 0.32 ) * ( 1 - THREE.MathUtils.smoothstep( ratio, 6, 50 ) ) * ( 1 - paths );
 				if ( expedition.cruising || hiddenBody ) orbitLine.opacity = 0;
 				// Belts fade near a planet and vanish from its sky. Comets stay.
 				planetary.small.view( hiddenBody ? 0 : 0.3 + 0.7 * THREE.MathUtils.smoothstep( ratio, 0.004, 0.08 ) );

@@ -786,6 +786,7 @@
 			import { foliageOf } from 'three/addons/asteria/AsteriaPlants.js';
 			import { composePlanet, groundOf, inferPlanet, stellarChemistry, waterShare } from 'three/addons/asteria/AsteriaElements.js';
 			import { createAssay } from 'three/addons/asteria/AsteriaAssay.js';
+			import { createBackdrop, shining } from 'three/addons/asteria/AsteriaBackdrop.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
 			import {
 				context, highpModelViewMatrix, highpModelNormalViewMatrix,
@@ -4947,7 +4948,7 @@
 			orbitalPass.contextNode = context( { modelViewMatrix: highpModelViewMatrix, modelNormalViewMatrix: highpModelNormalViewMatrix } );
 			const foreground = orbitalPass.getTextureNode();
 			const beauty = vec4( foreground.rgb.add( sky.rgb.mul( foreground.a.oneMinus() ) ), 1 );
-			const litScene = beauty.add( bloom( beauty, 0.52, 0.52, 0.28 ) );
+			const litScene = beauty.add( bloom( shining( beauty, foreground.a ), 0.52, 0.52, 0.28 ) );
 			pipeline.outputNode = Fn( () => {
 
 				const result = litScene.toVar();
@@ -4983,6 +4984,19 @@
 
 			} )();
 
+			// The same frame with the galaxy taken from its photograph.
+			const backdrop = createBackdrop( { renderer, scene, prepare( view, size ) {
+
+				focal.value = size / 2;
+				detailScale.value = 1;
+				if ( mode === 'auto' ) hierarchy.update( renderer, view, size, 1 );
+
+			} } );
+			const framed = vec4( foreground.rgb.add( backdrop.picture.mul( foreground.a.oneMinus() ) ), 1 );
+			const starGlow = uniform( 1 );
+			const stillPipeline = new THREE.RenderPipeline( renderer );
+			stillPipeline.outputNode = framed.add( bloom( shining( framed, foreground.a ), 0.52, 0.52, 0.28 ) );
+
 			let mode = 'auto', zooming = false, zoomTime = 0, frozen = matchMedia( '(prefers-reduced-motion: reduce)' ).matches, comparing = false, flying = false, dustOn = true;
 			let seconds = 0, flightTime = 0, amount = 0, raw, dirty = true;
 			const lastEye = new THREE.Vector3( Infinity, 0, 0 );
@@ -4995,9 +5009,50 @@
 				merged: 'One point per lit cell, placed by brightness and sized by combined intensity.'
 			};
 
+			// The galaxy sets its own detail. Near a planet it is a picture, so
+			// sharpness there follows what this computer can keep up with.
+			const sharpnessSteps = [ 0.7, 0.85, 1, 1.35 ];
+			let nearPlanet = false, sharpness = 2, sharpest = 3, strain = 0, ease = 0;
+			function pace( dt, seconds ) {
+
+				let next = sharpness;
+				if ( ! nearPlanet ) {
+
+					next = 2;
+					strain = ease = 0;
+
+				} else {
+
+					strain = seconds > 0.0215 ? strain + dt : 0;
+					ease = seconds < 0.0178 ? ease + dt : 0;
+					if ( strain > 1.2 && sharpness > 0 ) {
+
+						next = sharpness - 1;
+						// Do not try a size again that was too much before.
+						sharpest = Math.max( 1, next );
+
+					} else if ( ease > 2.5 && sharpness < sharpest ) next = sharpness + 1;
+
+				}
+
+				if ( next === sharpness ) return;
+				strain = ease = 0;
+				const before = renderer.getPixelRatio();
+				sharpness = next;
+				if ( pixelRatio() !== before ) resize();
+
+			}
+
+			function pixelRatio() {
+
+				const step = sharpnessSteps[ sharpness ], size = Math.max( 1, step );
+				return Math.min( devicePixelRatio, size * 1920 / innerWidth, size * 1200 / innerHeight ) * Math.min( 1, step );
+
+			}
+
 			function resize() {
 
-				renderer.setPixelRatio( Math.min( devicePixelRatio, 1920 / innerWidth, 1200 / innerHeight ) );
+				renderer.setPixelRatio( pixelRatio() );
 				renderer.setSize( innerWidth, innerHeight );
 				camera.aspect = innerWidth / innerHeight;
 				camera.updateProjectionMatrix();
@@ -6134,10 +6189,13 @@
 							if ( lava ) {
 
 								const pool = clamp01( ( 0.378 - height ) * 18 );
-								glow = clamp01( pool + seam * ( 1.31 - a ) + halo * 0.17 );
+								// Lakes cool from the top, so most of a lake is dark
+								// crust with the melt showing between the plates.
+								const crust = clamp01( ( b * 0.55 + grit * 0.45 - 0.4 ) * 6 );
+								glow = clamp01( pool * ( 1 - crust * 0.74 ) + seam * ( 1.31 - a ) + halo * 0.17 );
 								base = blend( basalt, 0x92432b, halo * 0.54 + peaks * 0.22 );
-								base = blend( base, 0xff5112, glow * 2 );
-								base = blend( base, 0xffd766, glow * glow );
+								base = blend( base, 0xdf3a0c, glow * 1.6 );
+								base = blend( base, 0xff9c3e, glow ** 4 * 0.7 );
 								light = 0.81 + rough + peaks * 0.36 + glow * 0.3;
 
 							} else {
@@ -6164,7 +6222,10 @@
 					}
 
 					if ( ! water && ! atmosphere ) surface[ k / 4 ] = 120 + relief * 5250;
-					const gain = light * ( 1 - cloud );
+					// Scale a colour that is too bright as a whole. Clipping one
+					// channel at a time turned molten rock yellow-green.
+					const peak = Math.max( base >> 16, base >> 8 & 255, base & 255 ) * light;
+					const gain = light * ( peak > 250 ? 250 / peak : 1 ) * ( 1 - cloud );
 					pixels[ k ] = ( base >> 16 ) * gain + cloud * 244;
 					pixels[ k + 1 ] = ( base >> 8 & 255 ) * gain + cloud * 249;
 					pixels[ k + 2 ] = ( base & 255 ) * gain + cloud * 255;
@@ -6490,7 +6551,11 @@
 			// transform once. A direct pipeline pass bypasses the shared buffer.
 			const flightSky = new THREE.QuadMesh( new THREE.MeshBasicNodeMaterial() );
 			const skyGain = uniform( 1 );
-			flightSky.material.fragmentNode = vec4( pipeline.outputNode.rgb.mul( skyGain ), 1 );
+			flightSky.material.fragmentNode = vec4( pipeline.outputNode.rgb.mul( skyGain ), foreground.a );
+			// In flight the whole frame glows once, at the end. Close to the
+			// ground that skips the stars, so they bring their own.
+			const stillSky = new THREE.QuadMesh( new THREE.MeshBasicNodeMaterial() );
+			stillSky.material.fragmentNode = vec4( framed.rgb.add( stillPipeline.outputNode.rgb.sub( framed.rgb ).mul( starGlow ) ).mul( skyGain ), foreground.a );
 			const expedition = createFlight( renderer, soundtrack, renderFlightSky, ( x, y ) => {
 
 				surveyAt( x, y, ++ surveyRequest );
@@ -7164,7 +7229,8 @@
 				radiance += air.rgb * sunlight * haze;
 				radiance += vec3f(0.52,0.115,0.027) * terminator * (0.23+path);
 				radiance += vec3f(2.4,1.10,0.36) * cities * (1.0-detail.b) * (1.0-smoothstep(-0.24,0.03,mu));
-				radiance += vec3f(5.8,0.71,0.084) * detail.g;
+				// Melt in full sun hardly looks brighter than melt at night.
+				radiance = mix(radiance, radiance*0.3, detail.g*0.9) + vec3f(3.9,0.56,0.05) * detail.g;
 				return radiance;
 
 			}
@@ -7181,7 +7247,7 @@
 				let scatter = smoothstep(-0.26,0.27,cosine);
 				let tint = mix(vec3f(1.0,0.24,0.07),air.rgb,smoothstep(-0.15,0.18,cosine));
 				// The ground atmosphere takes over inside the limb shell.
-				let outside = smoothstep(1.018,1.064,length(eye));
+				let outside = smoothstep(1.008,1.026,length(eye));
 				return tint * air.a * brightness * scatter * 1.46 * outside;
 
 			}
@@ -7474,6 +7540,7 @@
 						material.colorNode = planetAir( positionGeometry, localEye, localLight, air );
 						const shell = new THREE.Mesh( sphere, material );
 						shell.scale.setScalar( 1.046 );
+						shell.name = 'Orbital air';
 						shell.raycast = () => {};
 
 						mesh.add( shell );
@@ -7506,6 +7573,7 @@
 					strip.append( button );
 					const body = {
 						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
+						brightness: THREE.MathUtils.clamp( flux ** 0.22, 0.17, 2.4 ),
 						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296,
 						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance
 					};
@@ -7783,8 +7851,39 @@
 				const ratio = camera.position.distanceTo( controls.target ) / ( au * outerRadius );
 				orbitLine.opacity = 0.22 * THREE.MathUtils.smoothstep( ratio, 0.012, 0.32 ) * ( 1 - THREE.MathUtils.smoothstep( ratio, 6, 50 ) );
 				if ( expedition.cruising || hiddenBody ) orbitLine.opacity = 0;
+				// Metering shows every planet. Keep the one underfoot as it was.
+				const underfoot = hiddenBody?.mesh.visible;
 				backgroundLight.value = planetary.photometry.update( orbitalCamera, renderer, weight, dt );
-				if ( hiddenBody ) hiddenBody.mesh.visible = false;
+				if ( hiddenBody ) hiddenBody.mesh.visible = underfoot;
+
+			}
+
+			// Use the photograph of the galaxy anywhere inside a planetary system.
+			// Returns false while it is still being taken.
+			let warming = 24;
+			function photographSky( view ) {
+
+				if ( ! planetary || planetary.weight < 1 || mode !== 'auto' || comparing || overlay ) return false;
+				const { id, child = 0, leaf = 0 } = planetary.source;
+				const settings = [ regionId, currentGalaxy, id, child, leaf, infrared.value, dustOn, dustDetail.checked, epochLight.value, quality > 0.6 ];
+				const level = backgroundLight.value, pixels = focal.value, detail = detailScale.value;
+				backgroundLight.value = 1;
+				const ready = backdrop.update( view, settings.join() );
+				backgroundLight.value = level;
+				focal.value = pixels;
+				detailScale.value = detail;
+				// The smallest stars cover more of the sky in a coarser picture.
+				backdrop.brightness.value = level * Math.min( 1, backdrop.focal / pixels ) ** 0.55;
+				backdrop.aim( view );
+				if ( ! ready || warming === 0 || expedition.stage.open ) return ready;
+				// Shaders compile in the background. Draw the new frames a few
+				// times underneath the live one, so the first that counts is whole.
+				warming --;
+				expedition.stage.begin();
+				stillSky.render( renderer );
+				expedition.stage.end();
+				stillPipeline.render();
+				return false;
 
 			}
 
@@ -7795,6 +7894,17 @@
 				skyGain.value = gain;
 				worldView();
 				try {
+
+					const still = photographSky( view );
+					nearPlanet = still;
+					expedition.stage.live = ! still;
+					if ( still ) {
+
+						starGlow.value = 1 - THREE.MathUtils.smoothstep( expedition.altitude, 60000, 165000 );
+						stillSky.render( renderer );
+						return;
+
+					}
 
 					if ( mode === 'auto' ) hierarchy.update( renderer, view, renderer.domElement.height, quality );
 					flightSky.render( renderer );
@@ -7977,6 +8087,7 @@
 
 			function moveToPlanet( index, moon = - 1, star = null ) {
 
+				( window.requestIdleCallback ?? setTimeout )( () => expedition.prepare(), { timeout: 1500 } );
 				launchRequest = null;
 				if ( ! planetary ) return;
 				orbitMap.close();
@@ -9063,7 +9174,9 @@
 
 				}
 
-				if ( auto && ! outside ) {
+				const still = auto && ! outside && ! systemFlight && ! journey && photographSky( camera );
+				nearPlanet = still;
+				if ( auto && ! outside && ! still ) {
 
 					hierarchy.update( renderer, camera, renderer.domElement.height, quality );
 
@@ -9101,7 +9214,10 @@
 
 				if ( expedition.cruising ) {
 
-					flightSky.render( renderer );
+					expedition.stage.begin();
+					expedition.stage.live = ! still;
+					starGlow.value = 0;
+					( still ? stillSky : flightSky ).render( renderer );
 					localView();
 					updateChart();
 					refreshRoutes();
@@ -9118,7 +9234,7 @@
 
 				} else {
 
-					pipeline.render();
+					( still ? stillPipeline : pipeline ).render();
 					localView();
 
 				}
@@ -9959,7 +10075,7 @@
 							return planetary;
 
 						},
-						orbitalCamera, scanWorlds,
+						orbitalCamera, scanWorlds, backdrop, stage: expedition.stage,
 						get site() {
 
 							return expedition.site;
@@ -10032,6 +10148,7 @@
 						// A dead band and slow recovery prevent oscillation at the target.
 						if ( smoothed > 0.027 ) quality = Math.max( 0.32, quality - dt * 0.65 );
 						if ( smoothed < 0.021 ) quality = Math.min( 1, quality + dt * 0.12 );
+						pace( dt, smoothed );
 
 					}
 

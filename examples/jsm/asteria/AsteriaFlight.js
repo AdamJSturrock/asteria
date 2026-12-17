@@ -1,6 +1,8 @@
 import { createCockpit } from './AsteriaCockpit.js';
+import { createStage } from './AsteriaBackdrop.js';
 import { createVTOL } from './AsteriaVTOL.js';
 import * as THREE from 'three/webgpu';
+import { uniform } from 'three/tsl';
 import { createReef } from './AsteriaReef.js';
 import { createShoals } from './AsteriaShoals.js';
 import { createGeography } from './AsteriaGeography.js';
@@ -65,11 +67,26 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	// The host can fade unresolved planets to point sources. The local
 	// globe always participates in depth testing against its terrain.
 	globe.visible = true;
+	// The globe's light is measured for a camera in orbit. Undo the change of
+	// exposure on the way down, or the planet burns out to white.
+	const orbitGain = uniform( 1 );
 	globe.material = body.mesh.material.clone();
+	globe.material.colorNode = body.mesh.material.colorNode.mul( orbitGain );
 	globe.material.transparent = false;
 	globe.material.opacityNode = null;
 	globe.material.opacity = 1;
 	globe.material.depthWrite = true;
+	for ( const layer of globe.children ) {
+
+		// Local haze must not settle on the rim of air or on the rings.
+		const { colorNode } = layer.material;
+		layer.material = layer.material.clone();
+		layer.material.colorNode = colorNode.mul( orbitGain );
+		layer.material.fog = false;
+
+	}
+
+	const rim = globe.getObjectByName( 'Orbital air' );
 	globe.geometry = new THREE.SphereGeometry( 1, 384, 256 );
 	globe.quaternion.premultiply( north );
 	globe.position.set( 0, - radius, 0 );
@@ -80,16 +97,29 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	// terrain and ship, including at guided landing sites.
 	const sun = body.localLight.value.clone().applyQuaternion( globe.quaternion ).normalize();
 	const localUp = new THREE.Vector3();
-	const key = new THREE.DirectionalLight( 0xfff0d7, 2.2 );
-	const fill = new THREE.HemisphereLight( 0xfffafa, 0x887463, 1.45 );
+	let skylight = 1, settling = 40;
+	// Sunlight outweighs light from the open sky by about four to one under
+	// clear air. Thick cloud evens them out, and without air there is none.
+	const air = clamp( ( planet.atmosphere ?? 0 ) / 0.58, 0, 1 );
+	const veiled = planet.surface === 'cloud' ? 1 : 0;
+	const sunlight = lerp( 3, 1.5, veiled ), openSky = lerp( lerp( 0.05, 0.56, air ), 1.15, veiled );
+	const key = new THREE.DirectionalLight( 0xfff0d7, sunlight );
+	const fill = new THREE.HemisphereLight( 0xfffafa, 0x887463, openSky );
+	// The sky lights shadows with its own colour, and the ground throws some
+	// of its colour back up.
+	if ( planet.sky ) fill.color.setHex( planet.sky.horizon ).lerp( new THREE.Color( planet.sky.zenith ), 0.3 );
+	else fill.color.setHex( 0xc9dcf2 );
+	const tone = Math.max( fill.color.r, fill.color.g, fill.color.b );
+	// Light bounced between hills loses some of the sky's blue.
+	fill.color.multiplyScalar( 1 / tone ).lerp( new THREE.Color( 0xffffff ), 0.28 );
 	const dayTint = fill.color.clone();
-	const nightTint = new THREE.Color( 0x849bce );
+	const nightTint = new THREE.Color( 0x8f9dbd );
 	// The same starlight colours this planet from orbit. Air takes out the
 	// blue first, and a low sun shines through far more of it.
 	const starlight = key.color.clone();
 	if ( body.irradiance ) starlight.multiply( body.irradiance );
 	starlight.multiplyScalar( 1 / Math.max( starlight.r, starlight.g, starlight.b ) );
-	const haze = ( planet.atmosphere ?? 0 ) / 0.58;
+	const haze = air;
 	function redden( color, elevation ) {
 
 		const path = haze * ( 1 / ( Math.max( 0, elevation ) + 0.075 ) - 1 / 1.075 );
@@ -103,11 +133,13 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	key.position.copy( sun ).multiplyScalar( 100 );
 	scene.add( fill, key );
 	key.castShadow = true;
-	key.shadow.mapSize.setScalar( innerWidth > 750 ? 2048 : 1024 );
-	key.shadow.camera.left = key.shadow.camera.bottom = - 112;
-	key.shadow.camera.right = key.shadow.camera.top = 112;
-	key.shadow.camera.far = 460;
-	key.shadow.normalBias = 0.14;
+	// Reach past the last full tree, where the flat canopy cards take over.
+	const shade = 250;
+	key.shadow.mapSize.setScalar( innerWidth > 750 ? 4096 : 2048 );
+	key.shadow.camera.left = key.shadow.camera.bottom = - shade;
+	key.shadow.camera.right = key.shadow.camera.top = shade;
+	key.shadow.camera.far = 1000;
+	key.shadow.normalBias = 0.2;
 	key.shadow.bias = - 0.0002;
 	key.shadow.camera.updateProjectionMatrix();
 	scene.add( key.target );
@@ -123,7 +155,6 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	if ( solid ) options.geography = createGeography( { planet, radius, globe, albedo: body.map } );
 	const terrain = solid ? createTerrain( options ) : null;
 	options.terrain = terrain;
-	const water = solid ? createWater( options ) : null;
 	const lamps = [];
 	if ( wet ) {
 
@@ -137,15 +168,13 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	const flora = solid ? createFlora( options ) : null;
-	const scatter = solid ? createScatter( options ) : null;
 	const outpost = solid ? createOutpost( options ) : null;
 	const { ship, jets } = rig;
 	// Ground layers use transparent materials during the terrain crossfade.
 	// Blend the contact haze and exhaust over them, retaining depth tests.
 	ship.group.getObjectByName( 'Vectored lift' ).renderOrder = 8;
 	scene.add( ship.group, camera );
-	scene.traverse( mesh => {
+	function shadeable( mesh ) {
 
 		if ( mesh.isMesh && ! mesh.material.transparent && mesh.geometry !== globe.geometry && mesh.material.fog ) {
 
@@ -153,21 +182,44 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		}
 
-	} );
+	}
 
-	const reef = wet ? createReef( options ) : null;
-	const shoals = wet ? createShoals( options ) : null;
+	scene.traverse( shadeable );
 
-	// A soft contact shadow gives the landing gear a reference as it settles.
-	const shade = new Uint8Array( 4 * 64 * 64 );
-	for ( let i = 0; i < 4096; ++ i ) {
+	// Nothing on the ground shows from orbit. Build it a layer per frame on
+	// the way down, so starting a flight does not hold up the picture.
+	let water = null, flora = null, scatter = null, reef = null, shoals = null;
+	const unbuilt = solid ? [
+		() => water = createWater( options ),
+		() => flora = createFlora( options ),
+		() => scatter = createScatter( options )
+	] : [];
+	if ( wet ) unbuilt.push( () => reef = createReef( options ), () => shoals = createShoals( options ) );
+	let orbiting = 4;
+	function build( altitude ) {
 
-		const r = Math.hypot( ( i % 64 - 31.5 ) / 32, ( ( i >> 6 ) - 31.5 ) / 32 );
-		shade[ i * 4 + 1 ] = 255 * ( 1 - smoothstep( r, 0.12, 1 ) );
+		if ( -- orbiting > 0 && altitude > 200000 ) return;
+		do {
+
+			const before = scene.children.length;
+			unbuilt.shift()();
+			// Reefs and fish live below the light that casts shadows.
+			if ( ! reef ) for ( const added of scene.children.slice( before ) ) added.traverse( shadeable );
+
+		} while ( unbuilt.length > 0 && altitude < 200000 );
 
 	}
 
-	const shadowMap = new THREE.DataTexture( shade, 64, 64 );
+	// A soft contact shadow gives the landing gear a reference as it settles.
+	const contact = new Uint8Array( 4 * 64 * 64 );
+	for ( let i = 0; i < 4096; ++ i ) {
+
+		const r = Math.hypot( ( i % 64 - 31.5 ) / 32, ( ( i >> 6 ) - 31.5 ) / 32 );
+		contact[ i * 4 + 1 ] = 255 * ( 1 - smoothstep( r, 0.12, 1 ) );
+
+	}
+
+	const shadowMap = new THREE.DataTexture( contact, 64, 64 );
 	shadowMap.needsUpdate = true;
 	const shadow = new THREE.Mesh( new THREE.PlaneGeometry( 14 * hullScale, 18 * hullScale ), new THREE.MeshBasicMaterial( { alphaMap: shadowMap, color: 0x0, transparent: true, depthWrite: false } ) );
 	shadow.renderOrder = 2;
@@ -253,7 +305,10 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		align();
 		const visible = body.mesh.visible;
-		body.mesh.visible = false;
+		// The flight copy of the planet compiles its shader first. Until it
+		// appears, the one in orbit stands in at the same place and size.
+		body.mesh.visible = settling > 0;
+		settling = Math.max( 0, settling - 1 );
 		try {
 
 			render( orbitCamera, body, dt, gain );
@@ -281,7 +336,11 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		// Only the near hemisphere can be seen. Bound the depth range by
 		// the horizon, including the recessed globe under the terrain.
 		const reach = altitude + 3000;
-		camera.far = Math.max( 480000, 1.5 * Math.sqrt( reach * ( reach + 2 * radius ) ) );
+		const horizon = Math.sqrt( reach * ( reach + 2 * radius ) );
+		// From high up, also keep the far side of the rim of air in view.
+		const high = altitude > 45000;
+		if ( rim ) rim.visible = high;
+		camera.far = Math.max( 480000, 1.5 * horizon, high ? horizon + 0.34 * radius : 0 );
 		camera.updateProjectionMatrix();
 		if ( ! detached ) {
 
@@ -312,16 +371,17 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		}
 
+		if ( unbuilt.length > 0 ) build( altitude );
 		sky.update( x, z, altitude, time );
 		key.shadow.autoUpdate = altitude < 430 && elevation > - 0.015;
-		// The open sky dims well before sunset, while its last light lingers.
-		const skylight = lerp( daylight, smoothstep( elevation, - 0.16, 0.34 ), Math.min( 1, haze ) );
+		// The open sky still lights the land at sunset and fades after it.
+		skylight = lerp( daylight, smoothstep( elevation, - 0.21, 0.17 ), haze );
 		fill.color.copy( nightTint ).lerp( dayTint, skylight );
-		fill.intensity = lerp( 0.52, 1.45, skylight );
+		fill.intensity = lerp( 0.15, openSky, skylight );
 		redden( key.color, elevation );
 		key.target.position.set( x, ground( x, z ), z );
-		key.position.copy( key.target.position ).addScaledVector( sun, 220 );
-		key.intensity = smoothstep( elevation, - 0.015, 0.045 ) * ( scene.fog.density > 0.00019 ? 0.44 : 2.2 );
+		key.position.copy( key.target.position ).addScaledVector( sun, 480 );
+		key.intensity = smoothstep( elevation, - 0.015, 0.045 ) * sunlight * ( scene.fog.density > 0.00019 ? 0.2 : 1 );
 		const cover = 1 - smoothstep( altitude, 17000, 88000 );
 		terrain?.survey( craft.position.x, craft.position.z, height, dt, landed );
 		globe.visible = ! solid || altitude > 2000;
@@ -370,7 +430,11 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	return { align, background, observe, inverseNorth, sun, spin: body.spin, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
+	return { align, background, observe, inverseNorth, sun, spin: body.spin, orbitGain, brightness: body.brightness ?? 1, get skylight() {
+
+		return skylight;
+
+	}, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
 
 }
 
@@ -379,8 +443,8 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 function altitudeAt( t, orbit ) {
 
 	const profile = [
-		[ 0, orbit, 0 ], [ 3.8, 116000, - 24600 ], [ 7, 49000, - 19000 ],
-		[ 9.5, 9700, - 6600 ], [ 12, 950, - 880 ], [ 15, 56, - 38 ], [ 18, 1, 0 ]
+		[ 0, orbit, 0 ], [ 3.6, 116000, - 25600 ], [ 6.4, 46000, - 18000 ],
+		[ 8.5, 12600, - 7000 ], [ 10.2, 4500, - 2500 ], [ 13.2, 980, - 520 ], [ 15.7, 56, - 38 ], [ 18, 1, 0 ]
 	];
 	for ( let i = 1; i < profile.length; i ++ ) {
 
@@ -508,6 +572,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	} } );
 	const drive = createDrive( { canvas } );
+	const stage = createStage( renderer );
 	const hud = element( 'flight-hud' );
 	const reduce = matchMedia( '(prefers-reduced-motion: reduce)' );
 	const position = new THREE.Vector3(), velocity = new THREE.Vector3();
@@ -759,12 +824,21 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
+	// Build the ship while its pilot is still choosing where to go.
+	let spare = null;
+	function prepare() {
+
+		if ( ! rig ) spare ??= createRig();
+
+	}
+
 	function launch( body, camera, distance, land, natural = false ) {
 
 		const returning = cruising;
 		if ( ! returning ) {
 
-			rig = createRig();
+			rig = spare ?? createRig();
+			spare = null;
 			resetView();
 			cockpit = false;
 
@@ -1236,11 +1310,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( mode === 'entry' || mode === 'approach' ) {
 
 			phase = reduce.matches ? 18 : Math.min( 18, phase + dt );
-			if ( mode === 'approach' ) phase = Math.min( phase, solid ? 13.3 : 10.2 );
+			if ( mode === 'approach' ) phase = Math.min( phase, solid ? 14.3 : 10.2 );
 			const progress = solid ? smoothstep( phase, 6.6, 15.1 ) : smoothstep( phase, 6.7, 11.4 );
 			pitch = lerp( - Math.PI / 2, - 0.13, progress );
 			position.y = ground( 0, 0 ) + altitudeAt( phase, far - ground( 0, 0 ) + 1 );
-			if ( mode === 'approach' && phase >= ( solid ? 13.3 : 10.2 ) ) manual();
+			if ( mode === 'approach' && phase >= ( solid ? 14.3 : 10.2 ) ) manual();
 			else if ( phase >= 18 ) setMode( 'landed' );
 
 		} else if ( mode === 'landing' ) {
@@ -1396,7 +1470,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 			exposure = renderer.toneMappingExposure;
 			shadows = renderer.shadowMap.enabled;
-			rig = createRig();
+			rig = spare ?? createRig();
+			spare = null;
 			facing.copy( camera.quaternion );
 			resetView();
 			cockpit = false;
@@ -1667,6 +1742,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		const cruiseTrail = ! travelling && ! circular ? smoothstep( speed, 3e6, 3e8 ) * throttle * 0.4 : 0;
 		effects( dt, Math.max( warp, cruiseTrail ) );
 		drawRig( dt, true, camera.aspect );
+		stage.end();
 		instruments();
 		orbitButton.hidden = ! local || !! moon;
 		hud.dataset.radialFacing = forward.set( 0, 0, - 1 ).applyQuaternion( facing ).dot( nav.up ).toFixed( 4 );
@@ -1734,8 +1810,15 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		// Compensate the sky for the brighter ground exposure. Keep the
 		// two depth ranges independent within the same colour buffer.
 		const clear = renderer.autoClear;
-		renderer.toneMappingExposure = lerp( 1, exposure, smoothstep( height, 60000, 165000 ) );
-		world.background( renderOrbit, dt, exposure / renderer.toneMappingExposure );
+		const space = smoothstep( height, 60000, 165000 );
+		// Eyes open up at night. The stars keep their own brightness.
+		renderer.toneMappingExposure = lerp( lerp( 2.6, 1, world.skylight ), exposure, space );
+		const gain = exposure / renderer.toneMappingExposure;
+		// The ground is lit for eyes used to this star. Ease into that, so a
+		// dim outer world does not jump in brightness on arrival.
+		world.orbitGain.value = gain * lerp( 1 / world.brightness, 1, space );
+		stage.begin();
+		world.background( renderOrbit, dt, gain );
 		renderer.autoClear = false;
 		renderer.clearDepth();
 
@@ -1747,8 +1830,9 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		craft.cockpit = cockpit;
 		craft.walking = mode === 'walk';
 		world.draw( renderer, time, height, dt, thrust, heat, landed, extend, vectorThrust(), detached, craft, submergence );
-		renderer.autoClear = clear;
 		drawRig( dt, detached, world.camera.aspect );
+		stage.end( space );
+		renderer.autoClear = clear;
 		effects( dt );
 		display();
 		return true;
@@ -1762,7 +1846,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, update, dayRate, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get surfaceObserver() {
+	return { launch, prepare, update, dayRate, stage, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get surfaceObserver() {
 
 		return world ? world.observe( position, yaw, height ) : null;
 
@@ -1775,6 +1859,10 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 			pitch = tilt;
 
 		} } : null;
+
+	}, get altitude() {
+
+		return world ? height : Infinity;
 
 	}, get cockpit() {
 

@@ -83,13 +83,16 @@ fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:v
 	let tangent = eye*sqrt(max(0.0,1.0-mu*mu))-r;
 	let nearest = select(h,max(0.0,tangent),mu < 0.0);
 	let optical = exp(-nearest/8150.0)*scatter;
-	let path = mix(1.0,7.0,(1.0-smoothstep(-0.04,0.12,mu)));
+	// Air mass falls off smoothly above the horizon. A step here once drew
+	// a dark band with stars in it across the daytime sky.
+	let path = min(7.0,1.0/(max(0.0,mu)+0.143));
 	let visible = 1.0-exp(-optical*path*3.7);
 	let edge = exp(-max(0.0,mu)*4.3);
 	let dusk = pow(1.0-clamp(abs(dot(sun,up))*3.3,0.0,1.0),2.0);
 	let haze = mix(horizon,vec3f(1.25,0.36,0.092),dusk*(0.32+0.63*glare));
 	let zenith = mix(blue,vec3f(0.008,0.028,0.11),smoothstep(500.0,15500.0,h));
-	var sky = mix(zenith,haze,edge) * (0.025+0.975*daylight);
+	// Starlight and airglow are all that is left of the sky by midnight.
+	var sky = mix(vec3f(0.0035,0.0062,0.0135)*(0.6+edge),mix(zenith,haze,edge),0.004+0.996*daylight);
 	sky += stars.rgb;
 	let storm = weather.x * (1.0-smoothstep(1800.0,6500.0,h));
 	sky = mix(sky,(vec3f(0.047,0.072,0.126)+vec3f(0.13,0.143,0.15)*edge)*(0.035+0.965*daylight),storm*0.94);
@@ -97,7 +100,9 @@ fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:v
 	// RGB is scattered radiance. Alpha is the fraction of the actual
 	// stellar background lost to the atmosphere along this direction.
 	let twilight = smoothstep(-0.21,0.015,dot(up,sun));
-	let transmission = mix(exp(-0.19*optical*path),1.0-visible,twilight)*(1.0-0.95*storm);
+	// No star outshines a bright sky, however thin the air.
+	let bright = dot(sky*visible,vec3f(0.2126,0.7152,0.0722));
+	let transmission = mix(exp(-0.19*optical*path),1.0-visible,twilight)*(1.0-0.95*storm)*(1.0-0.94*smoothstep(0.015,0.16,bright));
 	let fade = 1.0-smoothstep(60000.0,165000.0,h);
 	let direct = min(1.0,stars.a)*(1.0-0.98*storm)*exp(-0.035*optical*path);
 	return vec4f(sky*visible, 1.0-transmission)*fade*(1.0-direct);
@@ -139,7 +144,9 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state
 	let light = max(0.0,dot(sun,d));
 	let glow = pow(light,12.0);
 	let day = 0.026+0.974*smoothstep(-0.16,0.12,dot(sun,up));
-	let warm = mix(vec3f(1.45,0.48,0.2),vec3f(1.0,0.97,0.93),smoothstep(-0.01,0.44,dot(sun,up)));
+	let lowSun = mix(vec3f(1.45,0.48,0.2),vec3f(1.0,0.97,0.93),smoothstep(-0.01,0.44,dot(sun,up)));
+	// Once the last red light has gone, clouds keep only faint starlight.
+	let warm = mix(vec3f(0.34,0.46,0.78),lowSun,smoothstep(-0.2,-0.07,dot(sun,up)));
 	// Solve the shell intersections without subtracting planet-sized
 	// distances at the instant the camera crosses either cloud boundary.
 	let bottomRoot = max(1.0,abs(b)+sqrt(max(0.0,lower)));
@@ -357,6 +364,7 @@ export function createSky( { scene, planet, radius, seed, sun, suns, camera } ) 
 	const pale = new THREE.Color( planet.sky ? planet.sky.horizon : arid ? 0xf1bd8e : 0xb5d6ee );
 	const stormTint = new THREE.Color( 0x637789 );
 	const haze = uniform( pale.clone() );
+	const midnight = new THREE.Color( 0.0052, 0.0092, 0.0195 );
 	const original = scene.fog?.clone();
 	const water = uniform( new THREE.Vector4() );
 	const waterFog = uniform( new THREE.Color() );
@@ -507,7 +515,7 @@ export function createSky( { scene, planet, radius, seed, sun, suns, camera } ) 
 
 		if ( scene.fog ) {
 
-			scene.fog.color.copy( haze.value ).multiplyScalar( daylight );
+			scene.fog.color.copy( haze.value ).multiplyScalar( daylight ).lerp( midnight, 1 - smooth( cosine, - 0.2, - 0.04 ) );
 			if ( wet ) scene.fog.color.lerp( waterFog.value, immersion );
 			if ( scene.fog.isFogExp2 ) {
 

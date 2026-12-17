@@ -513,8 +513,27 @@ try {
 
 	}
 
+	// Belion c is a generated ocean world, independent of the Sol preset.
+	await page.emulateMediaFeatures( [ { name: 'prefers-reduced-motion', value: 'no-preference' } ] );
+	await page.goto( url + '?benchmark&system&visit=0,0,200,0,0,0,0,17,0,0,0,0,0,0&land=1' );
+	await page.waitForFunction( () => !! window.galaxy );
+	canvas = await page.evaluateHandle( () => {
+
+		const { planets, renderer } = window.galaxy;
+		if ( planets[ 1 ].planet.surface !== 'ocean' ) throw Error( 'Expected an ocean world' );
+		renderer.backend.device.addEventListener( 'uncapturederror', event => console.error( event.error.message ) );
+		return renderer.domElement;
+
+	} );
+	assert.equal( ( await advance( 26, 0.3 ) ).mode, 'landed' );
+	await page.click( '#flight-weather' );
+	await advance( 8, 0.1 );
+	assert.match( await page.$eval( '#flight-weather', button => button.textContent ), /Storm/ );
+	await page.click( '#submerge' );
+	assert( Number( ( await advance( 11.2, 0.1 ) ).depth ) > 100 );
+
 	assert.deepEqual( errors, [] );
-	console.log( 'Passed surface, diving, cockpit, Earth to cosmic web and back, Mars transfer and unselected entry.' );
+	console.log( 'Passed surface, diving, cockpit, Earth to cosmic web and back, Mars transfer, unselected entry and a storm dive on Belion c.' );
 
 } finally {
 

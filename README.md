@@ -13,7 +13,7 @@ npm ci
 npm run dev
 ```
 
-Open the local address printed in the terminal. Each fresh visit suggests a different universe seed. Choose **Generate universe**, then keep the URL to revisit it. Enter `Asteria` for the original catalogue, including Sol. For a quick trip to Earth, append `?system&here&land=2` to the local address.
+Open the local address printed in the terminal. Each fresh visit suggests a different universe seed. Choose **Generate universe**, then keep the URL to revisit it. Enter `Asteria` for the original catalogue, including Sol. For a quick trip to Earth, append `?system&here&land=2` to the local address. For a generated ocean world, try `?system&visit=0,0,200,0,0,0,0,17,0,0,0,0,0,0&land=1`.
 
 On the ground, press **E** to walk or **Space** to lift off. In flight, drag to steer, use **WASD** to move, **Space** and **X** to climb and descend, and **F** to brake. Try **Dive** on a wet planet or change **Weather** to see the sea respond to a storm.
 

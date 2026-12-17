@@ -31,14 +31,18 @@
 			#epochs { width:min(568px,100vw - 24px); padding:13px 18px 10px; border:1px solid #a7ceef45; border-radius:20px; background:linear-gradient(115deg,#0e1b2cf5,#080e1eeb); backdrop-filter:blur(18px); pointer-events:auto; color:#d0dcf0; font:12px/1.35 system-ui,sans-serif; font-variant-numeric:tabular-nums }
 			#epochs[hidden] { display:none }
 			#epochs :focus-visible, #timeline:focus-visible { outline:2px solid #b8f5e8; outline-offset:2px }
-			.epoch-head,.epoch-controls,.epoch-meta,.epoch-axis,.epoch-meta label { display:flex; align-items:center; justify-content:space-between; gap:6px }
+			.epoch-head,.epoch-controls,.epoch-meta,.epoch-meta label { display:flex; align-items:center; justify-content:space-between; gap:6px }
 			#epoch-title { color:#a4c7d7; font:10px ui-monospace,monospace; text-transform:uppercase; letter-spacing:.09em }
 			#age-label { display:block; margin-top:2px; color:#f1f5fb; font-size:16px; font-weight:500 }
 			.epoch-controls button { display:grid; place-items:center; min-width:36px; min-height:36px; padding:0 9px; border:1px solid #a7ceef45; font-size:12px }
 			.epoch-controls [aria-pressed=false] path:last-child,.epoch-controls [aria-pressed=true] path:first-child { display:none }
 			#age { display:block; width:100%; height:26px; margin:4px 0 0; cursor:ew-resize; accent-color:#9de7d9; color-scheme:dark }
-			.epoch-axis { position:relative; color:#abc0d8; font-size:11px }
-			.epoch-axis span:nth-child(2) { position:absolute; left:46%; transform:translateX(-50%); color:#b8f5e8 }
+			.epoch-controls #epoch-log { display:block; white-space:nowrap }
+			#epoch-axis { position:relative; height:15px; color:#abc0d8; font-size:11px }
+			#epoch-axis span { position:absolute; left:calc(8px + (100% - 16px)*var(--at)); transform:translateX(-50%); white-space:nowrap }
+			#epoch-axis span:first-child:not(.now) { left:0; transform:none }
+			#epoch-axis span:last-child { left:auto; right:0; transform:none }
+			#epoch-axis .now { color:#b8f5e8 }
 			.epoch-meta { flex-wrap:wrap; margin-top:7px; border-top:1px solid #a7ceef25; padding-top:5px; row-gap:0 }
 			#epoch-info { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 			.epoch-meta label { min-height:28px; cursor:pointer }
@@ -46,13 +50,21 @@
 			@media(max-width:540px), (max-height:500px) {
 				#epochs { padding:9px 12px 6px; font-size:11px; border-radius:16px }
 				#age-label { font-size:13px }
-				#epoch-title,.epoch-axis { font-size:10px }
+				#epoch-title,#epoch-axis { font-size:10px }
+				#epoch-log span { display:none }
 				.epoch-controls { gap:3px }
 				.epoch-controls button { padding:0 7px }
 				.epoch-meta { margin-top:4px }
 			}
 			@media(max-width:540px) {
 				.epoch-meta { flex-direction:column; align-items:flex-start }
+			}
+			#horizon-labels > div { position:fixed; z-index:1; top:0; left:0; visibility:hidden; pointer-events:none; white-space:nowrap; text-shadow:0 1px 4px #000,0 0 12px #000; font:500 12px/1.4 system-ui,sans-serif; font-variant-numeric:tabular-nums; color:#ffc588 }
+			#horizon-labels > div + div { color:#9af0dc; text-align:right }
+			#horizon-labels small { display:block; color:#c3d0e4; font:11px/1.35 system-ui,sans-serif; letter-spacing:0; text-transform:none }
+			body:is(.clean,.intro) #horizon-labels,body:has(dialog[open]) #horizon-labels,body:not(.universe,.wide) #horizons { display:none }
+			@media(max-width:720px) {
+				#horizon-labels small { display:none }
 			}
 			#caption { text-align:center; text-shadow:0 1px 5px #000; color:#d4deef; font-size:13px }
 			#camera-speed { color:#b5efe6; font:12px/1.15 system-ui; font-variant-numeric:tabular-nums }
@@ -118,6 +130,7 @@
 			}
 			.gs-panel label { display:flex; justify-content:space-between; align-items:center }
 			.gs-panel label[for=gs-detailedDust], .gs-panel label[for=gs-infrared] { cursor:pointer; margin-bottom:10px }
+			.gs-panel label[for=gs-light] { margin:4px 0 12px }
 			#gs-infrared, #gs-detailedDust { width:16px; height:16px; margin:2px 0; accent-color:#b8f5e8; cursor:pointer }
 			.gs-panel output { font-variant-numeric:tabular-nums; color:#b8f5e8 }
 			.gs-panel input[type=range] { display:block; width:100%; margin:0 0 6px; height:26px; cursor:pointer; accent-color:#b8f5e8 }
@@ -231,7 +244,7 @@
 			#explore-system { width:100%; margin-top:7px; border:1px solid #a4f2e94d; background:#13313f; color:#c4fff1; font-size:12px; padding:7px }
 			#explore-system:hover { background:#225567 }
 			body.planetary :is(#survey,#caption,#observatory,#measure,#galaxy-settings,#explorer-log,header dl) { display:none !important }
-			body.planetary nav button:not(#home,#here,#web,#pause,#cinematic,#timeline,#pilot-space) { display:none }
+			body.planetary nav button:not(#real-light,#home,#here,#web,#pause,#cinematic,#timeline,#pilot-space) { display:none }
 			body.piloting > :is(footer,header,#survey,#galaxy-settings,#explorer-log,#hint,#divide), body.clean #flight-hud, #flight-hud [hidden], #boarding [hidden] { display:none !important }
 			#boarding { display:flex; flex-wrap:wrap; justify-content:center; gap:7px; pointer-events:auto; margin:9px 0 0 }
 			#flight-hud { position:fixed; inset:0; z-index:2; padding:max(23px,env(safe-area-inset-top)) 3vw; pointer-events:none; text-shadow:0 1px 5px #02060d; background:linear-gradient(#03081990,transparent 22%,transparent 72%,#020713aa); font-variant-numeric:tabular-nums }
@@ -371,7 +384,7 @@
 			#universe-seed::placeholder { color:#aabed3 }
 			#seed-controls button { font-size:12px; padding:7px }
 			#generate-seed { background:#b8f5e8; color:#05171a }
-			body.universe :is(#observatory,#galaxy-settings,#survey,#explorer-log),body.universe nav button:not(#web,#universe,#home,#here,#cinematic,#timeline,#pilot-space) { display:none }
+			body.universe :is(#observatory,#galaxy-settings,#survey,#explorer-log),body.universe nav button:not(#web,#universe,#home,#here,#cinematic,#timeline,#horizons,#pilot-space) { display:none }
 			@media(max-width:720px) {
 				#cosmos { text-align:left; font-size:12px }
 				#cosmos small { font-size:9px; letter-spacing:.03em }
@@ -545,6 +558,10 @@
 			</svg>
 		</button>
 
+		<div id="horizon-labels" aria-hidden="true">
+			<div><b></b><small>Light leaving now never gets past here</small></div>
+			<div><b></b><small>Space recedes at the speed of light</small></div>
+		</div>
 		<div id="divide" hidden><span>Unmerged dust</span><span>Merged dust</span><i id="bar"></i><input type="range" id="split" aria-label="Lighting split" min="0" max="100" value="50"></div>
 		<footer>
 			<section id="epochs" aria-labelledby="epoch-title" hidden>
@@ -561,10 +578,11 @@
 							<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3 1.5 14 8 3 14.5z"/><path d="M3 2h4v12H3zM9 2h4v12H9z"/></svg>
 						</button>
 						<button id="epoch-today" type="button" title="Return to 13.8 billion years">Today</button>
+						<button id="epoch-log" type="button" aria-pressed="true" title="Give each tenfold age the same length">Log<span> scale</span></button>
 					</div>
 				</div>
-				<input id="age" type="range" min="0" max="30" step="0.01" value="13.8" aria-label="Time since the Big Bang in billions of years" aria-describedby="epoch-info">
-				<div class="epoch-axis" aria-hidden="true"><span>Big Bang</span><span>Today</span><span>Future · 30B years</span></div>
+				<input id="age" type="range" min="0" max="1" step="0.001" value="0.687" aria-label="Time since the Big Bang in billions of years" aria-describedby="epoch-info">
+				<div id="epoch-axis" aria-hidden="true"></div>
 				<div class="epoch-meta">
 					<span id="epoch-info">1.0× expansion · 100% of today’s stars</span>
 					<label><input id="lightcone" type="checkbox" checked>Light travel time and redshift</label>
@@ -608,6 +626,8 @@
 				<button id="universe" aria-pressed="false">Universe</button>
 				<button id="pause" aria-label="Pause or resume motion">Pause</button>
 				<button id="timeline" type="button" aria-expanded="false" aria-controls="epochs">Timeline</button>
+				<button id="horizons" type="button" aria-pressed="false" title="Show how far light leaving now can ever travel">Horizons</button>
+				<button id="real-light" type="button" aria-pressed="false" title="Dim distant galaxies by the light that reaches you">Realistic light</button>
 				<button id="auto">Auto LOD</button>
 				<button id="lodGrid" title="Teal cells split into smaller violet cells near the camera. Gold and blue show star detail.">LOD grid</button>
 				<button id="beauty">Stars</button>
@@ -703,6 +723,9 @@
 				<input id="gs-clumps" type="range" min="0" max="1" step="0.01">
 				<label for="gs-dustAmount">Dust density<output for="gs-dustAmount" id="gs-dustAmount-value"></output></label>
 				<input id="gs-dustAmount" type="range" min="0" max="1.6" step="0.01">
+				<label for="gs-light">Distant galaxies
+					<select id="gs-light"><option value="styled">Stylised</option><option value="real">Realistic</option></select>
+				</label>
 				<label for="gs-detailedDust">Detailed dust<input type="checkbox" id="gs-detailedDust"></label>
 				<label for="gs-infrared">Near-infrared vision<input type="checkbox" id="gs-infrared"></label>
 				<div id="gs-structure">
@@ -787,6 +810,8 @@
 			import { composePlanet, groundOf, inferPlanet, stellarChemistry, waterShare } from 'three/addons/asteria/AsteriaElements.js';
 			import { createAssay } from 'three/addons/asteria/AsteriaAssay.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
+			import { TODAY, END, ageToTrack, emissionAt, eventHorizonAt, expansionAt, fadingAt, hubbleRadiusAt, stellarFraction, trackToAge } from 'three/addons/asteria/AsteriaCosmos.js';
+			import { createHorizons } from 'three/addons/asteria/AsteriaHorizon.js';
 			import {
 				context, highpModelViewMatrix, highpModelNormalViewMatrix,
 				atan, wgslFn, If, Loop, atomicLoad, atomicMin, atomicStore, attributeArray, cameraPosition, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
@@ -800,6 +825,29 @@
 			import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 
 			const query = new URLSearchParams( location.search );
+
+			// A choice kept on this device. Storage is optional.
+			function preference( key, fallback ) {
+
+				let value = fallback;
+				try {
+
+					value = localStorage.getItem( key ) ?? fallback;
+
+				} catch { /* Use the default. */ }
+
+				return { value, save( next ) {
+
+					try {
+
+						localStorage.setItem( key, next );
+
+					} catch { /* Keep the choice for this visit. */ }
+
+				} };
+
+			}
+
 			// Old links still select their destination, without overriding its demographics.
 			query.delete( 'millions' );
 			const regionCount = 2500000;
@@ -3500,116 +3548,10 @@
 			const skyTime = uniform( 0 );
 			let orbitalDays = 0;
 			const spinDays = [ 58.646, - 243.025, 0.99727, 1.02596, 0.41354, 0.444, - 0.7183, 0.6713 ];
-			// Illustrative flat matter + Lambda model. Ages are in Gyr. Radiation is
-			// omitted, so the very early universe and the future are approximations.
-			const { expansionAt, stellarFraction, emissionAt } = ( () => {
-
-				const today = 13.8, end = 30, steps = 6000;
-				const rate = steps / end;
-				const matter = 0.315;
-				const ratio = Math.sqrt( ( 1 - matter ) / matter );
-				const k = Math.asinh( ratio ) / today;
-				const eta = new Float64Array( steps + 1 );
-				const living = new Float64Array( steps + 1 );
-
-				function bounded( value, limit ) {
-
-					return Math.max( 0, Math.min( limit, value || 0 ) );
-
-				}
-
-				function expansionAt( age ) {
-
-					return ( Math.sinh( k * bounded( age, end ) ) / ratio ) ** ( 2 / 3 );
-
-				}
-
-				let longLived = 0, shortLived = 0;
-				const slow = Math.exp( - 1 / ( rate * 100 ) );
-				const fast = Math.exp( - 1 / rate );
-				for ( let i = 1; i <= steps; i ++ ) {
-
-					// Integrate conformal time dt/a(t) in u = cbrt(t) to avoid the
-					// singularity at zero. The time grid has one sample every 5 Myr.
-					const left = Math.cbrt( ( i - 1 ) / rate ), right = Math.cbrt( i / rate );
-					const u = ( left + right ) / 2;
-					eta[ i ] = eta[ i - 1 ] + ( right - left ) * 3 * u * u / expansionAt( u ** 3 );
-
-					// Madau & Dickinson (2014), eq. 15, used as a relative birth rate.
-					// Extrapolate beyond today. The cutoff and the two survival times
-					// are illustrative, not an observed census of individual stars.
-					const t = ( i - 0.5 ) / rate;
-					const x = 1 / expansionAt( t );
-					const births = t < 0.15 ? 0 : x ** 2.7 / ( 1 + ( x / 2.9 ) ** 5.6 );
-					longLived = longLived * slow + 0.9 * births;
-					shortLived = shortLived * fast + 0.1 * births;
-					living[ i ] = longLived + shortLived;
-
-				}
-
-				const horizon = eta[ today * rate ];
-
-				function stellarFraction( age ) {
-
-					const index = bounded( age, end ) * rate;
-					const i = Math.min( Math.floor( index ), steps - 1 );
-					return ( living[ i ] + ( index - i ) * ( living[ i + 1 ] - living[ i ] ) ) / living[ today * rate ];
-
-				}
-
-				function conformal( age ) {
-
-					const i = Math.min( Math.floor( age * rate ), steps - 1 );
-					const start = Math.cbrt( i );
-					const f = ( Math.cbrt( age * rate ) - start ) / ( Math.cbrt( i + 1 ) - start );
-					return eta[ i ] + f * ( eta[ i + 1 ] - eta[ i ] );
-
-				}
-
-				// Comoving radius as a fraction of today's model horizon (46.5 Gly).
-				function lookback( redshift ) {
-
-					const factor = 1 + Math.max( 0, redshift || 0 );
-					const t = Math.asinh( ratio / factor ** 1.5 ) / k;
-					return bounded( 1 - conformal( t ) / horizon, 1 );
-
-				}
-
-				function emissionAt( age, radiusFraction ) {
-
-					const now = bounded( age, end );
-					const distance = bounded( radiusFraction, 1 );
-					if ( distance === 0 ) return { age: now, redshift: 0 };
-					const target = conformal( now ) - distance * horizon;
-
-					// Zero age signals no arriving light. Keep redshift finite for display.
-					if ( target <= 0 ) return { age: 0, redshift: 1100 };
-
-					let lo = 0, hi = steps;
-					while ( hi - lo > 1 ) {
-
-						const mid = ( lo + hi ) >>> 1;
-						if ( eta[ mid ] < target ) lo = mid;
-						else hi = mid;
-
-					}
-
-					const f = ( target - eta[ lo ] ) / ( eta[ hi ] - eta[ lo ] );
-					const u = Math.cbrt( lo );
-					const t = Math.min( now, ( u + f * ( Math.cbrt( hi ) - u ) ) ** 3 / rate );
-					const redshift = bounded( expansionAt( now ) / expansionAt( t ) - 1, 1100 );
-					return { age: t, redshift };
-
-				}
-
-				return { expansionAt, stellarFraction, lookback, emissionAt };
-
-			} )();
-
 			const lookbackTexels = new Uint8Array( 256 * 4 );
 			const lightConeMap = new THREE.DataTexture( lookbackTexels, 256, 1 );
 			lightConeMap.minFilter = lightConeMap.magFilter = THREE.LinearFilter;
-			let epoch = 13.8, playingTime = 0, epochScale = 1;
+			let epoch = TODAY, playingTime = 0, epochScale = 1;
 
 			// The observer is the selected galaxy. The map camera can move outside
 			// the observable volume, so its zoom is not a cosmological distance.
@@ -3642,7 +3584,7 @@
 
 			function stellarAge( age ) {
 
-				return stellarFraction( Math.min( 30, age * universeGrowth ) );
+				return stellarFraction( Math.min( END, age * universeGrowth ) );
 
 			}
 
@@ -3652,28 +3594,50 @@
 
 			}
 
+			// Distances now, rather than the comoving distances on today's map.
+			function formatGly( fraction ) {
+
+				const value = fraction * universeRadius / 1000000;
+				return ( value < 1 ? value.toFixed( 2 ) : value.toFixed( 1 ) ) + 'B ly';
+
+			}
+
+			// The reach of light leaving here now, as a comoving fraction of the
+			// observable radius. Galaxies beyond it can never be visited.
+			let reach = eventHorizonAt( TODAY ), horizonTexts = [ '', '' ];
+			const timeScale = preference( 'asteria.logTime.v1', '1' );
+			let logTime = timeScale.value !== '0';
+
 			function displayEpoch() {
 
 				const age = Math.round( epoch * 100 ) / 100;
-				const label = age.toFixed( 2 ) + ' billion years' + ( age === 13.8 ? ' · Today' : age > 13.8 ? ' · Projection' : age < 0.15 ? ' · Before stars' : '' );
+				const label = age.toFixed( age < 30 ? 2 : 1 ) + ' billion years' + ( age === TODAY ? ' · Today' : age > TODAY ? ' · Projection' : age < 0.15 ? ' · Before stars' : '' );
 				el( 'age-label' ).value = label;
-				el( 'age' ).value = age;
+				el( 'age' ).value = ageToTrack( age, logTime );
+				if ( age === TODAY ) query.delete( 'age' );
+				else query.set( 'age', age );
 				el( 'age' ).setAttribute( 'aria-valuetext', label );
 				const observed = el( 'lightcone' ).checked;
 				epochScale = expansionAt( age );
 				expansion.value = Math.max( 0.001, epochScale );
 				epochLight.value = stellarAge( age );
-				const early = 1 - THREE.MathUtils.smoothstep( age, 2, 13.8 );
-				const late = THREE.MathUtils.smoothstep( age, 13.8, 30 );
-				epochTint.value.set( 1 - 0.39 * early, 1 - 0.13 * ( early + late ), 1 - 0.42 * late );
-				el( 'epoch-info' ).textContent = epochScale.toFixed( 2 ) + '× scale · ' + Math.round( epochLight.value * 100 ) + '% of today’s stars' + ( observed ? ' · Distant light shifts toward red' : '' );
+				const early = 1 - THREE.MathUtils.smoothstep( age, 2, TODAY );
+				const late = THREE.MathUtils.smoothstep( age, TODAY, 30 );
+				const dusk = THREE.MathUtils.smoothstep( age, 30, END );
+				epochTint.value.set( 1 - 0.39 * early, 1 - 0.13 * ( early + late ) - 0.22 * dusk, 1 - 0.42 * late - 0.24 * dusk );
+				reach = eventHorizonAt( age );
+				const share = 100 * Math.min( 1, reach ) ** 3;
+				el( 'epoch-info' ).textContent = ( epochScale < 10 ? epochScale.toFixed( 2 ) : integer.format( Math.round( epochScale ) ) ) + '× scale · ' +
+					Math.round( epochLight.value * 100 ) + '% of today’s stars · ' + ( reach * universeRadius < 10000 ? 'Only our own group in reach' :
+					( share < 0.1 ? 'Under 0.1' : share.toFixed( share < 10 ? 1 : 0 ) ) + '% of galaxies in reach' );
+				horizonTexts = [ 'Event horizon · ' + formatGly( reach * epochScale ), 'Hubble radius · ' + formatGly( hubbleRadiusAt( age ) * epochScale ) ];
 
 				for ( let i = 0; i < 256; i ++ ) {
 
 					const source = observed ? emissionAt( age, i / 255 ) : { age, redshift: 0 };
 					const red = source.redshift / ( 1 + source.redshift );
 					const fraction = Math.min( 1, stellarAge( source.age ) );
-					const light = 255 * Math.sqrt( fraction );
+					const light = 255 * Math.sqrt( fraction ) * ( observed ? fadingAt( age, i / 255, source.redshift ) : 1 );
 					lookbackTexels[ 4 * i ] = light;
 					lookbackTexels[ 4 * i + 1 ] = light * ( 1 - 0.66 * red );
 					lookbackTexels[ 4 * i + 2 ] = light * ( 1 - 0.95 * red );
@@ -3705,6 +3669,23 @@
 
 			}
 
+			function markTimeline() {
+
+				el( 'epoch-log' ).setAttribute( 'aria-pressed', logTime );
+				const marks = logTime ? [ [ 0, 'Big Bang' ], [ 1, '1B' ], [ TODAY, 'Today' ], [ 30, '30B' ], [ END, '150B years' ] ] :
+					[ [ TODAY, 'Today' ], [ 50, '50B' ], [ 100, '100B' ], [ END, '150B years' ] ];
+				el( 'epoch-axis' ).replaceChildren( ...marks.map( ( [ age, text ] ) => {
+
+					const mark = document.createElement( 'span' );
+					mark.textContent = text;
+					mark.style.setProperty( '--at', ageToTrack( age, logTime ) );
+					if ( age === TODAY ) mark.className = 'now';
+					return mark;
+
+				} ) );
+
+			}
+
 			function attachTimeline() {
 
 				el( 'timeline' ).onclick = () => {
@@ -3719,7 +3700,9 @@
 				el( 'age' ).oninput = event => {
 
 					runTimeline( 0 );
-					epoch = event.target.valueAsNumber;
+					epoch = trackToAge( event.target.valueAsNumber, logTime );
+					// Today is one exact moment on a long track. Catch it in passing.
+					if ( Math.abs( event.target.valueAsNumber - ageToTrack( TODAY, logTime ) ) < 0.004 ) epoch = TODAY;
 					displayEpoch();
 
 				};
@@ -3729,25 +3712,37 @@
 				el( 'epoch-today' ).onclick = () => {
 
 					runTimeline( 0 );
-					epoch = 13.8;
+					epoch = TODAY;
+					displayEpoch();
+
+				};
+
+				el( 'epoch-log' ).onclick = () => {
+
+					logTime = ! logTime;
+					timeScale.save( logTime ? '1' : '0' );
+					markTimeline();
 					displayEpoch();
 
 				};
 
 				el( 'epoch-play' ).onclick = () => {
 
-					if ( epoch >= 30 ) epoch = 0;
+					if ( epoch >= END ) epoch = 0;
 					runTimeline( playingTime === 1 ? 0 : 1 );
 
 				};
 
 				el( 'epoch-reverse' ).onclick = () => {
 
-					if ( epoch <= 0 ) epoch = 30;
+					if ( epoch <= 0 ) epoch = END;
 					runTimeline( playingTime === - 1 ? 0 : - 1 );
 
 				};
 
+				const age = Number( query.get( 'age' ) );
+				if ( query.has( 'age' ) && Number.isFinite( age ) ) epoch = THREE.MathUtils.clamp( age, 0, END );
+				markTimeline();
 				displayEpoch();
 
 			}
@@ -3755,8 +3750,9 @@
 			function advanceEpoch( dt ) {
 
 				if ( ! playingTime ) return;
-				epoch = THREE.MathUtils.clamp( epoch + dt * 0.9 * playingTime, 0, 30 );
-				if ( epoch === 0 || epoch === 30 ) runTimeline( 0 );
+				// Cross the track at a steady pace, whichever scale it shows.
+				epoch = trackToAge( ageToTrack( epoch, logTime ) + dt / 45 * playingTime, logTime );
+				if ( epoch === 0 || epoch === END ) runTimeline( 0 );
 				displayEpoch();
 
 			}
@@ -3765,6 +3761,37 @@
 			const mapExposure = uniform( 1 );
 			const galaxyBlend = uniform( 0 );
 			const hostAspect = uniform( 1 );
+
+			// From inside a galaxy, how much of a distant one's dimming to keep. An
+			// exponent of one conserves its light as the disc shrinks below a pixel,
+			// the inverse-square law. A smaller one keeps the web in view, with wider
+			// kernels so that clusters glow softly instead of passing for stars.
+			const galaxyLights = { styled: { loss: 0.1, disc: 0.8, soft: 2.6 }, real: { loss: 1, disc: 0.4, soft: 1 } };
+			const lightLoss = uniform( 0 ), discLight = uniform( 1 ), discBlur = uniform( 1 );
+			const lightChoice = preference( 'asteria.galaxyLight.v1', 'styled' );
+			let galaxyLight = '';
+
+			function setGalaxyLight( value, save = true ) {
+
+				galaxyLight = Object.hasOwn( galaxyLights, value ) ? value : 'styled';
+				const real = galaxyLight === 'real';
+				el( 'gs-light' ).value = galaxyLight;
+				el( 'real-light' ).setAttribute( 'aria-pressed', real );
+				if ( real ) query.set( 'light', 'real' );
+				else query.delete( 'light' );
+				el( 'gs-link' ).hidden = true;
+				if ( save ) lightChoice.save( galaxyLight );
+
+			}
+
+			setGalaxyLight( query.get( 'light' ) ?? lightChoice.value, false );
+			el( 'gs-light' ).onchange = event => setGalaxyLight( event.target.value );
+			el( 'real-light' ).onclick = () => setGalaxyLight( galaxyLight === 'real' ? 'styled' : 'real' );
+			el( 'gs-reset' ).addEventListener( 'click', () => setGalaxyLight( 'styled' ) );
+
+			// Galaxies past the event horizon dim while the horizons are shown.
+			const reachLimit = uniform( 1 ), reachShade = uniform( 0 );
+			const withinReach = distance => smoothstep( reachLimit.mul( 0.985 ), reachLimit.mul( 1.015 ), distance ).mul( reachShade ).oneMinus();
 			// A warped Voronoi foam, after van de Weygaert (2007), arXiv:0707.2877.
 			// The central neighbourhood is illustrative. These are generated positions.
 			let map = makeMap();
@@ -3851,7 +3878,7 @@
 				const fraction = smoothstep( 2.5, 12, apparent );
 				// Filter unresolved lights only. A resolved disc spans its actual
 				// angular diameter, including during the handoff to local stars.
-				const blur = mix( float( 13 ), float( 5 ), smoothstep( 16000, 260000, skyRange.div( scaleFactor ) ) );
+				const blur = mix( float( 13 ), float( 5 ), smoothstep( 16000, 260000, skyRange.div( scaleFactor ) ) ).mul( discBlur );
 				const radius = apparent.pow2().add( blur.mul( fraction.oneMinus() ) ).sqrt();
 
 				// Project an oblate disc. Rotate its in-plane basis onto the screen,
@@ -3876,7 +3903,10 @@
 				const rim = smoothstep( 0.54, 1, data.xyz.length() ).mul( smoothstep( 260000, 790000, range ) ).oneMinus();
 				// Roll off as projected area, without a slope change at the handoff.
 				const density = float( 1 ).div( range.div( 740000 ).pow2().pow2().add( 1 ).sqrt() );
-				const fade = skyFade.mul( epochLight ).mul( farGlow ).mul( local.select( galaxyBlend, rim.mul( density ) ) );
+				// The share of its own light a disc keeps once its image is blurred.
+				const received = local.select( 1, apparent.div( radius ).pow2().pow( lightLoss ).mul( discLight ) )
+					.mul( withinReach( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) ) );
+				const fade = skyFade.mul( epochLight ).mul( farGlow ).mul( local.select( galaxyBlend, rim.mul( density ) ) ).mul( received );
 				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } );
 				const extent = radius.mul( pixel ).mul( fade.greaterThan( 0 ).select( 1, 0 ) );
 				mat.side = THREE.DoubleSide;
@@ -4312,7 +4342,7 @@
 				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
 				const tint = data.w.lessThan( 0 ).select( vec3( 1, 0.69, 0.44 ), vec3( 0.42, 0.63, 1 ) );
 				const transfer = lightFrom( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) );
-				const glow = varying( redshiftColour( tint, transfer ).mul( energy ).mul( localExposure ) );
+				const glow = varying( redshiftColour( tint, transfer ).mul( energy ).mul( localExposure ).mul( withinReach( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) ) ) );
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 10 ).exp().mul( 0.48 ).add( r.mul( - 4 ).exp().mul( 0.09 ) ) );
 				surroundings = new THREE.Mesh( triangle, mat );
@@ -4366,7 +4396,7 @@
 				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.58, 1.33, distance ).mul( 0.78 ).oneMinus() );
 				const transfer = lightFrom( data.xyz.sub( atlasOrigin ).length() );
 				const shifted = redshiftColour( tint, transfer );
-				const glow = varying( shifted.mul( strength ).mul( depth ).mul( atlasOpacity ) );
+				const glow = varying( shifted.mul( strength ).mul( depth ).mul( atlasOpacity ).mul( withinReach( data.xyz.sub( atlasOrigin ).length() ) ) );
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 10 ).exp().add( r.mul( - 4 ).exp().mul( 0.19 ) ) );
 				const mesh = new THREE.Mesh( triangle, mat );
@@ -4498,7 +4528,8 @@
 
 				}
 
-				journey.end = atlasLimit();
+				// Once the map's edge is out of sight, frame the event horizon.
+				journey.end = atlasLimit() / ( epochScale > 2.7 ? 2.7 : 1 );
 				journey.duration = distant ? 4 : 10;
 				if ( immediate || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) {
 
@@ -4512,10 +4543,41 @@
 
 			}
 
+			// Beyond 30 billion years the edge of today's map is far out in the dark.
 			function atlasLimit() {
 
 				const bound = universeRadius + atlasOrigin.value.copy( originRegion ).addScaledVector( webOrigin.value, surveyRadius ).length();
-				return 3.42 * bound * Math.max( 1, epochScale ) * scaleFactor.value / Math.min( 1, camera.aspect );
+				return 3.42 * bound * THREE.MathUtils.clamp( epochScale, 1, 2.7 ) * scaleFactor.value / Math.min( 1, camera.aspect );
+
+			}
+
+			const horizonChoice = preference( 'asteria.horizons.v1', '0' );
+			let showHorizons = query.has( 'horizons' ) ? query.get( 'horizons' ) !== '0' : horizonChoice.value === '1';
+			let horizons;
+
+			function setHorizons( enabled, save = true ) {
+
+				showHorizons = enabled;
+				el( 'horizons' ).setAttribute( 'aria-pressed', enabled );
+				if ( enabled ) query.set( 'horizons', '1' );
+				else query.delete( 'horizons' );
+				if ( save ) horizonChoice.save( enabled ? '1' : '0' );
+
+			}
+
+			setHorizons( showHorizons, false );
+			el( 'horizons' ).onclick = () => setHorizons( ! showHorizons );
+
+			// Both surfaces surround whichever galaxy is the observer's home. Fade
+			// them in as the camera backs out through the event horizon.
+			function updateHorizons( range ) {
+
+				const scale = Math.max( epochScale, 0.001 ) * universeRadius;
+				const shown = showHorizons && ! intro && ! comparing ? THREE.MathUtils.smoothstep( range / ( reach * scale ), 0.35, 1.25 ) : 0;
+				reachLimit.value = reach * universeRadius;
+				reachShade.value = 0.62 * shown;
+				if ( shown > 0 ) horizons ??= createHorizons( scene, el( 'horizon-labels' ) );
+				horizons?.update( camera, renderer.domElement, shown, reach * scale * scaleFactor.value, hubbleRadiusAt( epoch ) * scale * scaleFactor.value, horizonTexts );
 
 			}
 
@@ -4662,6 +4724,11 @@
 				skyFade.value *= 1 - atlasFade;
 				if ( atlasFade === 1 ) surveyMesh.visible = false;
 				homeFade.value = 1 - galaxyBlend.value;
+				// The web takes over its own exposure as the camera pulls away.
+				lightLoss.value = galaxyLights[ galaxyLight ].loss * homeFade.value;
+				discLight.value = THREE.MathUtils.lerp( 1, galaxyLights[ galaxyLight ].disc, homeFade.value );
+				discBlur.value = THREE.MathUtils.lerp( 1, galaxyLights[ galaxyLight ].soft, homeFade.value );
+				updateHorizons( range );
 				if ( wide ) {
 
 					cage.visible = false;
@@ -5389,9 +5456,16 @@
 			function formatDistance( value ) {
 
 				if ( value > 0 && value < 1 ) return precision.format( value * kmPerLightYear / AU_KM ) + ' AU';
+				if ( value >= 1000000000 ) return ( value / 1000000000 ).toFixed( 2 ) + 'B ly';
 				if ( value >= 1000000 ) return ( value / 1000000 ).toFixed( 2 ) + ' Mly';
 				if ( value >= 10000 ) return ( value / 1000 ).toFixed( 1 ) + 'k ly';
 				return Math.round( value ).toLocaleString( 'en-US' ) + ' ly';
+
+			}
+
+			function beyondReach( index ) {
+
+				return galaxyLocation( index ).distanceTo( webOrigin.value ) * surveyRadius > reach * universeRadius;
 
 			}
 
@@ -5400,7 +5474,7 @@
 				if ( ! pick || ! systemPanel.hidden ) return;
 				const world = planetary?.anchored ? planetary.center.value.clone() : targetPoint();
 				const range = pick.galaxy !== undefined && pick.galaxy !== currentGalaxy ?
-					formatDistance( world.length() * 1000 / scaleFactor.value ) + ' from ' + el( 'location' ).textContent :
+					formatDistance( world.length() * 1000 / scaleFactor.value ) + ' from ' + el( 'location' ).textContent + ( beyondReach( pick.galaxy ) ? ' · Beyond reach' : '' ) :
 					formatDistance( world.distanceTo( camera.position ) * 1000 / scaleFactor.value ) + ' from camera';
 				if ( el( 'survey-distance' ).textContent !== range ) el( 'survey-distance' ).textContent = range;
 				const pos = world.project( camera );

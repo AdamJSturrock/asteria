@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, positionGeometry, positionLocal, sin, smoothstep, uniform, vec3 } from 'three/tsl';
+import { attribute, normalLocal, positionGeometry, positionLocal, sin, smoothstep, transformNormalToView, uniform, vec3 } from 'three/tsl';
 import { loadPlant, plantsOf, unpackPlant } from './AsteriaPlants.js';
 import {
 	CANOPY_BUDGET, CANOPY_BURY, CANOPY_CAPACITY, CANOPY_FADE, CANOPY_MOVE, CANOPY_REACH, CANOPY_RISE,
@@ -172,6 +172,9 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		const material = new THREE.MeshLambertNodeMaterial( {
 			map, vertexColors: true, side: leaf || grass ? THREE.DoubleSide : THREE.FrontSide, alphaTest: leaf ? 0.31 : 0
 		} );
+		// Light both sides of a blade from above. Turning the normal round on the
+		// back drew half of every tuft in black.
+		if ( grass ) material.normalNode = transformNormalToView( normalLocal ).normalize();
 		const height = positionGeometry.y.max( 0 );
 		const bend = gust( height, grass ? 0.23 : 0.009 );
 		const distance = positionLocal.sub( observer ).length();

@@ -16,7 +16,7 @@ import {
 	sampler, storage, texture, texture3D, uint, uintBitsToFloat, uniform, uniformArray, unpackHalf2x16, unpackUnorm4x8, varying, vec2, vec3, vec4, vertexIndex, wgslFn
 } from 'three/tsl';
 import { RING_INNER, RING_OUTER, RING_SAMPLES, ringProfile } from './AsteriaGasGiant.js';
-import { CAP, DUST, LAYER, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, blockShapes, iceNoise, octave, tileOf } from './AsteriaRingBlocks.js';
+import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, blockShapes, grooves, iceNoise, octave, tileOf } from './AsteriaRingBlocks.js';
 
 const TAU = Math.PI * 2;
 // Coarsest first: an octahedron, then an icosahedron split up to four times.
@@ -282,7 +282,8 @@ function createEngine( renderer ) {
 	const { levels, data, offsets, noise } = shapes();
 	const tileData = new Float32Array( MAX_TILES * 8 ), tileKeys = new Uint32Array( MAX_TILES * 4 );
 	const tiles = instancedArray( tileData, 'vec4' ).toReadOnly(), keys = instancedArray( tileKeys, 'uvec4' ).toReadOnly();
-	const table = instancedArray( new Float32Array( RING_SAMPLES * 4 ), 'vec4' ).toReadOnly();
+	// The ring's table, then its grooves in the first channel.
+	const table = instancedArray( new Float32Array( ( RING_SAMPLES + GROOVES ) * 4 ), 'vec4' ).toReadOnly();
 	const surfaces = instancedArray( data, 'vec4' ).toReadOnly();
 	const written = instancedArray( TOTAL * 3, 'uvec4' );
 	const read = storage( written.value, 'uvec4' ).toReadOnly();
@@ -327,7 +328,10 @@ function createEngine( renderer ) {
 			const x = r.sub( RING_INNER ).mul( RING_SAMPLES / ( RING_OUTER - RING_INNER ) ).sub( 0.5 ).toVar();
 			const i = x.floor();
 			const stuff = mix( table.element( i.clamp( 0, RING_SAMPLES - 1 ).toUint() ), table.element( i.add( 1 ).clamp( 0, RING_SAMPLES - 1 ).toUint() ), x.sub( i ) ).toVar();
-			const depth = ringDepth( { blocked: stuff.x } ).toVar();
+			const g = r.sub( RING_INNER ).mul( NARROW / ( RING_OUTER - RING_INNER ) ).fract().mul( GROOVES ).sub( 0.5 ).toVar();
+			const gi = g.floor();
+			const groove = mix( table.element( gi.clamp( 0, GROOVES - 1 ).toUint().add( RING_SAMPLES ) ).x, table.element( gi.add( 1 ).clamp( 0, GROOVES - 1 ).toUint().add( RING_SAMPLES ) ).x, g.sub( gi ) );
+			const depth = ringDepth( { blocked: stuff.x } ).mul( groove.sub( 0.4 ).mul( 1.1 ).add( 1 ) ).toVar();
 			If( ringRandom( { key, n: uint( 1 ) } ).lessThan( depth.min( CAP ).div( CAP ).mul( stuff.w.oneMinus() ) ), () => {
 
 				const place = ringPlace( { key, cell, k, centre: a.xyz, axis: b, phase } ).toVar();
@@ -429,6 +433,7 @@ function createEngine( renderer ) {
 			if ( owner === field ) return;
 			owner = field;
 			table.value.array.set( values );
+			grooves( values ).forEach( ( v, i ) => table.value.array[ ( RING_SAMPLES + i ) * 4 ] = v );
 			table.value.needsUpdate = true;
 
 		},

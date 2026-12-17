@@ -74,11 +74,40 @@ export function sampleRing( table, r ) {
 /** Optical depth straight through, from the share of light blocked. */
 export const depthOf = blocked => max( 0, - log( max( 1e-4, 1 - blocked ) ) );
 
+// The sheet adds grooves too fine for its table once it is near: the table
+// itself again, 23.7 times narrower and averaged over four samples. GROOVES
+// entries, one per four of the table.
+export const GROOVES = RING_SAMPLES / 4, NARROW = 23.7;
+const grooved = new WeakMap();
+export function grooves( table ) {
+
+	let list = grooved.get( table );
+	if ( ! list ) {
+
+		list = Float32Array.from( { length: GROOVES }, ( _, i ) => ( table[ i * 16 ] + table[ i * 16 + 4 ] + table[ i * 16 + 8 ] + table[ i * 16 + 12 ] ) / 4 );
+		grooved.set( table, list );
+
+	}
+
+	return list;
+
+}
+
+/** Optical depth at a radius in planet radii, with the grooves the sheet shows up close, and the share of fine dust. */
+export function depthAt( table, r ) {
+
+	const [ blocked, , , dust ] = sampleRing( table, r ), list = grooves( table );
+	const u = ( r - RING_INNER ) / ( RING_OUTER - RING_INNER ) * NARROW, x = ( u - floor( u ) ) * GROOVES - 0.5;
+	const i = floor( x ), f = x - i, a = list[ min( GROOVES - 1, max( 0, i ) ) ], b = list[ min( GROOVES - 1, max( 0, i + 1 ) ) ];
+	return { depth: depthOf( blocked ) * ( 1 + 1.1 * ( a + ( b - a ) * f - 0.4 ) ), dust };
+
+}
+
 /** Chance that a cell at this radius, in planet radii, holds a block. Fine dust is never a block. */
 export function fill( table, r ) {
 
-	const [ blocked, , , dust ] = sampleRing( table, r );
-	return min( depthOf( blocked ), CAP ) / CAP * ( 1 - dust );
+	const { depth, dust } = depthAt( table, r );
+	return min( depth, CAP ) / CAP * ( 1 - dust );
 
 }
 

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { ringProfile } from '../../examples/jsm/asteria/AsteriaGasGiant.js';
 import {
-	CAP, DUST, OCTAVES, PERIOD, SHAPES, SPACING, TILE, bandFill, blockAt, blockShapes, column, depthOf, fill, octave, resolved, sampleRing, tileAt, tileOf
+	CAP, DUST, OCTAVES, PERIOD, SHAPES, SPACING, TILE, bandFill, blockAt, blockShapes, column, fill, octave, resolved, tileAt, tileOf
 } from '../../examples/jsm/asteria/AsteriaRingBlocks.js';
 
 const giant = ( seed, options = {} ) => ( {
@@ -81,8 +81,7 @@ assert( blocks( saturn, tile( 2, 2.5 ), table ).every( b => b === null ) );
 				shadow += Math.PI / 4 * b.size ** 2;
 
 			} );
-			const [ blocked, , , dust ] = sampleRing( table, t.radius / metres );
-			expected += ( 1 - DUST ) * ( 1 - dust ) * Math.min( CAP, depthOf( blocked ) ) / OCTAVES * ( TILE * cell ) * t.arc;
+			for ( let c = 0; c < TILE; c ++ ) expected += ( 1 - DUST ) * CAP * fill( table, ( t.radius + ( c + 0.5 - TILE / 2 ) * cell ) / metres ) / OCTAVES * cell * t.arc;
 
 		}
 

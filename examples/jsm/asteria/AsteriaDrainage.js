@@ -508,7 +508,39 @@ function* traceRivers( { n, spacing, heights, surface }, outlet, { receiver, ord
 
 	}
 
-	return { count, px, py, bend, level, width, next, trunk, starts, links };
+	// Metres from each cell to the nearest river, up to 2 km. Green follows
+	// the water this far into dry country.
+	const near = new Float32Array( total ).fill( 2000 );
+	for ( let k = 0; k < count; k ++ ) {
+
+		const j = next[ k ];
+		if ( j < 0 ) continue;
+		const steps = Math.ceil( 2 * Math.hypot( px[ j ] - px[ k ], py[ j ] - py[ k ] ) ) + 1;
+		for ( let s = 0; s <= steps; s ++ ) {
+
+			const x = Math.round( px[ k ] + ( px[ j ] - px[ k ] ) * s / steps ), y = Math.round( py[ k ] + ( py[ j ] - py[ k ] ) * s / steps );
+			if ( x >= 0 && y >= 0 && x < n && y < n ) near[ y * n + x ] = 0;
+
+		}
+
+	}
+
+	yield;
+	const side = spacing, corner = spacing * Math.SQRT2;
+	for ( let y = 1; y < n; y ++ ) for ( let x = 1, k = y * n + 1; x < n - 1; x ++, k ++ ) {
+
+		near[ k ] = Math.min( near[ k ], near[ k - 1 ] + side, near[ k - n ] + side, near[ k - n - 1 ] + corner, near[ k - n + 1 ] + corner );
+
+	}
+
+	yield;
+	for ( let y = n - 2; y >= 0; y -- ) for ( let x = n - 2, k = y * n + n - 2; x >= 1; x --, k -- ) {
+
+		near[ k ] = Math.min( near[ k ], near[ k + 1 ] + side, near[ k + n ] + side, near[ k + n + 1 ] + corner, near[ k + n - 1 ] + corner );
+
+	}
+
+	return { count, px, py, bend, level, width, next, trunk, starts, links, near };
 
 }
 
@@ -579,8 +611,9 @@ const hit = { edge: 0, level: 0, width: 0 };
 export function carve( survey, x, y, h, water = null ) {
 
 	const { n, spacing, heights, surface, blend, rock, rivers } = survey;
-	if ( water ) water.edge = Infinity;
+	if ( water ) water.edge = water.valley = Infinity;
 	if ( x < 1 || y < 1 || x > n - 2 || y > n - 2 ) return h;
+	if ( water && rivers.near ) water.valley = sampleGrid( rivers.near, n, x, y );
 	if ( h <= 0 ) return h;
 	const cell = Math.round( y ) * n + Math.round( x );
 	const worn = sampleGrid( blend, n, x, y );

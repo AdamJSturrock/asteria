@@ -374,6 +374,24 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 
 	}
 
-	return { seed, latitude, longitude, measured: !! relief, uvAt, heightAt, seaAt, glowAt, quantiles, tint, landTint };
+	// How far the land has turned from leaf to dust, 0 to 1, judged by the
+	// hue the map gives the nearest dry land. A dry belt keeps its trees by
+	// the rivers and its green along the water.
+	const living = ( planet.surface === 'earth' || planet.surface === 'ocean' ) && pixels && mask;
+	const leaf = new THREE.Color( planet.foliage?.orbit ?? 0x416b42 ), dust = new THREE.Color( 0xd3a369 );
+	const hue = c => c.multiplyScalar( 1 / Math.max( 1e-4, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b ) );
+	hue( leaf );
+	hue( dust ).sub( leaf );
+	const span = dust.r * dust.r + dust.g * dust.g + dust.b * dust.b, land = new THREE.Color();
+	function drynessAt( x, z ) {
+
+		if ( ! living ) return 0;
+		hue( landTint( x, z, land.setRGB( 0, 0, 0 ) ) ).sub( leaf );
+		// Farmland and dry grass sit halfway, and still grow trees.
+		return THREE.MathUtils.smoothstep( ( land.r * dust.r + land.g * dust.g + land.b * dust.b ) / span, 0.45, 0.92 );
+
+	}
+
+	return { seed, latitude, longitude, measured: !! relief, uvAt, heightAt, seaAt, glowAt, quantiles, tint, landTint, drynessAt };
 
 }

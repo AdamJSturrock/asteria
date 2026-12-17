@@ -168,7 +168,7 @@ export function createBasin( { planet, radius, seed, natural, axes, base, margin
 	const cell = new THREE.Vector2();
 	function shape( x, z, h, water ) {
 
-		if ( water ) water.edge = Infinity;
+		if ( water ) water.edge = water.valley = Infinity;
 		if ( ! active ) return h;
 		offsets( active.anchor, x, z, cell );
 		return carve( active.survey, cell.x / SPACING + half, cell.y / SPACING + half, h, water );

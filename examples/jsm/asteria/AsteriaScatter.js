@@ -125,7 +125,7 @@ export function createScatter( { scene, planet, seed, terrain } ) {
 
 					if ( biome !== 'Forest' && biome !== 'Grassland' ) continue;
 					if ( patch > 0.62 ) continue;
-					keep = biome === 'Forest' ? 0.42 : 0.17;
+					keep = biome === 'Forest' ? 0.42 : 0.17 * ( 1 - 0.6 * ( terrain.drynessAt?.( px, pz ) ?? 0 ) );
 					size = 0.6 + 0.75 * hash( seed, i, j, salt + 4 );
 
 				}

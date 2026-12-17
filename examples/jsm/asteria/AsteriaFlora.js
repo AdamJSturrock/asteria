@@ -299,7 +299,8 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 		const biome = terrain.biomeAt( x, z );
 		if ( biome !== 'Forest' && biome !== 'Grassland' ) return;
-		if ( tree && biome !== 'Forest' && random( Math.floor( x ), Math.floor( z ), 8 ) > 0.23 ) return;
+		// Open country holds a few trees, and a dry belt fewer still.
+		if ( tree && biome !== 'Forest' && random( Math.floor( x ), Math.floor( z ), 8 ) > 0.23 * ( 1 - 0.8 * ( terrain.drynessAt?.( x, z ) ?? 0 ) ) ) return;
 		const y = terrain.heightAt( x, z );
 		const d = x * x + z * z;
 		const sea = - d / ( radius + Math.sqrt( Math.max( 0, radius * radius - d ) ) );

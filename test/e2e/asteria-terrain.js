@@ -111,6 +111,41 @@ for ( const angle of [ 0, Math.PI ] ) {
 
 }
 
+// A living world reads its dry belts from the hue of the map: dust where
+// the land is sand coloured, none where it is the colour of its leaves.
+{
+
+	const width = 512, height = 256, pixels = new Uint8Array( width * height * 4 ), mask = new Uint8Array( width * height * 4 );
+	const leaf = 0x38524b;
+	for ( let i = 0; i < width * height; i ++ ) {
+
+		const west = i % width < 256, shade = 0.8 + 0.4 * ( i % 7 ) / 7;
+		const [ r, g, b ] = west ? [ 211, 163, 105 ] : [ leaf >> 16, leaf >> 8 & 255, leaf & 255 ];
+		pixels.set( [ r * shade, g * shade, b * shade, 255 ], i * 4 );
+
+	}
+
+	const reference = { width, height, surface: new Int16Array( width * height ).fill( 300 ), pixels, mask };
+	const globe = { quaternion: new THREE.Quaternion().setFromAxisAngle( new THREE.Vector3( 0, 0, 1 ), Math.PI / 2 ) };
+	const living = createGeography( { planet: { surface: 'ocean', color: '#808080', foliage: { orbit: leaf } }, radius, globe, albedo: { userData: { geography: { reference } } } } );
+	const barren = createGeography( { planet: { surface: 'desert', color: '#808080' }, radius, globe, albedo: { userData: { geography: { reference } } } } );
+	const at = new THREE.Vector2();
+	let dry = 0, green = 0;
+	for ( let d = - 900000; d <= 900000; d += 50000 ) {
+
+		living.uvAt( 0, d, at );
+		const u = at.x * width, value = living.drynessAt( 0, d );
+		assert( value >= 0 && value <= 1 );
+		if ( u < 254 ) assert( value > 0.85, `Sand read as ${ value }` ), dry ++;
+		if ( u > 258 ) assert( value < 0.15, `Leaves read as ${ value }` ), green ++;
+		assert.equal( barren.drynessAt( 0, d ), 0 );
+
+	}
+
+	assert( dry > 0 && green > 0, 'The test must cross from sand to leaves' );
+
+}
+
 // Re-enter at a new tangent origin. The site seed changes but the planet
 // seed and every metre of relief at the shared location must survive.
 const target = new THREE.Vector3( 154321, 0, - 29342 );

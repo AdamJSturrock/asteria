@@ -262,7 +262,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// Rivers wear their valleys into that ground once a survey is ready.
 	// Every caller reads the worn height: mesh, hull, plants and walker.
 	const basin = wet ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, 700 ), margin: landingMargin } ) : null;
-	const river = { edge: Infinity, level: 0, width: 0 };
+	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity };
 	let revision = 0, refresh = 0;
 
 	function elevation( x, z, limit = 0 ) {
@@ -285,7 +285,23 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	// Plants and stones ask for the biome of a spot, then its river, then its
 	// height. Work that place out once.
-	const site = { x: NaN, z: NaN, height: 0, edge: Infinity };
+	const site = { x: NaN, z: NaN, height: 0, edge: Infinity, dry: 0 };
+
+	// Dry belts of a living world, as the map from orbit paints them. The
+	// prepared valley keeps its own climate.
+	function dryness( x, z ) {
+
+		if ( ! wet || ! geography ) return 0;
+		const away = natural ? 1 : smooth( Math.sqrt( x * x + z * z ), 3400, 18000 );
+		return away > 0 ? away * geography.drynessAt( x, z ) : 0;
+
+	}
+
+	function drynessAt( x, z ) {
+
+		return x === site.x && z === site.z ? site.dry : dryness( x, z );
+
+	}
 
 	// Metres outside the nearest river, negative in the water.
 	function riverAt( x, z ) {
@@ -358,6 +374,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		site.x = x;
 		site.z = z;
 		site.edge = river.edge;
+		site.dry = 0;
 		if ( icy ) return 'Snow';
 		if ( lava ) return 'Volcanic';
 		if ( desert ) return 'Desert';
@@ -368,7 +385,10 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		const { snow, trees, guided } = climateLines( x, z );
 		if ( h > snow + 140 * guided ) return 'Snow';
 		if ( h > trees + 95 * guided ) return 'Rock';
-		const watered = river.edge < 46;
+		// Trees follow the water across open country, and further from it
+		// in a dry belt, where little else grows.
+		site.dry = dryness( x, z );
+		const watered = river.edge < 46 || river.valley < 30 + 130 * site.dry;
 		if ( natural && relief.traits.rough > 0.12 ) {
 
 			// Nothing takes root on a slope that sheds its own soil.
@@ -377,8 +397,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 		}
 
-		// Trees follow the water across open country.
-		return watered || climate( x, z ) > 0.23 ? 'Forest' : 'Grassland';
+		return watered || climate( x, z ) > 0.23 + 0.6 * site.dry ? 'Forest' : 'Grassland';
 
 	}
 
@@ -456,6 +475,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	const silt = new THREE.Color( 0x73918b ), basalt = new THREE.Color( 0x33464c );
 	const tint = new THREE.Color(), straw = new THREE.Color( foliage?.tip ?? 0xb6bf52 );
 	const lush = new THREE.Color( foliage?.lush ?? 0x3c5a22 );
+	// Watered meadows in a dry belt, greener than the turf around them.
+	const verdant = base.clone().offsetHSL( 0, 0.14, 0.03 );
 
 	const cells = 80, row = cells + 1, count = row * row;
 	const levels = [];
@@ -566,7 +587,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 						traits[ k * 4 ] = relief ? relief.traits.rough : 0;
 						traits[ k * 4 + 1 ] = relief ? relief.traits.sand : 0;
 						traits[ k * 4 + 2 ] = relief ? relief.traits.melt : 0;
-						traits[ k * 4 + 3 ] = river.edge;
+						// Past the banks, the distance to the river's middle.
+						traits[ k * 4 + 3 ] = Number.isFinite( river.edge ) ? river.edge : river.valley;
 						if ( natural ) {
 
 							// mappedElevation has already located this point on the globe.
@@ -681,6 +703,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 				if ( natural ) geography.landTint( x, z, tint, 0.14 + ( 0.66 - 0.26 * smooth( m, 0.1, 0.7 ) ) * smooth( h, 0, 12 ) );
 				else if ( geography && d > 3400 ) geography.landTint( x, z, tint, 0.66 * smooth( d, 3400, 20000 ) * smooth( h, 0, 9 ) );
 				tint.multiplyScalar( 1 + 0.15 * broad * smooth( h, 1, 18 ) );
+				// In a dry belt the green keeps to the valleys.
+				const dry = edge < 760 && step < 600 ? dryness( x, z ) : 0;
+				if ( dry > 0 ) tint.lerp( verdant, 0.92 * dry * Math.min( 1, 240 / step ) * ( 1 - smooth( edge + 90 * broad, 60, 760 ) ) * ( 1 - smooth( h, trees * 0.5, trees ) ) );
 				if ( edge < 110 ) {
 
 					// Damp meadows along the water. A ring too coarse to follow
@@ -898,7 +923,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
-	return { setFade, update, survey, heightAt, riverAt, biomeAt, levelNear, landingMargin, water, dispose, ready: ground.ready, get revision() {
+	return { setFade, update, survey, heightAt, riverAt, biomeAt, drynessAt, levelNear, landingMargin, water, dispose, ready: ground.ready, get revision() {
 
 		return revision;
 

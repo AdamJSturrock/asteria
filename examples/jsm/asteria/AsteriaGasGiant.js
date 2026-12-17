@@ -109,9 +109,9 @@ export function lookOf( planet ) {
 	const roll = stream( planet.seed ^ 0x51ab7e09 )();
 	if ( planet.surface === 'gas' ) {
 
-		if ( temperature > 1250 ) return 'inferno';
-		if ( temperature > 780 ) return 'alkali';
-		if ( temperature > 330 ) return 'azure';
+		if ( temperature > 1000 ) return 'inferno';
+		if ( temperature > 680 ) return 'alkali';
+		if ( temperature > 300 ) return 'azure';
 		if ( temperature > 165 ) return roll < 0.72 ? 'water' : 'rose';
 		// Cold giants keep the hue their address already had.
 		const hue = parseInt( planet.color.slice( 1 ), 16 );
@@ -121,8 +121,8 @@ export function lookOf( planet ) {
 
 	}
 
-	if ( temperature > 1100 ) return 'inferno';
-	if ( temperature > 700 ) return 'alkali';
+	if ( temperature > 1000 ) return 'inferno';
+	if ( temperature > 720 ) return 'alkali';
 	const small = radius < 3.3;
 	if ( small && temperature > 380 ) return 'smog';
 	if ( small && temperature > 190 ) return roll < 0.68 ? 'veiled' : 'teal';
@@ -384,13 +384,14 @@ export function giantProfile( planet ) {
 	if ( planet.name === 'Saturn' ) for ( const wave of waves ) wave.amount *= 0.3;
 
 	const tables = lanesOf( { planet, look, bands, jets, storms, poles, random } );
-	const glow = smooth( planet.temperature, 780, 1500 );
+	const glow = smooth( planet.temperature, 600, 1180 );
 	return {
 		name, look, bands, jets, storms, waves, poles, ...tables,
 		seed: ( planet.seed ^ 0x71c9b2d5 ) | 0, swirl: look.swirl, contrast: look.contrast, veil: look.veil,
 		eddies: [ [ 4.3, 0.6 ], [ 9.7, 1.05 ], [ 21, 1.5 ], [ 44, 1.9 ] ],
 		haze: rgb( look.haze ), streak: rgb( look.streak ), deep: rgb( look.deep ), glow,
-		heat: emberOf( planet.temperature ),
+		// The gaps look down on gas far hotter than the cloud tops.
+		heat: emberOf( planet.temperature * 1.1 + 860 ),
 		// Streaks of high white cloud, common on cold blue giants.
 		cirrus: { blue: 0.75, teal: 0.5, azure: 0.4, water: 0.35, pale: 0.12 }[ name ] ?? 0.16
 	};

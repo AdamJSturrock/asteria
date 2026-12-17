@@ -3,7 +3,7 @@ import {
 	Fn, cubeTexture, float, modelViewProjection, positionGeometry, sampler, screenCoordinate, texture, texture3D, uniform, uniformArray, vec2, vec3, vec4, wgslFn
 } from 'three/tsl';
 import {
-	LANES, RING_INNER, RING_OUTER, RING_SAMPLES, STORMS, WAVES, emberOf, giantProfile, laneAt, ringProfile
+	LANES, RING_INNER, RING_OUTER, RING_SAMPLES, STORMS, WAVES, giantProfile, laneAt, ringProfile
 } from './AsteriaGasGiant.js';
 
 // The GPU half of AsteriaGasGiant. Three bakes run once per planet:
@@ -333,8 +333,8 @@ fn giantDeck(tops: texture_cube<f32>, topsSampler: sampler, folds: texture_2d<f3
 	let dim = dot(color,vec3f(0.33))/max(0.04,dot(deep,vec3f(0.33)));
 	let low = mix(rich,deep*dim,0.16)*(0.95-0.35*smoothstep(0.0,1.0,-h));
 	// The upper deck throws its shadow away from the sun.
-	let cast = smoothstep(-0.12,0.3,h+slope*0.4)*(1.0-cover)*0.5;
-	let detailed = mix(color,mix(low,high,cover)*(1.0-cast),rough);
+	let umbra = smoothstep(-0.12,0.3,h+slope*0.4)*(1.0-cover)*0.5;
+	let detailed = mix(color,mix(low,high,cover)*(1.0-umbra),rough);
 	return mat2x4f(vec4f(detailed,clamp(top.a+0.3*h*rough,0.0,1.0)),vec4f(slope*rough,0.0,0.0,0.0));
 }
 `, [ giantOrigin ] );
@@ -731,7 +731,6 @@ export function createGiant( { planet, renderer, light, eye, sunlight, rings } )
 	// system, so the outer giants keep their colours.
 	const strength = Math.max( sunlight.value.r, sunlight.value.g, sunlight.value.b );
 	const sun = uniform( sunlight.value.clone().multiplyScalar( Math.min( 1.25, 1.3 * strength ** 0.4 ) / strength ) );
-	const heat = emberOf( planet.temperature * 1.12 + 560 );
 	const haze = uniform( new THREE.Vector4( ...profile.haze, profile.veil ) );
 	const surface = giantSurface( {
 		tops, topsSampler: sampler( tops ), folds, curls: noise, curlsSampler: sampler( noise ),
@@ -739,7 +738,7 @@ export function createGiant( { planet, renderer, light, eye, sunlight, rings } )
 		turns: vec4( turns.element( here.toInt() ).xy, turns.element( next.toInt() ).xy ), join: lane.fract(),
 		fine: float( THREE.MathUtils.clamp( 0.32 + 0.72 * look.swirl * ( 1 - look.veil ), 0.3, 1.1 ) ),
 		pale: uniform( new THREE.Color( ...profile.streak ) ), deep: uniform( new THREE.Color( ...profile.deep ) ),
-		haze, ember: uniform( new THREE.Vector4( ...heat, 3.2 * profile.glow ** 1.5 ) ),
+		haze, ember: uniform( new THREE.Vector4( ...profile.heat, 3.2 * profile.glow ** 1.5 ) ),
 		shade: rings ? rings.shade : float( 1 ), ringlight: float( rings ? 0.02 * ( planet.ringOpacity ?? 0 ) : 0 )
 	} );
 

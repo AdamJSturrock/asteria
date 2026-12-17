@@ -154,6 +154,9 @@ function bandsOf( planet, look, random ) {
 
 	const { zones, belts } = look;
 	const pick = list => rgb( list[ floor( random() * random() * list.length * 0.999 ) ] );
+	// Few bands are pure cream or pure rust. Most fall somewhere between.
+	const belted = () => blend( pick( belts ), pick( zones ), 0.62 * random() ** 1.7 );
+	const zoned = () => blend( pick( zones ), pick( belts ), 0.5 * random() ** 2.4 );
 	if ( planet.name === 'Jupiter' ) {
 
 		// South to north in degrees, with the names observers use.
@@ -169,10 +172,10 @@ function bandsOf( planet, look, random ) {
 	}
 
 	const list = [];
-	const count = look.bands * ( 0.8 + 0.45 * random() );
+	const count = look.bands * ( planet.name === 'Saturn' ? 1.1 : 0.62 + 0.85 * random() );
 	// The equatorial zone is the widest. Some planets have a dark equator.
 	const wide = ( 5 + 9 * random() ) * ( 15 / count ) ** 0.6;
-	const dark = planet.name ? planet.name !== 'Saturn' && random() < 0.22 : false;
+	const dark = planet.name ? planet.name !== 'Saturn' && random() < 0.3 : false;
 	for ( const side of [ - 1, 1 ] ) {
 
 		let lat = side < 0 ? wide * ( 0.75 + 0.4 * random() ) : wide, belt = ! dark;
@@ -181,7 +184,7 @@ function bandsOf( planet, look, random ) {
 
 			const size = 190 / count * ( 0.45 + 1.05 * random() ) * ( belt ? 1 : 0.82 ) * mix( 1, 0.74, lat / 90 );
 			const edge = lat + size > 74 ? 90 : lat + size;
-			half.push( { from: lat, to: edge, belt, color: belt ? pick( belts ) : pick( zones ), act: ( belt ? 0.55 + 0.6 * random() : 0.18 + 0.3 * random() ) } );
+			half.push( { from: lat, to: edge, belt, color: belt ? belted() : zoned(), act: ( belt ? 0.55 + 0.6 * random() : 0.18 + 0.3 * random() ) } );
 			lat = edge;
 			belt = ! belt;
 
@@ -190,7 +193,7 @@ function bandsOf( planet, look, random ) {
 		if ( side < 0 ) list.push( ...half.reverse().map( b => ( { ...b, to: - b.from } ) ) );
 		else {
 
-			list.push( { to: wide, belt: dark, color: dark ? pick( belts ) : rgb( zones[ 0 ] ), act: dark ? 0.7 : 0.3 } );
+			list.push( { to: wide, belt: dark, color: dark ? belted() : rgb( zones[ 0 ] ), act: dark ? 0.7 : 0.3 } );
 			list.push( ...half );
 
 		}
@@ -326,7 +329,7 @@ export function giantProfile( planet ) {
 	const solar = [ 'Jupiter', 'Saturn', 'Uranus', 'Neptune' ].includes( planet.name );
 	if ( ! solar ) {
 
-		look.contrast *= 0.75 + 0.5 * random();
+		look.contrast *= 0.5 + 0.75 * random();
 		look.swirl *= 0.7 + 0.65 * random();
 		look.veil *= 0.6 + 0.9 * random();
 		const tint = rgb( parseInt( ( planet.hue ?? planet.color ).slice( 1 ), 16 ) ), drift = 0.22 * random(), other = looks[ name === 'jovian' ? 'umber' : name === 'umber' ? 'rose' : name === 'rose' ? 'amber' : name ];
@@ -449,6 +452,9 @@ function lanesOf( { planet, look, bands, jets, storms, poles, random } ) {
 
 	};
 
+	// One hemisphere can be clearer and bluer, depending on the season.
+	const season = planet.name === 'Saturn' ? 0.3 : planet.name === 'Jupiter' ? 0 : ( random() < 0.45 ? 0.45 : 0.1 ) * ( 2 * random() - 1 );
+
 	let stream = 0;
 	const edges = bands.map( b => b.to * DEG ), calm = planet.surface === 'neptune' ? 3.4 : 1,
 		softness = bands.map( () => ( 0.006 + 0.05 * random() ** 2.2 ) * ( 1 + look.veil ) * calm );
@@ -487,6 +493,7 @@ function lanesOf( { planet, look, bands, jets, storms, poles, random } ) {
 		color = color.map( c => max( 0.002, c * ( 1 + 0.42 * look.contrast * fine ) ) );
 		// A cap inside a standing wave has a sharp edge, so its sides show.
 		const wave = poles[ lat < 0 ? 0 : 1 ], rim = wave.lat / DEG;
+		color = blend( color, blend( pole, deep, 0.35 ), abs( season ) * smooth( lat * sign( season ), 0.1, 1.1 ) );
 		const polar = wave.sides ? smooth( abs( deg ), rim - 1.2, rim + 1.2 ) * 0.8 + 0.2 * smooth( abs( deg ), rim, 90 ) : smooth( abs( deg ), cap[ 0 ], cap[ 1 ] );
 		color = blend( color, pole.map( c => c * ( 1 + 0.35 * fine ) ), 0.82 * polar );
 		// A second pigment stirred into the first: rust into cream, slate into rust.

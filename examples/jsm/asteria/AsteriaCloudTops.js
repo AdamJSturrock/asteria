@@ -325,7 +325,9 @@ fn giantDeck(tops: texture_cube<f32>, topsSampler: sampler, folds: texture_2d<f3
 	}
 	let top = textureSampleGrad(tops,topsSampler,q+push,qx,qy);
 	let color = top.rgb*top.rgb;
-	let rough = min(1.0,fine*(0.45+0.55*min(origin[0].w,1.2))*near);
+	// Broad regions are rougher or smoother than their neighbours.
+	let mood = textureSampleLevel(curls,curlsSampler,fract((q*7.3+vec3f(1.7,6.1,3.9))*0.125),0.0).w+0.5*broad;
+	let rough = min(1.0,fine*(0.45+0.55*min(origin[0].w,1.2))*(0.35+0.75*smoothstep(-0.5,0.45,mood))*near);
 	// Two decks: pale cloud on top, and richer, darker air in the gaps below.
 	let cover = smoothstep(-0.12,0.2,h);
 	let high = mix(color,pale,0.3)*(0.92+0.3*smoothstep(0.1,1.1,h));
@@ -736,7 +738,8 @@ export function createGiant( { planet, renderer, light, eye, sunlight, rings } )
 		tops, topsSampler: sampler( tops ), folds, curls: noise, curlsSampler: sampler( noise ),
 		point: positionGeometry, eye, light, sunlight: sun,
 		turns: vec4( turns.element( here.toInt() ).xy, turns.element( next.toInt() ).xy ), join: lane.fract(),
-		fine: float( THREE.MathUtils.clamp( 0.32 + 0.72 * look.swirl * ( 1 - look.veil ), 0.3, 1.1 ) ),
+		// Ice giants stay calm however close the pilot gets.
+		fine: float( THREE.MathUtils.clamp( 0.12 + 0.95 * look.swirl * ( 1 - look.veil ), 0.16, 1.1 ) * ( planet.surface === 'neptune' ? 0.72 : 1 ) ),
 		pale: uniform( new THREE.Color( ...profile.streak ) ), deep: uniform( new THREE.Color( ...profile.deep ) ),
 		haze, ember: uniform( new THREE.Vector4( ...profile.heat, 3.2 * profile.glow ** 1.5 ) ),
 		shade: rings ? rings.shade : float( 1 ), ringlight: float( rings ? 0.02 * ( planet.ringOpacity ?? 0 ) : 0 )

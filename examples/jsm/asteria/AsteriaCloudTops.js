@@ -780,7 +780,8 @@ export function createGiant( { planet, renderer, light, eye, sunlight, rings } )
 	// Sunlight fades with distance more slowly here than in the rest of the
 	// system, so the outer giants keep their colours.
 	const strength = Math.max( sunlight.value.r, sunlight.value.g, sunlight.value.b );
-	const sun = uniform( sunlight.value.clone().multiplyScalar( Math.min( 1.25, 1.3 * strength ** 0.4 ) / strength ) );
+	const brightness = Math.min( 1.25, 1.3 * strength ** 0.4 );
+	const sun = uniform( sunlight.value.clone().multiplyScalar( brightness / strength ) );
 	const haze = uniform( new THREE.Vector4( ...profile.haze, profile.veil ) );
 	const surface = giantSurface( {
 		tops, topsSampler: sampler( tops ), folds, curls: noise, curlsSampler: sampler( noise ),
@@ -828,7 +829,7 @@ export function createGiant( { planet, renderer, light, eye, sunlight, rings } )
 	}
 
 	const giant = {
-		profile, surface, shell, thickness, update,
+		profile, surface, shell, thickness, brightness, update,
 		get sharp() {
 
 			return !! close;

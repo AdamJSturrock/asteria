@@ -6031,7 +6031,7 @@
 				const kind = planet.surface || 'rock';
 				const water = kind === 'earth' || kind === 'ocean';
 				const ice = kind === 'ice', lava = kind === 'lava';
-				const cloudy = kind === 'cloud';
+				const atmosphere = kind === 'cloud';
 				const breeze = tops && bakeWind( tops, detailed ? 160 : 64 );
 				const frequency = 1.35 + rng() * 1.7;
 				const seaLevel = ( kind === 'ocean' ? 0.649 : 0.518 ) + rng() * 0.052;
@@ -6073,7 +6073,7 @@
 					let base = tint, light = 1, cloud = 0;
 					let ocean = 0, glow = 0, relief = 0;
 
-					if ( cloudy ) {
+					if ( atmosphere ) {
 
 						// A rotating elliptical vortex curls each belt around its eye.
 						// The second, smaller storm sits in the opposite hemisphere.
@@ -6167,7 +6167,7 @@
 
 					}
 
-					if ( ! water && ! cloudy ) surface[ k / 4 ] = 120 + relief * 5250;
+					if ( ! water && ! atmosphere ) surface[ k / 4 ] = 120 + relief * 5250;
 					const gain = light * ( 1 - cloud );
 					pixels[ k ] = ( base >> 16 ) * gain + cloud * 244;
 					pixels[ k + 1 ] = ( base >> 8 & 255 ) * gain + cloud * 249;
@@ -7434,6 +7434,7 @@
 						if ( ! giant ) material.colorNode = planetAir( positionGeometry, localEye, localLight, air );
 						const shell = new THREE.Mesh( sphere, material );
 						shell.scale.setScalar( giant ? giant.thickness : 1.046 );
+						shell.name = 'Orbital air';
 						shell.raycast = () => {};
 
 						mesh.add( shell );

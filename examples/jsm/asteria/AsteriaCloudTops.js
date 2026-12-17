@@ -387,9 +387,9 @@ fn giantSurface(tops: texture_cube<f32>, topsSampler: sampler, folds: texture_2d
 	// east of noon before it has had time to cool.
 	if (ember.a > 0.001) {
 		let noon = vec3f(light.x*0.82+light.z*0.57,light.y,light.z*0.82-light.x*0.57);
-		let warmth = 0.34+0.66*smoothstep(-0.85,0.75,dot(n,noon));
-		let gap = smoothstep(0.66,0.2,deck[0].w);
-		radiance += ember.rgb*ember.a*warmth*(0.1+2.6*gap*gap)*(0.5+0.5*mu);
+		let warmth = (0.22+0.78*smoothstep(-0.9,0.7,dot(n,noon)))*(1.0-0.62*smoothstep(-0.1,0.5,sun));
+		let gap = 1.0-smoothstep(0.2,0.62,deck[0].w);
+		radiance += ember.rgb*ember.a*warmth*(0.06+2.8*gap*gap*gap)*(0.5+0.5*mu);
 	}
 	return radiance;
 

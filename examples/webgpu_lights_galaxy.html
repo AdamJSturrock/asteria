@@ -6031,7 +6031,7 @@
 				const water = kind === 'earth' || kind === 'ocean';
 				const ice = kind === 'ice', lava = kind === 'lava';
 				const cloudy = kind === 'cloud';
-				const breeze = tops && bakeWind( tops, detailed ? 192 : 96 );
+				const breeze = tops && bakeWind( tops, detailed ? 160 : 64 );
 				const frequency = 1.35 + rng() * 1.7;
 				const seaLevel = ( kind === 'ocean' ? 0.649 : 0.518 ) + rng() * 0.052;
 				const stormLatitude = ( rng() - 0.5 ) * 1.08;

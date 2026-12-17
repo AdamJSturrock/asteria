@@ -494,25 +494,33 @@ function eddies() {
 	const total = new Float32Array( size ** 3 * 4 );
 	for ( const [ cells, gain ] of [ [ 8, 1 ], [ 16, 0.42 ] ] ) {
 
-		const step = size / cells;
+		const step = size / cells, rate = gain * cells / 8, wrap = cells - 1;
 		const lattice = Float32Array.from( { length: cells ** 3 * 3 }, () => 2 * random() - 1 );
-		for ( let k = 0, o = 0; k < size; k ++ ) for ( let j = 0; j < size; j ++ ) for ( let i = 0; i < size; i ++, o += 4 ) {
+		// Distance to both ends of a cell, with the weight there and its slope.
+		const ends = Array.from( { length: 2 * step }, ( _, i ) => {
 
-			const at = [ i / step, j / step, k / step ];
-			const cell = at.map( Math.floor ), f = at.map( ( v, n ) => v - cell[ n ] );
-			const t = f.map( v => v * v * v * ( v * ( v * 6 - 15 ) + 10 ) ), s = f.map( v => 30 * v * v * ( v * ( v - 2 ) + 1 ) );
-			for ( let c = 0; c < 8; c ++ ) {
+			const f = ( i >> 1 ) / step, t = f * f * f * ( f * ( f * 6 - 15 ) + 10 ), s = 30 * f * f * ( f * ( f - 2 ) + 1 );
+			return i & 1 ? [ f - 1, t, s ] : [ f, 1 - t, - s ];
 
-				const b = [ c & 1, c >> 1 & 1, c >> 2 ];
-				const n = ( ( ( cell[ 2 ] + b[ 2 ] ) % cells ) * cells + ( cell[ 1 ] + b[ 1 ] ) % cells ) * cells + ( cell[ 0 ] + b[ 0 ] ) % cells;
-				const gx = lattice[ n * 3 ], gy = lattice[ n * 3 + 1 ], gz = lattice[ n * 3 + 2 ];
-				const value = gx * ( f[ 0 ] - b[ 0 ] ) + gy * ( f[ 1 ] - b[ 1 ] ) + gz * ( f[ 2 ] - b[ 2 ] );
-				const w = [ 0, 1, 2 ].map( a => b[ a ] ? t[ a ] : 1 - t[ a ] ), d = [ 0, 1, 2 ].map( a => b[ a ] ? s[ a ] : - s[ a ] );
-				const rate = gain * cells / 8;
-				total[ o ] += rate * ( gx * w[ 0 ] * w[ 1 ] * w[ 2 ] + value * d[ 0 ] * w[ 1 ] * w[ 2 ] );
-				total[ o + 1 ] += rate * ( gy * w[ 0 ] * w[ 1 ] * w[ 2 ] + value * w[ 0 ] * d[ 1 ] * w[ 2 ] );
-				total[ o + 2 ] += rate * ( gz * w[ 0 ] * w[ 1 ] * w[ 2 ] + value * w[ 0 ] * w[ 1 ] * d[ 2 ] );
-				total[ o + 3 ] += gain * value * w[ 0 ] * w[ 1 ] * w[ 2 ];
+		} );
+		for ( let c = 0; c < 8; c ++ ) for ( let k = 0, o = 0; k < size; k ++ ) {
+
+			const cx = c & 1, cy = c >> 1 & 1, cz = c >> 2;
+			const [ z, wz, dz ] = ends[ k % step * 2 + cz ], a = ( Math.floor( k / step ) + cz & wrap ) * cells;
+			for ( let j = 0; j < size; j ++ ) {
+
+				const [ y, wy, dy ] = ends[ j % step * 2 + cy ], b = ( a + ( Math.floor( j / step ) + cy & wrap ) ) * cells;
+				for ( let i = 0; i < size; i ++, o += 4 ) {
+
+					const end = ends[ i % step * 2 + cx ], x = end[ 0 ], wx = end[ 1 ];
+					const n = ( b + ( Math.floor( i / step ) + cx & wrap ) ) * 3;
+					const gx = lattice[ n ], gy = lattice[ n + 1 ], gz = lattice[ n + 2 ], value = gx * x + gy * y + gz * z;
+					total[ o ] += rate * wy * wz * ( gx * wx + value * end[ 2 ] );
+					total[ o + 1 ] += rate * wx * wz * ( gy * wy + value * dy );
+					total[ o + 2 ] += rate * wx * wy * ( gz * wz + value * dz );
+					total[ o + 3 ] += gain * value * wx * wy * wz;
+
+				}
 
 			}
 

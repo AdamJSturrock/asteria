@@ -486,12 +486,12 @@ function createRig() {
 	 */
 	function light( sun, colour, lit, exposure ) {
 
-		const gain = sun ? Math.min( 2.4, 1 / exposure ) : 1;
+		const gain = sun ? Math.min( 4, 1 / exposure ) : 1;
 		key.position.copy( sun ?? studio );
 		key.color.copy( colour ?? white );
 		key.intensity = sun ? 3 * lit * gain : 2.6;
-		rim.intensity = sun ? ( 0.25 + 0.5 * lit ) * gain : 3.5;
-		fill.intensity = sun ? ( 0.16 + 0.55 * lit ) * gain : 1.35;
+		rim.intensity = sun ? ( 0.42 + 0.35 * lit ) * gain : 3.5;
+		fill.intensity = sun ? ( 0.2 + 0.5 * lit ) * gain : 1.35;
 
 	}
 

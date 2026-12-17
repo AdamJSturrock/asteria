@@ -20,7 +20,7 @@ It uses `WebGPURenderer` and TSL on three.js 0.187. No planet imagery or data fi
 | "One volumetric cloud shell at every altitude" | **True, with extras** | One density function for cover, clouds and cloud shadow (`evalUnifiedGlobalWeatherTSL`, `sampleGlobalCloudTSL`). 12 steps. Fine layers fade with distance and keep their average. Light colours and density also shift with camera height, and a separate cirrus layer shows below 8.2 km [read] |
 | "Seam-free global weather" | **True in method** | Built from 3D noise on the sphere, so it has no seam. A fair-weather patch is written in above the valley (`heroCell`) [read] |
 | "Drift-free ground-to-orbit camera" | **True in method** | Camera kept in doubles as direction plus height. Tests require under 1 m of drift over 25 wheel steps [read; tests not run] |
-| "About 60 fps on Apple GPUs" | **Being measured** | Their script measures 1280 x 720 at one pixel per point, a third of Asteria's 1920 x 1200 [read] |
+| "About 60 fps on Apple GPUs" | **Mostly true** | On this M4 Air, busy with other jobs, the demo's own counter read 60 fps in 21 of 22 views at 1440 x 900, and 30 above the forest canopy. At Asteria's 1920 x 1200 it read 60 in 14 of 16 views, and 30 in the home valley at 300 m and on the ground [ran]. Their script measures 1280 x 720 [read] |
 | "Earth-scale mountains" | **True in height, not in detail** | Up to 6.8 km high, but smooth: see the 6 km limit above [read] |
 | "Planet-wide 3D forests and boulders" | **Partly** | Trees to 26 km and boulders to 340 m, anywhere on land. But placement is seeded from where the camera was when the area was set up, and again every 120 km (`computeAnchorFrameJS`, `REANCHOR_DIST_M`). A second visit gives a different forest [read] |
 | "3D Gerstner ocean", "underwater dive" | **True** | `oceanAndUnderwater.js` [read]. Asteria already has both |
@@ -55,7 +55,7 @@ I read the code of the demo (a2e3033), our prototype (65ff225) and the rivers br
 | **Fits our three.js** | Yes. Plain TSL; `contextNode`, `maskNode` and `setInterpolation` all exist in our build. `trackTimestamp` is gone | Written for it | Ours |
 | **Fits two scenes and the adapter** | One scene, with the planet's centre fixed under the origin | Already camera-relative | Ours |
 | **Depth** | Normal depth, near 0.35 m, far up to 50,000 km | Reversed | Ours |
-| **GPU cost** | Not measured here. At least 21 noise reads a vertex, 184,576 terrain vertices a frame at most, and the same per **pixel** above 45 km [sum] | 4.7 ms for ground at 1920 x 1200 | Ours, and adding fine bands costs ours nothing per frame |
+| **GPU cost** | Its own GPU timer adds up overlapping passes (it read 55 ms while running at 60 fps), so I do not compare it. At least 21 noise reads a vertex, 184,576 terrain vertices a frame at most, and the same per **pixel** above 45 km [sum] | 4.7 ms for ground at 1920 x 1200 | Ours, and adding fine bands costs ours nothing per frame |
 | **Size and tangle** | 10,900 lines in eleven modules. Most share a bag of uniforms called `u`, and `main.js` (another 4,575 lines) does the wiring | 1,780 lines, one file | Ours |
 
 To give the demo our detail we would have to add 12 or more bands, exact noise cells, a tile cache, reversed depth and variable radius. That is our prototype again.
@@ -65,7 +65,7 @@ What the demo has that we lack is everything **on** the planet: trees to 26 km, 
 
 | Module | Verdict | Replaces in Asteria | Work | What breaks, or why not |
 |---|---|---|---|---|
-| `planetQuadtree.js` | **One idea** | Nothing | 10 to 15 min | Its culling shape: a thin vertical capsule per tile. Our prototype pads **every** tile by 9.5 km (`visible()`), so small tiles behind you are never dropped. That probably explains why all 768 slots filled on the ground |
+| `planetQuadtree.js` | **One idea** | Nothing | 10 to 15 min | Its culling shape: a thin vertical capsule per tile. Our prototype pads **every** tile by 9.5 km (`visible()`), so small tiles behind you are never dropped. We measured it since: that was a small part of why all 768 slots filled. The main causes were the plain cube mapping and the cache. All three are fixed |
 | `planetSurface.js` | No | – | – | Needs the home map, 15 shared uniforms and the Earth recipe |
 | `planetAtmosphere.js`, air | No | – | – | Hand-picked sky colours and an added glow for the rim. Item 9's measured air tables replace exactly this kind of code |
 | `planetAtmosphere.js`, clouds | **Ideas** | Nothing | 20 to 30 min, inside item 10 | One field from ground to orbit, as we planned. Take its belts (wet equator, dry subtropics, storm tracks), and its 94 km and 13 km layers that fade with distance while keeping the average. Not the code: one fixed deck at 1,450 to 3,450 m, 8 to 12 steps, up to 10 texture reads a sample, drawn at full size |
@@ -136,5 +136,5 @@ So: **the graph owns the trunks, and the survey owns everything between them.** 
 ### 4.5 What I could not settle by reading
 
 1. Whether neighbouring surveys agree once they share trunks and hills. Item 4a's first test.
-2. The demo's real frame cost on an M4. It does not affect the verdict: its gaps are missing detail and missing worlds, not speed.
+2. The demo's real frame cost on an M4. Frame rates have been read since (section 2). They do not affect the verdict: its gaps are missing detail and missing worlds, not speed.
 3. How many tiles the tighter culling saves. My earlier count for a similar split was 624 in view against 2,145 all round (note 02).

@@ -505,6 +505,13 @@
 				let bowl=select(0.0,deep*(min(1.0,x*x*1.25)-1.0),x<1.0);
 				return bowl+deep*0.24*(1.0-smoothstep(0.0,0.5,abs(x-1.0)));
 			}
+			// Tiles divide each face by equal angles, so their edges vary by 1.4 to 1
+			// instead of 2.1. Step from u0 by a small angle without subtracting tangents.
+			fn warp(u0:vec2f,a:vec2f)->vec2f{
+				let x=a*0.78539816; let y=x*x;
+				let t=x*(1.0+y*(0.33333333+y*(0.13333333+y*(0.05396825+y*(0.02186949+y*0.00886324)))));
+				return t*(1.0+u0*u0)/(1.0-u0*t);
+			}
 			// Offset between two directions on one cube face, without cancellation.
 			fn turnTo(c0:vec3f,dc:vec3f)->vec3f{
 				let l0=length(c0); let l1=length(c0+dc);
@@ -520,7 +527,7 @@
 				let b=job*${ STRIDE }u;
 				let t0=jobs[b]; let t1=jobs[b+1u]; let t2=jobs[b+2u];
 				let face=i32(t0.w);
-				let d=(vec2f(f32(x),f32(y))-66.0)/64.0*t0.z;
+				let d=warp(t0.xy,(vec2f(f32(x),f32(y))-66.0)/64.0*t0.z);
 				let c0=faceN(face)+faceU(face)*t0.x+faceV(face)*t0.y;
 				let off=turnTo(c0,faceU(face)*d.x+faceV(face)*d.y);
 				let at=t2.zw+d*${ ( MACRO / 2 ).toFixed( 1 ) };
@@ -608,17 +615,17 @@
 			const finish = wgslFn( `
 			fn tileNormal(jobs:ptr<storage,array<vec4<f32>>,read>, heights:texture_2d_array<f32>, job:u32, x:i32, y:i32) -> vec4f {
 				let b=job*${ STRIDE }u; let t0=jobs[b]; let layer=i32(jobs[b+1u].x); let face=i32(t0.w);
-				let d=(vec2f(f32(x),f32(y))-66.0)/64.0*t0.z;
+				let d=warp(t0.xy,(vec2f(f32(x),f32(y))-66.0)/64.0*t0.z);
 				let c=faceN(face)+faceU(face)*(t0.x+d.x)+faceV(face)*(t0.y+d.y);
 				let l=1.0/length(c); let n=c*l;
 				let i=vec2i(clamp(x,1,${ T - 2 }),clamp(y,1,${ T - 2 }));
 				let e=textureLoad(heights,i+vec2i(1,0),layer,0).r; let w=textureLoad(heights,i-vec2i(1,0),layer,0).r;
 				let s=textureLoad(heights,i+vec2i(0,1),layer,0).r; let t=textureLoad(heights,i-vec2i(0,1),layer,0).r;
-				let step=t0.z/64.0;
-				let metres=step*R*l;
+				let uv=t0.xy+d; let step=(1.0+uv*uv)*(t0.z/64.0*0.78539816);
+				let metres=t0.z/64.0*0.78539816*R;
 				// Ease real slopes up at continental texels, where true relief is invisible.
 				let gain=1.0+2.6*smoothstep(9.0,14.5,log2(metres));
-				let du=(faceU(face)-n*dot(n,faceU(face)))*l*step*2.0*R; let dv=(faceV(face)-n*dot(n,faceV(face)))*l*step*2.0*R;
+				let du=(faceU(face)-n*dot(n,faceU(face)))*l*step.x*2.0*R; let dv=(faceV(face)-n*dot(n,faceV(face)))*l*step.y*2.0*R;
 				let normal=normalize(cross(du+n*(e-w)*gain,dv+n*(s-t)*gain));
 				return vec4f(normal,textureLoad(heights,vec2i(x,y),layer,0).r);
 			}
@@ -632,7 +639,7 @@
 					near+=textureLoad(heights,clamp(vec2i(x,y)+o,vec2i(0),vec2i(${ T - 1 })),layer,0).r;
 					far+=textureLoad(heights,clamp(vec2i(x,y)+o*4,vec2i(0),vec2i(${ T - 1 })),layer,0).r;
 				}
-				let metres=jobs[job*${ STRIDE }u].z/64.0*R;
+				let metres=jobs[job*${ STRIDE }u].z/64.0*0.78539816*R;
 				return clamp(((h-near*0.25)*1.2+(h-far*0.25)*0.4)/metres,-1.0,1.0);
 			}
 			` , [ common ] );
@@ -899,7 +906,7 @@
 			document.body.append( renderer.domElement );
 			await renderer.init();
 
-			const LAYERS = Math.min( 768, renderer.backend.device.limits.maxTextureArrayLayers );
+			const LAYERS = Math.min( 1024, renderer.backend.device.limits.maxTextureArrayLayers );
 			const layers = ( format, type ) => {
 
 				const map = new THREE.StorageArrayTexture( T, T, LAYERS );
@@ -957,7 +964,7 @@
 			const tileUp = wgslFn( `
 			fn tileUp(jobs:ptr<storage,array<vec4<f32>>,read>, job:u32, x:i32, y:i32) -> vec3f {
 				let t0=jobs[job*${ STRIDE }u]; let face=i32(t0.w);
-				let d=(vec2f(f32(x),f32(y))-66.0)/64.0*t0.z;
+				let d=warp(t0.xy,(vec2f(f32(x),f32(y))-66.0)/64.0*t0.z);
 				return normalize(faceN(face)+faceU(face)*(t0.x+d.x)+faceV(face)*(t0.y+d.y));
 			}
 			`, [ common ] );
@@ -973,10 +980,10 @@
 
 			// ---------------------------------------------------------------- tiles
 
-			const ROOT = 2 * R, MAXLEVEL = Math.ceil( Math.log2( ROOT / 26 ) ), MAXTILES = 2048;
+			const ROOT = R * Math.PI / 2, toU = a => Math.tan( a * Math.PI / 4 ), toA = u => Math.atan( u ) * 4 / Math.PI, MAXLEVEL = Math.ceil( Math.log2( ROOT / 26 ) ), MAXTILES = 2048;
 			// Split a tile when one of its texels would cover this many pixels. Three
 			// tile edges is the least that keeps neighbours one level apart.
-			let reach = 3.4, texelPixels = Number( query.get( 'px' ) ) || 0;
+			let reach = 3.4, squeeze = 1, texelPixels = Number( query.get( 'px' ) ) || 0;
 			const instances = new THREE.StorageBufferAttribute( new Float32Array( MAXTILES * 16 ), 4 );
 			const eye = [ 0, 0, 0 ], eyeDir = [ 0, 0, 0 ];
 			let eyeHeight = 0, groundHeight = 0, stamp = 0, drawn = 0, made = 0, pendingTiles = 0;
@@ -985,9 +992,10 @@
 
 			const makeNode = ( face, level, ix, iy, parent ) => {
 
-				const hs = 2 ** - level, uc = ( 2 * ix + 1 ) * hs - 1, vc = ( 2 * iy + 1 ) * hs - 1;
+				// ac and bc are equal angles across the face. uc and vc lie on the cube.
+				const hs = 2 ** - level, ac = ( 2 * ix + 1 ) * hs - 1, bc = ( 2 * iy + 1 ) * hs - 1, uc = toU( ac ), vc = toU( bc );
 				const dir = faceDir( face, uc, vc, [ 0, 0, 0 ] );
-				return { face, level, ix, iy, parent, hs, uc, vc, dir, size: ROOT * hs, layer: - 1, used: 0, children: null };
+				return { face, level, ix, iy, parent, hs, ac, bc, uc, vc, dir, size: ROOT * hs, layer: - 1, used: 0, children: null };
 
 			};
 
@@ -1009,9 +1017,9 @@
 
 				}
 
-				u = Math.max( node.uc - node.hs, Math.min( node.uc + node.hs, u ) );
-				v = Math.max( node.vc - node.hs, Math.min( node.vc + node.hs, v ) );
-				faceDir( node.face, u, v, near );
+				u = Math.max( node.ac - node.hs, Math.min( node.ac + node.hs, toA( u ) ) );
+				v = Math.max( node.bc - node.hs, Math.min( node.bc + node.hs, toA( v ) ) );
+				faceDir( node.face, toU( u ), toU( v ), near );
 				const r = R + groundHeight;
 				return Math.hypot( near[ 0 ] * r - eye[ 0 ], near[ 1 ] * r - eye[ 1 ], near[ 2 ] * r - eye[ 2 ] );
 
@@ -1020,12 +1028,22 @@
 			const frustum = new THREE.Frustum(), ball = new THREE.Sphere();
 			function visible( node ) {
 
-				const r = node.size * 0.78 + 9500, d = node.dir;
+				const d = node.dir;
 				// Horizon test on bounding angles, with room for mountains.
 				const c = dot3( d, eyeDir ), limit = Math.acos( Math.min( 1, R / Math.max( R, R + eyeHeight ) ) ) + Math.acos( R / ( R + 9500 ) ) + node.size * 0.75 / R;
 				if ( limit < Math.PI && Math.acos( Math.max( - 1, Math.min( 1, c ) ) ) > limit ) return false;
-				ball.center.set( d[ 0 ] * R - eye[ 0 ], d[ 1 ] * R - eye[ 1 ], d[ 2 ] * R - eye[ 2 ] );
-				ball.radius = r;
+				// Centre each ball on its own ground. A fixed margin for the tallest
+				// mountain would keep every small tile behind the camera.
+				if ( node.ground === undefined ) {
+
+					const h = heightAt( d, Math.max( FIRST, octaveCount( node ) ) );
+					node.ground = world.kind === 0 ? Math.max( 0, h ) : h;
+
+				}
+
+				const r = R + node.ground;
+				ball.center.set( d[ 0 ] * r - eye[ 0 ], d[ 1 ] * r - eye[ 1 ], d[ 2 ] * r - eye[ 2 ] );
+				ball.radius = node.size * 0.78 + Math.min( 9500, node.size * 0.75 + 4 );
 				return frustum.intersectsSphere( ball );
 
 			}
@@ -1048,11 +1066,13 @@
 					for ( const child of node.children ) {
 
 						child.seen = visible( child );
-						if ( child.seen && child.layer < 0 ) {
+						if ( ! child.seen ) continue;
+						// Keep finished children while they wait for their siblings.
+						child.used = stamp;
+						if ( child.layer < 0 ) {
 
 							ready = false;
 							wanted.push( { node: child, order: range / node.size } );
-							child.used = stamp;
 
 						}
 
@@ -1106,7 +1126,14 @@
 
 						let oldest = null;
 						for ( const other of resident ) if ( other.used < stamp - 1 && ( ! oldest || other.used < oldest.used ) ) oldest = other;
-						if ( ! oldest ) break;
+						if ( ! oldest ) {
+
+							// Everything in the cache is on screen. Ask for slightly softer
+							// tiles instead of loading and dropping the same ones for ever.
+							squeeze = Math.min( 3, squeeze * 1.02 );
+							break;
+
+						}
 						free.push( oldest.layer );
 						oldest.layer = - 1;
 						oldest.children = null;
@@ -1121,6 +1148,7 @@
 				}
 
 				pendingTiles = wanted.length - n;
+				if ( ! wanted.length && squeeze > 1 ) squeeze = Math.max( 1, squeeze * 0.997 );
 				if ( n ) {
 
 					jobData.needsUpdate = true;
@@ -1159,7 +1187,7 @@
 					a[ o + 4 ] = node.uc; a[ o + 5 ] = node.vc; a[ o + 6 ] = node.face; a[ o + 7 ] = node.layer;
 					a[ o + 8 ] = parent.layer; a[ o + 9 ] = node.parent ? ( node.ix & 1 ) * 64 : - 1; a[ o + 10 ] = ( node.iy & 1 ) * 64; a[ o + 11 ] = reach * node.size * 2;
 					// Repeat the ground texture on whole cycles of the cube face.
-					const metres = R * node.hs * 2;
+					const metres = node.size;
 					a[ o + 12 ] = ( node.ix * ( metres / DETAIL ) ) % 1024 % 1; a[ o + 13 ] = ( node.iy * ( metres / DETAIL ) ) % 1024 % 1; a[ o + 14 ] = metres / DETAIL; a[ o + 15 ] = node.level;
 
 				}
@@ -1172,7 +1200,7 @@
 
 			// ---------------------------------------------------------------- mesh and shading
 
-			const GRID = 32, grid = new THREE.BufferGeometry();
+			const GRID = [ 8, 16, 32, 64 ].find( n => n === Number( query.get( 'grid' ) ) ) || 32, grid = new THREE.BufferGeometry();
 			{
 
 				const n = GRID + 3, p = new Float32Array( n * n * 3 ), index = [];
@@ -1207,7 +1235,7 @@
 			fn placeVertex(g:vec3f,i0:vec4f,i1:vec4f,i2:vec4f,i3:vec4f,ground:f32,heights:texture_2d_array<f32>,mode:i32) -> vec4f {
 				let face=i32(i1.z); let c0=faceN(face)+faceU(face)*i1.x+faceV(face)*i1.y; let l0=length(c0); let d0=c0/l0;
 				var st=g.xy;
-				let flat=(st/${ ( GRID / 2 ).toFixed( 1 ) }-1.0)*i0.w;
+				let flat=warp(i1.xy,(st/${ ( GRID / 2 ).toFixed( 1 ) }-1.0)*i0.w);
 				let o=turnTo(c0,faceU(face)*flat.x+faceV(face)*flat.y);
 				let range=length(i0.xyz+o*R+(d0+o)*ground);
 				var m=smoothstep(0.78,0.99,range/i2.w);
@@ -1218,12 +1246,12 @@
 				var h=a;
 				if(m>0.0){ h=mix(a,textureLoad(heights,vec2i(even)*${ 64 / GRID }+vec2i(i2.yz)+2,i32(i2.x),0).r,m); }
 				if(KIND==0){h=max(h,0.0);}
-				let f=(q/${ ( GRID / 2 ).toFixed( 1 ) }-1.0)*i0.w;
+				let f=warp(i1.xy,(q/${ ( GRID / 2 ).toFixed( 1 ) }-1.0)*i0.w);
 				let p=turnTo(c0,faceU(face)*f.x+faceV(face)*f.y);
 				let n=d0+p;
 				if(mode==1){return vec4f(q/${ GRID.toFixed( 1 ) },m,h);}
 				if(mode==2){return vec4f(n,0.0);}
-				let drop=g.z*(i0.w*R*0.02+2.0);
+				let drop=g.z*(i0.w*R*0.016+2.0);
 				return vec4f(i0.xyz+p*R+n*(h-drop),1.0);
 			}
 			`, [ common ] );
@@ -1542,7 +1570,7 @@
 				uniforms.pixel.value = 2 * t / target.height;
 				// Sharpest from orbit, where few tiles are in view and the eye rests longest.
 				const wanted = texelPixels || 1 + 0.75 * ( 1 - smooth( Math.log10( Math.max( 1, eyeHeight - floor ) ), 4.3, 6 ) );
-				reach = Math.max( 3, target.height / ( 2 * t ) / ( 128 * wanted ) );
+				reach = Math.max( 3 / squeeze ** 0.5, target.height / ( 2 * t ) / ( 128 * wanted * squeeze ) );
 				uniforms.eye.value.set( ...eye );
 				uniforms.eyeHeight.value = eyeHeight;
 				uniforms.ground.value = floor;
@@ -1604,7 +1632,7 @@
 			async function verify( level = MAXLEVEL ) {
 
 				const f = faceOf( eyeDir ), [ n, a, b ] = faces[ f ], t = 1 / dot3( eyeDir, n ), cells = 2 ** level;
-				const node = makeNode( f, level, Math.floor( ( dot3( eyeDir, a ) * t + 1 ) / 2 * cells ), Math.floor( ( dot3( eyeDir, b ) * t + 1 ) / 2 * cells ), null );
+				const node = makeNode( f, level, Math.floor( ( toA( dot3( eyeDir, a ) * t ) + 1 ) / 2 * cells ), Math.floor( ( toA( dot3( eyeDir, b ) * t ) + 1 ) / 2 * cells ), null );
 				node.layer = 0;
 				fillJob( node, 0 );
 				jobData.needsUpdate = true;
@@ -1615,12 +1643,12 @@
 				const clock = performance.now();
 				for ( let y = 0, k = 0; y < T; y ++ ) for ( let x = 0; x < T; x ++, k ++ ) {
 
-					faceDir( f, node.uc + ( x - 66 ) / 64 * node.hs, node.vc + ( y - 66 ) / 64 * node.hs, d );
+					faceDir( f, toU( node.ac + ( x - 66 ) / 64 * node.hs ), toU( node.bc + ( y - 66 ) / 64 * node.hs ), d );
 					const e = Math.abs( heightAt( d, count ) - gpu[ k ] );
 					if ( e > worst ) {
 
 						worst = e;
-						at = [ x, y, heightAt( d, count ), gpu[ k ], node.uc + ( x - 66 ) / 64 * node.hs, node.vc + ( y - 66 ) / 64 * node.hs ];
+						at = [ x, y, heightAt( d, count ), gpu[ k ], node.ac + ( x - 66 ) / 64 * node.hs, node.bc + ( y - 66 ) / 64 * node.hs ];
 
 					}
 
@@ -1685,7 +1713,7 @@
 					renderer.compute( raise, JOBS * T * T ); renderer.compute( dressed, JOBS * T * T );
 
 				} );
-				return { size, reach, tiles: drawn, triangles: drawn * ( GRID + 2 ) ** 2 * 2, selectMs, ground, cloud, compose, bakePerTile: bake / JOBS, resident: resident.size, tileMB, macroTime, bakeTime };
+				return { size, reach, squeeze, waiting: pendingTiles, tiles: drawn, triangles: drawn * ( GRID + 2 ) ** 2 * 2, selectMs, ground, cloud, compose, bakePerTile: bake / JOBS, resident: resident.size, tileMB, macroTime, bakeTime };
 
 			}
 
@@ -1741,6 +1769,11 @@
 				get stats() {
 
 					return { drawn, made, pendingTiles, eyeHeight, groundHeight, resident: resident.size };
+
+				},
+				set squeeze( x ) {
+
+					squeeze = x;
 
 				},
 				set texelPixels( x ) {

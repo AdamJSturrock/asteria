@@ -7169,8 +7169,15 @@
 				const p = n.mul( gas ? vec3( 0.23, 1.65, 0.23 ) : vec3( 1 ) );
 				const shift = ( planet.seed & 65535 ) / 65536;
 				const folds = texture( noiseMap, p.xy.add( p.z.mul( vec2( 0.61, - 0.43 ) ) ).mul( 5.7 ).add( shift ) ).r;
-				const grain = texture( noiseMap, p.yz.add( p.x.mul( vec2( - 0.71, 0.33 ) ) ).mul( 29.1 ).add( shift ) ).r;
-				const fine = texture( noiseMap, p.zx.add( p.y.mul( vec2( 0.36, - 0.81 ) ) ).mul( 147.3 ).sub( shift ) ).r;
+				// One flat pattern pushed through a globe smears where the ground
+				// turns away from it. Close detail takes whichever of three faces it.
+				const face = n.abs().pow( vec3( 6 ) );
+				const share = face.div( face.x.add( face.y ).add( face.z ) );
+				const wrap = ( scale, offset ) => texture( noiseMap, n.yz.mul( scale ).add( offset ) ).r.mul( share.x )
+					.add( texture( noiseMap, n.zx.mul( scale ).add( offset ) ).r.mul( share.y ) )
+					.add( texture( noiseMap, n.xy.mul( scale ).add( offset ) ).r.mul( share.z ) );
+				const grain = gas ? texture( noiseMap, p.yz.add( p.x.mul( vec2( - 0.71, 0.33 ) ) ).mul( 29.1 ).add( shift ) ).r : wrap( 29.1, shift );
+				const fine = gas ? texture( noiseMap, p.zx.add( p.y.mul( vec2( 0.36, - 0.81 ) ) ).mul( 147.3 ).sub( shift ) ).r : wrap( 147.3, 1 - shift );
 				let shade = float( 0 );
 
 				if ( planet.surface === 'earth' || planet.surface === 'ocean' ) {

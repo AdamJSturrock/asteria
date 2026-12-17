@@ -1,7 +1,7 @@
 // Undergrowth and loose stone around the pilot, on every world with ground.
 import * as THREE from 'three/webgpu';
-import { attribute, mix, positionGeometry, positionLocal, sin, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl';
-import { hash } from './AsteriaCanopy.js';
+import { attribute, mix, normalLocal, positionGeometry, positionLocal, sin, smoothstep, texture, transformNormalToView, uniform, uv, vec3 } from 'three/tsl';
+import { crownNormals, hash } from './AsteriaCanopy.js';
 import { layersOf } from './AsteriaGround.js';
 import { loadPlant, plantsOf, stonesOf, unpackPlant } from './AsteriaPlants.js';
 
@@ -48,6 +48,11 @@ export function createScatter( { scene, planet, seed, terrain } ) {
 				const own = texture( map, uv() ).rgb.mul( attribute( 'color', 'vec3' ) ).div( brightness( geometry, map ) );
 				material.vertexColors = false;
 				material.colorNode = mix( vec3( own.dot( vec3( 0.2126, 0.7152, 0.0722 ) ) ), own, 0.25 ).clamp( 0.35, 2 );
+
+			} else {
+
+				crownNormals( geometry );
+				material.normalNode = transformNormalToView( normalLocal ).normalize();
 
 			}
 

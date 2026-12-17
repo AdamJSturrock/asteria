@@ -3,7 +3,7 @@ import { attribute, normalLocal, positionGeometry, positionLocal, sin, smoothste
 import { loadPlant, plantsOf, unpackPlant } from './AsteriaPlants.js';
 import {
 	CANOPY_BUDGET, CANOPY_BURY, CANOPY_CAPACITY, CANOPY_FADE, CANOPY_MOVE, CANOPY_REACH, CANOPY_RISE,
-	NEAR_REACH, NEAR_SINK, TREE_STEP, cellKey, crownProxy, hash, prune, spiral
+	NEAR_REACH, NEAR_SINK, TREE_STEP, cellKey, crownNormals, crownProxy, hash, prune, spiral
 } from './AsteriaCanopy.js';
 
 // Packed forest LOD. Millimetre-scale XYZ, repeating bark UVs or normalized leaf UVs,
@@ -172,9 +172,10 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		const material = new THREE.MeshLambertNodeMaterial( {
 			map, vertexColors: true, side: leaf || grass ? THREE.DoubleSide : THREE.FrontSide, alphaTest: leaf ? 0.31 : 0
 		} );
-		// Light both sides of a blade from above. Turning the normal round on the
-		// back drew half of every tuft in black.
-		if ( grass ) material.normalNode = transformNormalToView( normalLocal ).normalize();
+		// Light both sides of a blade from above, and a crown of leaves as one
+		// mass. Turning the normal round on the back drew half of them in black.
+		if ( leaf ) crownNormals( geometry );
+		if ( leaf || grass ) material.normalNode = transformNormalToView( normalLocal ).normalize();
 		const height = positionGeometry.y.max( 0 );
 		const bend = gust( height, grass ? 0.23 : 0.009 );
 		const distance = positionLocal.sub( observer ).length();
@@ -220,6 +221,7 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		const roots = new THREE.InstancedBufferAttribute( new Float32Array( CANOPY_CAPACITY * 3 ), 3 );
 		geometry.setAttribute( 'root', roots.setUsage( THREE.DynamicDrawUsage ) );
 		geometry.computeVertexNormals();
+		crownNormals( geometry );
 
 		const root = attribute( 'root', 'vec3' );
 		const anchor = root.sub( vec3( 0, CANOPY_BURY, 0 ) );
@@ -229,6 +231,7 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		const bend = gust( positionGeometry.y.max( 0 ), 0.009 );
 		const swayed = positionLocal.add( vec3( bend, 0, bend.mul( 0.42 ) ) );
 		const material = new THREE.MeshLambertNodeMaterial( { map, side: THREE.DoubleSide, alphaTest: 0.32 } );
+		material.normalNode = transformNormalToView( normalLocal ).normalize();
 		// Scaling about the anchor keeps a growing crown below ground on any
 		// slope. At zero growth every vertex meets there and nothing is drawn.
 		material.positionNode = anchor.add( swayed.sub( anchor ).mul( growth ) );

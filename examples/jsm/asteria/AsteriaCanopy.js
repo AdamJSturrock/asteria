@@ -125,6 +125,35 @@ export function prune( cache, ci, cj, keep, limit = CACHE_LIMIT ) {
 
 const toLinear = c => c <= 0.04045 ? c / 12.92 : ( ( c + 0.055 ) / 1.055 ) ** 2.4;
 
+/**
+ * Light a crown as one leafy mass. Leaves face every way, so shading each by
+ * its own side left half of them black in full sun. Point them outwards from
+ * the middle of the crown and a little upwards instead.
+ */
+export function crownNormals( geometry ) {
+
+	const { position, normal } = geometry.attributes;
+	const at = position.array, out = normal.array;
+	geometry.computeBoundingBox();
+	const { min, max } = geometry.boundingBox;
+	const cx = ( min.x + max.x ) / 2, cz = ( min.z + max.z ) / 2;
+	const cy = min.y + ( max.y - min.y ) * 0.35;
+	for ( let i = 0; i < at.length; i += 3 ) {
+
+		const x = at[ i ] - cx, y = at[ i + 1 ] - cy, z = at[ i + 2 ] - cz;
+		const d = Math.hypot( x, y, z ) || 1;
+		const ny = y / d + 0.45, n = Math.hypot( x / d, ny, z / d ) || 1;
+		out[ i ] = x / d / n;
+		out[ i + 1 ] = ny / n;
+		out[ i + 2 ] = z / d / n;
+
+	}
+
+	normal.needsUpdate = true;
+	return geometry;
+
+}
+
 // Project the existing tree once per species from two sides and above.
 // A single texture and six triangles retain gaps in the leaves and the
 // slender trunk. All three cards rotate and sway with the original tree.

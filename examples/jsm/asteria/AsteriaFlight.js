@@ -585,7 +585,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	let yaw = 0, pitch = 0, bank = 0, transition = 0, duration = 0;
 	let dayMode = 0;
 	let speed = 0, height = 0, cockpit = false, jump = false, wheel = 0, touchLift = 0;
-	let homeSite = false, lift = false, startHeight = 0, startYaw = 0, startPitch = 0;
+	let homeSite = false, berth = null, lift = false, startHeight = 0, startYaw = 0, startPitch = 0;
 	let exposure, shadows, rig;
 	const craft = { position, velocity, speed: 0, dt: 0, cockpit: false, walking: false };
 	const diveFrom = new THREE.Vector3();
@@ -946,6 +946,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		// Put a wet or obstructed approach on the surveyed landing site.
 		const { x, z } = position;
 		homeSite = world.wet && world.terrain.heightAt( x, z ) < world.sea( x, z ) + 1 || world.outpost.position && Math.hypot( world.outpost.position.x - x, world.outpost.position.z - z ) < 24;
+		// Among hills, set down on the flattest ground within easy reach.
+		berth = homeSite ? { x: 0, z: 0 } : world.natural && world.terrain.levelNear ? world.terrain.levelNear( x, z, clamp( startHeight * 1.5, 120, 700 ) ) : { x, z };
 		phase = 0;
 		setMode( 'landing', 0.65 );
 
@@ -1320,10 +1322,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		} else if ( mode === 'landing' ) {
 
 			phase += dt;
-			const u = smoothstep( phase, 0, clamp( 2 + Math.log1p( Math.max( 0, startHeight ) ) * 0.6, homeSite ? 10 : 3, 13 ) );
-			const move = homeSite ? smoothstep( u, 0.3, 0.78 ) : u;
-			position.x = lerp( chase.x, homeSite ? 0 : chase.x, move );
-			position.z = lerp( chase.z, homeSite ? 0 : chase.z, move );
+			const glide = Math.hypot( berth.x - chase.x, berth.z - chase.z );
+			const u = smoothstep( phase, 0, clamp( 2 + Math.log1p( Math.max( 0, startHeight ) ) * 0.6 + glide / 130, homeSite ? 10 : 3, 13 ) );
+			const move = homeSite ? smoothstep( u, 0.3, 0.78 ) : smoothstep( u, 0, 0.72 );
+			position.x = lerp( chase.x, berth.x, move );
+			position.z = lerp( chase.z, berth.z, move );
 			if ( homeSite ) {
 
 				const peak = Math.max( 125, chase.y );

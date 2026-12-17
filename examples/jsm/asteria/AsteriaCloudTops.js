@@ -211,7 +211,7 @@ fn giantFolds(facts: texture_2d<f32>, lanes: texture_2d<f32>, wind: texture_cube
 	let face = floor(pixel.x/size);
 	let at = floor(pixel-vec2f(face*size,0.0))*2.0/(size-1.0)-1.0;
 	let p = giantFace(i32(face),at);
-	return vec4f(giantTrace(wind,windSampler,p,0.4,24)-p,textureSampleLevel(wind,windSampler,p,0.0).w);
+	return vec4f(giantTrace(wind,windSampler,p,0.22,16)-p,textureSampleLevel(wind,windSampler,p,0.0).w);
 }
 `, [ giantFace, giantTrace ] );
 
@@ -262,59 +262,80 @@ fn giantOrigin(folds: texture_2d<f32>, q: vec3f, sun: vec3f, qx: vec3f, qy: vec3
 }
 ` );
 
-// Colour, cloud height and slope toward the sun in one drifting lane.
+// Colour, cloud height and slope toward the sun in one drifting lane. Detail
+// comes in eight sizes, each 2.6 times finer than the last. The first three
+// are drawn out along the flow. The rest are billows those three push around.
 const giantDeck = wgslFn( `
 fn giantDeck(tops: texture_cube<f32>, topsSampler: sampler, folds: texture_2d<f32>, curls: texture_3d<f32>, curlsSampler: sampler,
 		q: vec3f, qx: vec3f, qy: vec3f, sun: vec3f, fine: f32, pale: vec3f, deep: vec3f) -> mat2x4f {
 
 	let origin = giantOrigin(folds,q,sun,qx,qy);
-	let act = origin[0].w;
-	let rx = length(qx+origin[2].xyz);
-	let ry = length(qy+origin[3].xyz);
-	// Cells per pixel. Favour the sharper direction toward the horizon.
-	let first = 64.0;
-	var foot = pow(max(rx,ry),0.62)*pow(max(min(rx,ry),1e-9),0.38)*first;
+	let turn = mat3x3f(0.0,0.8,0.6,-0.8,0.36,-0.48,-0.6,-0.48,0.64);
+	let first = 60.0;
+	let grow = 2.63;
 	var x = (q+origin[0].xyz)*first;
 	var up = normalize(x);
 	var along = sun+origin[1].xyz;
-	along /= max(1.0,length(along)*0.5);
-	let turn = mat3x3f(0.0,0.8,0.6,-0.8,0.36,-0.48,-0.6,-0.48,0.64);
-	let grow = 2.63;
+	along /= max(1.0,length(along));
+	var sides = vec2f(length(qx+origin[2].xyz),length(qy+origin[3].xyz));
+	// Cells per pixel, favouring the sharper direction toward the horizon.
+	var foot = pow(max(sides.x,sides.y),0.62)*pow(max(min(sides.x,sides.y),1e-9),0.38)*first;
 	var back = mat3x3f(1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0)*(1.0/first);
 	var push = vec3f(0.0);
 	var weight = 1.0;
+	var hill = 1.0;
 	var h = 0.0;
-	var broad = 0.0;
 	var slope = 0.0;
-	var puffs = 0.0;
+	var broad = 0.0;
+	var near = 0.0;
 	for (var i = 0; i < 8; i++) {
-		let show = 1.0-smoothstep(0.2,0.55,foot);
-		if (show <= 0.0) { break; }
+		if (i == 3) {
+			let scale = first*grow*grow*grow;
+			x = (q+push)*scale+vec3f(3.7,11.3,23.9);
+			up = q;
+			along = sun;
+			sides = vec2f(length(qx),length(qy));
+			foot = pow(max(sides.x,sides.y),0.62)*pow(max(min(sides.x,sides.y),1e-9),0.38)*scale;
+		}
+		let show = 1.0-smoothstep(0.09,0.32,foot);
+		if (show <= 0.0) { if (i < 3) { continue; } break; }
 		let g = textureSampleLevel(curls,curlsSampler,fract(x*0.125),0.0);
-		let swirl = cross(up,g.xyz)*0.2;
-		h += g.w*weight*show;
-		slope += dot(g.xyz,along)*weight*show;
+		let swirl = cross(up,g.xyz)*select(0.3,0.2,i < 3);
+		var value = g.w;
+		var rise = dot(g.xyz,along);
+		if (i > 2) {
+			// Round the tops and crease the valleys where cloud is piled high.
+			let r = sqrt(value*value+0.004);
+			let piled = smoothstep(-0.35,0.35,broad);
+			rise = mix(rise,2.2*value/r*rise,piled);
+			value = mix(value,2.2*r-0.55,piled);
+		}
+		h += value*weight*show;
+		slope += rise*hill*show;
 		if (i < 2) { broad += g.w*show; }
+		if (i == 1) { near = show; }
 		if (i < 3) { push += back*swirl*show; }
-		if (i > 2) { puffs += smoothstep(0.22,0.62,g.w)*show*weight; }
-		// Each eddy carries the smaller ones around with it.
 		x = turn*(x+swirl)*grow+vec3f(17.3,5.1,29.7);
 		up = turn*up;
 		along = turn*along;
 		back = back*transpose(turn)*(1.0/grow);
 		foot *= grow;
-		weight *= 0.8;
+		weight *= 0.66;
+		hill *= 0.72;
 	}
 	let top = textureSampleGrad(tops,topsSampler,q+push,qx,qy);
-	var color = top.rgb*top.rgb;
-	let rough = fine*(0.4+0.6*min(act,1.2));
-	// Thin cloud shows the darker deck below. Thick cloud is nearly white.
-	color *= exp2(clamp(h*rough,-1.6,1.6)*0.42);
-	color = mix(color,deep*(0.4+0.6*dot(color,vec3f(0.33))/max(0.04,dot(deep,vec3f(0.33)))),0.3*rough*smoothstep(0.25,1.3,-h));
-	color = mix(color,pale,0.34*rough*smoothstep(0.3,1.4,h));
-	let cluster = smoothstep(-0.1,0.55,broad)*rough;
-	color = mix(color,pale,clamp(0.55*puffs*cluster,0.0,0.75));
-	return mat2x4f(vec4f(color,clamp(top.a+0.22*h,0.0,1.0)),vec4f(slope*rough,cluster*puffs,0.0,0.0));
+	let color = top.rgb*top.rgb;
+	let rough = min(1.0,fine*(0.45+0.55*min(origin[0].w,1.2))*near);
+	// Two decks: pale cloud on top, and richer, darker air in the gaps below.
+	let cover = smoothstep(-0.12,0.2,h);
+	let high = mix(color,pale,0.3)*(0.92+0.3*smoothstep(0.1,1.1,h));
+	let rich = color*(0.45+0.6*color/max(0.004,max(color.r,max(color.g,color.b))));
+	let dim = dot(color,vec3f(0.33))/max(0.04,dot(deep,vec3f(0.33)));
+	let low = mix(rich,deep*dim,0.16)*(0.95-0.35*smoothstep(0.0,1.0,-h));
+	// The upper deck throws its shadow away from the sun.
+	let cast = smoothstep(-0.12,0.3,h+slope*0.4)*(1.0-cover)*0.5;
+	let detailed = mix(color,mix(low,high,cover)*(1.0-cast),rough);
+	return mat2x4f(vec4f(detailed,clamp(top.a+0.3*h*rough,0.0,1.0)),vec4f(slope*rough,0.0,0.0,0.0));
 }
 `, [ giantOrigin ] );
 
@@ -344,7 +365,8 @@ fn giantSurface(tops: texture_cube<f32>, topsSampler: sampler, folds: texture_2d
 	let pigment = deck[0].rgb;
 	// Clouds lean toward or away from the sun. Near the terminator they throw
 	// the longest shadows.
-	let tilt = deck[1].x*0.34;
+	var tilt = deck[1].x*0.3;
+	tilt = 0.5*tilt/(0.5+abs(tilt));
 	let facing = sun-tilt*smoothstep(-0.12,0.1,sun);
 	let direct = 0.5*(facing+sqrt(facing*facing+0.0016))*smoothstep(-0.09,0.05,sun);
 	let light1 = pow(max(direct,1e-5),0.94)*pow(max(mu,0.02),0.1)*shade;

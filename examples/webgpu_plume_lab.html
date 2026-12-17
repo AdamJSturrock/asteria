@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<title>Asteria — Volcanic Plume Lab</title>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0" />
+		<style>
+			:root {
+				color-scheme: dark;
+				--panel: rgba(14, 13, 12, 0.72);
+				--border: rgba(255, 236, 210, 0.14);
+				--text: #efe7dc;
+				--muted: #b2a596;
+				--accent: #e5a95d;
+			}
+
+			* {
+				box-sizing: border-box;
+			}
+
+			html, body {
+				margin: 0;
+				width: 100%;
+				height: 100%;
+				overflow: hidden;
+				background: #14110e;
+				color: var(--text);
+				font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+			}
+
+			canvas {
+				display: block;
+				width: 100%;
+				height: 100%;
+			}
+
+			#hud {
+				position: fixed;
+				top: 16px;
+				left: 16px;
+				width: 282px;
+				padding: 14px 15px 12px;
+				background: var(--panel);
+				border: 1px solid var(--border);
+				border-radius: 10px;
+				backdrop-filter: blur(12px);
+				-webkit-backdrop-filter: blur(12px);
+				box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+				user-select: none;
+			}
+
+			#hud[hidden] {
+				display: none;
+			}
+
+			#hud h1 {
+				margin: 0 0 10px;
+				font-size: 13px;
+				font-weight: 600;
+				letter-spacing: 0.04em;
+				text-transform: uppercase;
+				color: var(--text);
+				display: flex;
+				justify-content: space-between;
+				align-items: baseline;
+			}
+
+			#hud h1 span {
+				font-size: 11px;
+				font-weight: 400;
+				text-transform: none;
+				letter-spacing: 0;
+				color: var(--muted);
+			}
+
+			.row {
+				display: flex;
+				gap: 6px;
+				margin-bottom: 10px;
+			}
+
+			.row button {
+				flex: 1;
+				padding: 6px 8px;
+				border: 1px solid var(--border);
+				border-radius: 6px;
+				background: rgba(255, 255, 255, 0.04);
+				color: var(--text);
+				font: inherit;
+				font-size: 12px;
+				cursor: pointer;
+				transition: background 0.15s ease, border-color 0.15s ease;
+			}
+
+			.row button:hover {
+				background: rgba(255, 255, 255, 0.1);
+			}
+
+			.row button[aria-pressed="true"] {
+				background: rgba(229, 169, 93, 0.22);
+				border-color: rgba(229, 169, 93, 0.65);
+				color: #fff6ea;
+			}
+
+			.control {
+				margin-bottom: 9px;
+			}
+
+			.control label {
+				display: flex;
+				justify-content: space-between;
+				font-size: 12px;
+				color: var(--muted);
+				margin-bottom: 3px;
+			}
+
+			.control output {
+				color: var(--text);
+				font-variant-numeric: tabular-nums;
+			}
+
+			.control input[type="range"] {
+				width: 100%;
+				margin: 0;
+				accent-color: var(--accent);
+				cursor: pointer;
+			}
+
+			#stats {
+				margin-top: 10px;
+				padding-top: 8px;
+				border-top: 1px solid var(--border);
+				font-size: 11px;
+				color: var(--muted);
+				font-variant-numeric: tabular-nums;
+				display: flex;
+				justify-content: space-between;
+			}
+
+			#hint {
+				position: fixed;
+				bottom: 16px;
+				left: 16px;
+				padding: 8px 12px;
+				background: var(--panel);
+				border: 1px solid var(--border);
+				border-radius: 8px;
+				color: #ffb8a8;
+				font-size: 12px;
+			}
+
+			#hint:empty {
+				display: none;
+			}
+		</style>
+	</head>
+	<body>
+		<aside id="hud" aria-label="Plume controls">
+			<h1>Volcanic Plume <span id="seed-label"></span></h1>
+
+			<div class="row" role="group" aria-label="Plume kind">
+				<button id="kind-ice" type="button" aria-pressed="true">Ice</button>
+				<button id="kind-ash" type="button" aria-pressed="false">Ash</button>
+			</div>
+
+			<div class="row" role="group" aria-label="Distance presets">
+				<button id="view-far" type="button">100 km</button>
+				<button id="view-mid" type="button">5 km</button>
+				<button id="view-in" type="button">Inside</button>
+			</div>
+
+			<div class="control">
+				<label for="distance">Distance <output id="distance-out"></output></label>
+				<input id="distance" type="range" min="0" max="100" step="0.1" value="5" />
+			</div>
+
+			<div class="control">
+				<label for="sun">Sun angle <output id="sun-out"></output></label>
+				<input id="sun" type="range" min="0" max="360" step="1" value="125" />
+			</div>
+
+			<div class="control">
+				<label for="sun-elev">Sun elevation <output id="sun-elev-out"></output></label>
+				<input id="sun-elev" type="range" min="4" max="75" step="1" value="20" />
+			</div>
+
+			<div class="control">
+				<label for="wind">Wind <output id="wind-out"></output></label>
+				<input id="wind" type="range" min="0" max="35" step="0.5" value="6" />
+			</div>
+
+			<div id="stats">
+				<span id="timing">Starting WebGPU…</span>
+				<span id="steps-out"></span>
+			</div>
+		</aside>
+		<div id="hint" role="alert"></div>
+
+		<script type="importmap">
+			{
+				"imports": {
+					"three": "../build/three.webgpu.js",
+					"three/webgpu": "../build/three.webgpu.js",
+					"three/tsl": "../build/three.tsl.js",
+					"three/addons/": "./jsm/"
+				}
+			}
+		</script>
+		<script type="module">
+			import * as THREE from 'three/webgpu';
+			import { positionGeometry, uniform, varying, wgslFn } from 'three/tsl';
+			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import {
+				PLUME_PRESETS, columnCenter, columnRadius, createPlume, plumeStepCount
+			} from 'three/addons/asteria/AsteriaPlume.js';
+
+			const query = new URLSearchParams( location.search );
+			const el = id => document.getElementById( id );
+			const clamp = ( x, a, b ) => Math.min( b, Math.max( a, x ) );
+
+			// Atmospheric and surface palettes paired with each plume kind.
+			const WORLDS = {
+				ice: {
+					zenith: 0x4b3a27,
+					horizon: 0xb78b4b,
+					ground: 0x261e16,
+					skyFill: 0x9e7d4a,
+					sun: 0xffe9c7,
+					haze: 0xb68a4c,
+					hazeDensity: 0.000026,
+					fogDensity: 0.000011,
+					cone: 0x1f1b17,
+					plain: 0x1b1713,
+					lavaGlow: false
+				},
+				ash: {
+					zenith: 0x242b38,
+					horizon: 0x807264,
+					ground: 0x1d1714,
+					skyFill: 0x768598,
+					sun: 0xffdfc2,
+					haze: 0x77685c,
+					hazeDensity: 0.000018,
+					fogDensity: 0.000008,
+					cone: 0x171414,
+					plain: 0x131111,
+					lavaGlow: true
+				}
+			};
+
+			function parseNumber( key, fallback ) {
+
+				if ( ! query.has( key ) ) return fallback;
+				const n = Number( query.get( key ) );
+				return Number.isFinite( n ) ? n : fallback;
+
+			}
+
+			function parseDistance() {
+
+				if ( ! query.has( 'distance' ) ) return 5;
+				const raw = query.get( 'distance' ).trim().toLowerCase();
+				if ( raw === 'inside' || raw === 'in' ) return 0;
+				const n = Number( raw );
+				return Number.isFinite( n ) ? clamp( n, 0, 150 ) : 5;
+
+			}
+
+			// Non-linear distance slider so inside, 5 km and 100 km are all easy to dial.
+			function sliderToKm( t ) {
+
+				const u = clamp( t / 100, 0, 1 );
+				if ( u <= 0.005 ) return 0;
+				return 100 * Math.pow( u, 2.5 );
+
+			}
+
+			function kmToSlider( km ) {
+
+				if ( km <= 0.01 ) return 0;
+				return clamp( Math.pow( km / 100, 1 / 2.5 ) * 100, 0, 100 );
+
+			}
+
+			const initialKind = query.get( 'kind' ) === 'ash' ? 'ash' : 'ice';
+			const state = {
+				kind: initialKind,
+				sun: ( ( parseNumber( 'sun', 125 ) % 360 ) + 360 ) % 360,
+				sunElev: clamp( parseNumber( 'sunElev', parseNumber( 'elev', 20 ) ), 4, 75 ),
+				distance: parseDistance(),
+				wind: clamp( parseNumber( 'wind', PLUME_PRESETS[ initialKind ].wind.x ), 0, 40 ),
+				windDir: parseNumber( 'windDir', 90 ),
+				seed: query.get( 'seed' ) ?? 42,
+				frozenTime: query.has( 'time' ) ? Math.max( 0, parseNumber( 'time', 28 ) ) : null,
+				paused: false
+			};
+
+			if ( query.has( 'clean' ) && query.get( 'clean' ) !== '0' ) el( 'hud' ).hidden = true;
+			el( 'seed-label' ).textContent = 'seed ' + state.seed;
+
+			const scene = new THREE.Scene();
+			const camera = new THREE.PerspectiveCamera( 55, window.innerWidth / window.innerHeight, 5, 240000 );
+			const renderer = new THREE.WebGPURenderer( { antialias: true } );
+			renderer.toneMapping = THREE.ACESFilmicToneMapping;
+			renderer.toneMappingExposure = 1.0;
+			renderer.setPixelRatio( Math.min( window.devicePixelRatio || 1, 2 ) );
+			renderer.setSize( window.innerWidth, window.innerHeight );
+
+			const controls = new OrbitControls( camera, renderer.domElement );
+			controls.enableDamping = true;
+			controls.dampingFactor = 0.07;
+			controls.minDistance = 80;
+			controls.maxDistance = 180000;
+
+			// Procedural atmospheric sky dome with a solar Mie halo for backlit shots.
+			const uSkyZenith = uniform( new THREE.Color( WORLDS.ice.zenith ) );
+			const uSkyHorizon = uniform( new THREE.Color( WORLDS.ice.horizon ) );
+			const uSkyGround = uniform( new THREE.Color( WORLDS.ice.ground ) );
+			const uSkySunDir = uniform( new THREE.Vector3( 0.6, 0.34, - 0.72 ).normalize() );
+			const uSkySunCol = uniform( new THREE.Color( WORLDS.ice.sun ) );
+
+			const skyShade = wgslFn( `
+			fn skyShade( localDir: vec3f, zenith: vec3f, horizon: vec3f, ground: vec3f, sunDir: vec3f, sunColor: vec3f ) -> vec3f {
+				let d = normalize( localDir );
+				let up = clamp( d.y, 0.0, 1.0 );
+				let down = clamp( -d.y, 0.0, 1.0 );
+				let sky = mix( horizon, zenith, pow( max( up, 1e-4 ), 0.55 ) );
+				var col = mix( sky, ground, smoothstep( 0.0, 0.14, down ) );
+				let cosSun = clamp( dot( d, sunDir ), -1.0, 1.0 );
+				let glow = pow( max( cosSun, 0.0 ), 9.0 ) * 0.34 + pow( max( cosSun, 0.0 ), 96.0 ) * 1.15;
+				let disc = smoothstep( 0.9991, 0.9997, cosSun ) * 5.0;
+				let above = smoothstep( -0.04, 0.03, d.y );
+				col += sunColor * ( glow + disc ) * above;
+				return col;
+			}
+			` );
+
+			const skyMaterial = new THREE.MeshBasicNodeMaterial( {
+				side: THREE.BackSide,
+				depthWrite: false,
+				depthTest: false,
+				fog: false
+			} );
+			skyMaterial.colorNode = skyShade( {
+				localDir: varying( positionGeometry ),
+				zenith: uSkyZenith,
+				horizon: uSkyHorizon,
+				ground: uSkyGround,
+				sunDir: uSkySunDir,
+				sunColor: uSkySunCol
+			} );
+			const skyDome = new THREE.Mesh( new THREE.SphereGeometry( 1000, 32, 16 ), skyMaterial );
+			skyDome.renderOrder = - 100;
+			skyDome.frustumCulled = false;
+			scene.add( skyDome );
+
+			// Plain dark volcanic cone seated cleanly below y = 0 so the plume vent opens at the origin.
+			// Profile runs from outer base up to the rim and into the crater so LatheGeometry normals face outward/upward.
+			function buildVolcano( ventWidth ) {
+
+				const r = ventWidth * 0.5;
+				const profile = [
+					new THREE.Vector2( Math.max( r * 13.5, 3900 ), - 1150 ),
+					new THREE.Vector2( Math.max( r * 8.0, 2280 ), - 825 ),
+					new THREE.Vector2( Math.max( r * 4.5, 1220 ), - 430 ),
+					new THREE.Vector2( Math.max( r * 2.4, 580 ), - 145 ),
+					new THREE.Vector2( r * 1.75, - 26 ),
+					new THREE.Vector2( r * 1.16, - 4 ),
+					new THREE.Vector2( r * 0.82, - 56 ),
+					new THREE.Vector2( 0, - 92 )
+				];
+				const geom = new THREE.LatheGeometry( profile, 64 );
+				geom.computeVertexNormals();
+				return geom;
+
+			}
+
+			const coneMat = new THREE.MeshStandardMaterial( { color: WORLDS.ice.cone, roughness: 0.94, metalness: 0.04 } );
+			const plainMat = new THREE.MeshStandardMaterial( { color: WORLDS.ice.plain, roughness: 0.97, metalness: 0.02 } );
+			const lavaMat = new THREE.MeshBasicMaterial( { color: new THREE.Color( 3.2, 0.68, 0.12 ) } );
+
+			const cone = new THREE.Mesh( buildVolcano( PLUME_PRESETS.ice.ventWidth ), coneMat );
+			scene.add( cone );
+
+			const plain = new THREE.Mesh( new THREE.CircleGeometry( 320000, 64 ), plainMat );
+			plain.rotation.x = - Math.PI / 2;
+			plain.position.y = - 1150;
+			scene.add( plain );
+
+			const lavaPool = new THREE.Mesh( new THREE.CircleGeometry( PLUME_PRESETS.ice.ventWidth * 0.42, 32 ), lavaMat );
+			lavaPool.rotation.x = - Math.PI / 2;
+			lavaPool.position.y = - 52;
+			lavaPool.visible = false;
+			scene.add( lavaPool );
+
+			const sunLight = new THREE.DirectionalLight( WORLDS.ice.sun, 2.8 );
+			const hemiLight = new THREE.HemisphereLight( WORLDS.ice.skyFill, WORLDS.ice.ground, 0.72 );
+			scene.add( sunLight, hemiLight );
+			scene.fog = new THREE.FogExp2( WORLDS.ice.haze, WORLDS.ice.fogDensity );
+
+			let plume = null;
+			let plumeOptions = null;
+			let simTime = state.frozenTime ?? 28;
+			const sunDir = new THREE.Vector3();
+			const sunCol = new THREE.Color();
+			const skyCol = new THREE.Color();
+			const hazeCol = new THREE.Color();
+			const windVec = { x: 0, z: 0 };
+
+			function buildPlumeOptions() {
+
+				const preset = PLUME_PRESETS[ state.kind ];
+				const windRad = state.windDir * Math.PI / 180;
+				return {
+					...preset,
+					seed: state.seed,
+					height: parseNumber( 'height', preset.height ),
+					ventWidth: parseNumber( 'ventWidth', preset.ventWidth ),
+					strength: parseNumber( 'strength', preset.strength ),
+					gravity: parseNumber( 'gravity', preset.gravity ),
+					temperature: parseNumber( 'temperature', preset.temperature ),
+					wind: {
+						x: Math.sin( windRad ) * state.wind,
+						z: Math.cos( windRad ) * state.wind
+					}
+				};
+
+			}
+
+			function updateWindVector() {
+
+				const windRad = state.windDir * Math.PI / 180;
+				windVec.x = Math.sin( windRad ) * state.wind;
+				windVec.z = Math.cos( windRad ) * state.wind;
+
+			}
+
+			function applyAtmosphere() {
+
+				const world = WORLDS[ state.kind ];
+				const az = state.sun * Math.PI / 180;
+				const elRad = state.sunElev * Math.PI / 180;
+				sunDir.set(
+					Math.sin( az ) * Math.cos( elRad ),
+					Math.sin( elRad ),
+					Math.cos( az ) * Math.cos( elRad )
+				).normalize();
+
+				// Warm the sunlight at low solar elevations while keeping bright midday balance.
+				const lowSun = clamp( 1 - ( state.sunElev - 4 ) / 26, 0, 1 );
+				sunCol.setHex( world.sun );
+				sunCol.g *= 1 - 0.16 * lowSun;
+				sunCol.b *= 1 - 0.34 * lowSun;
+				skyCol.setHex( world.skyFill );
+				hazeCol.setHex( world.haze );
+
+				uSkyZenith.value.setHex( world.zenith );
+				uSkyHorizon.value.setHex( world.horizon );
+				uSkyGround.value.setHex( world.ground );
+				uSkySunDir.value.copy( sunDir );
+				uSkySunCol.value.copy( sunCol );
+
+				sunLight.color.copy( sunCol );
+				sunLight.position.copy( sunDir ).multiplyScalar( 20000 );
+				hemiLight.color.copy( skyCol );
+				hemiLight.groundColor.setHex( world.ground );
+				scene.fog.color.copy( hazeCol );
+				scene.fog.density = world.fogDensity;
+
+				coneMat.color.setHex( world.cone );
+				plainMat.color.setHex( world.plain );
+				lavaPool.visible = world.lavaGlow;
+
+			}
+
+			function rebuildPlume() {
+
+				if ( plume ) plume.dispose();
+				plumeOptions = buildPlumeOptions();
+				plume = createPlume( plumeOptions );
+				scene.add( plume.mesh );
+
+				cone.geometry.dispose();
+				cone.geometry = buildVolcano( plumeOptions.ventWidth );
+				lavaPool.geometry.dispose();
+				lavaPool.geometry = new THREE.CircleGeometry( plumeOptions.ventWidth * 0.42, 32 );
+
+			}
+
+			function placeCamera() {
+
+				updateWindVector();
+				const h = plumeOptions.height;
+				const mid = columnCenter( h * 0.46, plumeOptions, windVec );
+
+				if ( state.distance <= 0.12 ) {
+
+					// Inside the billowing vapour, looking upward into the sunlit folds and umbrella.
+					const yCam = h * 0.36;
+					const c = columnCenter( yCam, plumeOptions, windVec );
+					const r = columnRadius( yCam, plumeOptions );
+					const top = columnCenter( h * 0.72, plumeOptions, windVec );
+					camera.near = 0.5;
+					camera.far = 140000;
+					camera.position.set( c.x - r * 0.24, yCam, c.z + r * 0.44 );
+					controls.target.set( top.x + r * 0.12, h * 0.64, top.z - r * 0.25 );
+
+				} else {
+
+					const distM = state.distance * 1000;
+					const farT = clamp( ( state.distance - 5 ) / 95, 0, 1 );
+					const camY = THREE.MathUtils.lerp( h * 0.28, h * 0.62, farT );
+					const targetY = THREE.MathUtils.lerp( h * 0.45, h * 0.34, farT );
+					camera.near = clamp( distM * 0.0008, 1, 100 );
+					camera.far = Math.max( 220000, distM * 3.5 );
+					camera.position.set( mid.x, camY, mid.z + distM );
+					controls.target.set( mid.x, targetY, mid.z );
+
+				}
+
+				camera.updateProjectionMatrix();
+				controls.update();
+
+			}
+
+			function syncControls() {
+
+				el( 'kind-ice' ).setAttribute( 'aria-pressed', String( state.kind === 'ice' ) );
+				el( 'kind-ash' ).setAttribute( 'aria-pressed', String( state.kind === 'ash' ) );
+				el( 'distance' ).value = kmToSlider( state.distance ).toFixed( 1 );
+				el( 'distance-out' ).textContent = state.distance <= 0.12
+					? 'Inside'
+					: ( state.distance >= 10 ? state.distance.toFixed( 0 ) : state.distance.toFixed( 1 ) ) + ' km';
+				el( 'sun' ).value = String( Math.round( state.sun ) );
+				el( 'sun-out' ).textContent = Math.round( state.sun ) + '°';
+				el( 'sun-elev' ).value = String( Math.round( state.sunElev ) );
+				el( 'sun-elev-out' ).textContent = Math.round( state.sunElev ) + '°';
+				el( 'wind' ).value = String( state.wind );
+				el( 'wind-out' ).textContent = state.wind.toFixed( 1 ) + ' m/s';
+
+			}
+
+			function syncUrl() {
+
+				try {
+
+					const next = new URLSearchParams( location.search );
+					next.set( 'kind', state.kind );
+					next.set( 'sun', String( Math.round( state.sun ) ) );
+					next.set( 'sunElev', String( Math.round( state.sunElev ) ) );
+					next.set( 'distance', state.distance <= 0.12 ? 'inside' : Number( state.distance.toFixed( 2 ) ).toString() );
+					next.set( 'wind', Number( state.wind.toFixed( 1 ) ).toString() );
+					history.replaceState( null, '', '?' + next.toString() );
+
+				} catch {
+
+					// Ignore history updates when opened from restricted origins.
+
+				}
+
+			}
+
+			function setKind( kind, resetWind = false ) {
+
+				state.kind = kind === 'ash' ? 'ash' : 'ice';
+				if ( resetWind ) state.wind = PLUME_PRESETS[ state.kind ].wind.x;
+				rebuildPlume();
+				applyAtmosphere();
+				placeCamera();
+				syncControls();
+
+			}
+
+			function setDistance( km ) {
+
+				state.distance = clamp( km, 0, 150 );
+				placeCamera();
+				syncControls();
+
+			}
+
+			function setSun( azimuthDeg, elevationDeg = state.sunElev ) {
+
+				state.sun = ( ( azimuthDeg % 360 ) + 360 ) % 360;
+				state.sunElev = clamp( elevationDeg, 4, 75 );
+				applyAtmosphere();
+				syncControls();
+
+			}
+
+			function setWind( speed ) {
+
+				state.wind = clamp( speed, 0, 40 );
+				updateWindVector();
+				syncControls();
+
+			}
+
+			el( 'kind-ice' ).onclick = () => {
+
+				setKind( 'ice', true );
+				syncUrl();
+
+			};
+
+			el( 'kind-ash' ).onclick = () => {
+
+				setKind( 'ash', true );
+				syncUrl();
+
+			};
+
+			el( 'view-far' ).onclick = () => {
+
+				setDistance( 100 );
+				syncUrl();
+
+			};
+
+			el( 'view-mid' ).onclick = () => {
+
+				setDistance( 5 );
+				syncUrl();
+
+			};
+
+			el( 'view-in' ).onclick = () => {
+
+				setDistance( 0 );
+				syncUrl();
+
+			};
+
+			el( 'distance' ).oninput = event => {
+
+				setDistance( sliderToKm( Number( event.target.value ) ) );
+				syncUrl();
+
+			};
+
+			el( 'sun' ).oninput = event => {
+
+				setSun( Number( event.target.value ) );
+				syncUrl();
+
+			};
+
+			el( 'sun-elev' ).oninput = event => {
+
+				setSun( state.sun, Number( event.target.value ) );
+				syncUrl();
+
+			};
+
+			el( 'wind' ).oninput = event => {
+
+				setWind( Number( event.target.value ) );
+				syncUrl();
+
+			};
+
+			window.addEventListener( 'keydown', event => {
+
+				if ( event.target.tagName === 'INPUT' ) return;
+				if ( event.key === 'h' || event.key === 'H' ) el( 'hud' ).hidden = ! el( 'hud' ).hidden;
+				else if ( event.key === ' ' ) {
+
+					event.preventDefault();
+					state.paused = ! state.paused;
+
+				} else if ( event.key === '1' ) {
+
+					setDistance( 100 );
+					syncUrl();
+
+				} else if ( event.key === '2' ) {
+
+					setDistance( 5 );
+					syncUrl();
+
+				} else if ( event.key === '3' ) {
+
+					setDistance( 0 );
+					syncUrl();
+
+				}
+
+			} );
+
+			window.addEventListener( 'resize', () => {
+
+				camera.aspect = window.innerWidth / window.innerHeight;
+				camera.updateProjectionMatrix();
+				renderer.setSize( window.innerWidth, window.innerHeight );
+
+			} );
+
+			const timer = new THREE.GPUTimer( renderer );
+			const plumeState = {
+				camera,
+				sunDirection: sunDir,
+				sunColor: sunCol,
+				skyColor: skyCol,
+				haze: { color: hazeCol, density: WORLDS.ice.hazeDensity },
+				wind: windVec,
+				viewportHeight: window.innerHeight * renderer.getPixelRatio()
+			};
+
+			function stepAndRender( dt ) {
+
+				controls.update();
+				skyDome.position.copy( camera.position );
+
+				const world = WORLDS[ state.kind ];
+				plumeState.haze.density = world.hazeDensity;
+				plumeState.viewportHeight = window.innerHeight * renderer.getPixelRatio();
+
+				if ( state.frozenTime !== null ) {
+
+					plumeState.time = state.frozenTime;
+					plume.update( 0, plumeState );
+
+				} else {
+
+					delete plumeState.time;
+					const stepDt = state.paused ? 0 : dt;
+					simTime += stepDt;
+					plume.update( stepDt, plumeState );
+
+				}
+
+				const mid = columnCenter( plumeOptions.height * 0.45, plumeOptions, windVec );
+				const distM = Math.hypot(
+					camera.position.x - mid.x,
+					camera.position.y - mid.y,
+					camera.position.z - mid.z
+				);
+				el( 'steps-out' ).textContent = plumeStepCount( distM, plumeOptions.height ) + ' steps';
+
+				renderer.render( scene, camera );
+
+			}
+
+			async function init() {
+
+				if ( ! navigator.gpu || ! await navigator.gpu.requestAdapter() ) {
+
+					throw new Error( 'Hardware WebGPU is required. Open in a WebGPU browser.' );
+
+				}
+
+				await renderer.init();
+				document.body.appendChild( renderer.domElement );
+
+				rebuildPlume();
+				applyAtmosphere();
+				placeCamera();
+				syncControls();
+				// Advance the initial frame so animated clouds are already risen when frozen.
+				plumeState.time = simTime;
+				plume.update( 0, plumeState );
+				stepAndRender( 0 );
+				document.body.dataset.ready = 'true';
+
+				window.plumeLab = {
+					state,
+					camera,
+					controls,
+					renderer,
+					timer,
+					get plume() {
+
+						return plume;
+
+					},
+					setKind,
+					setSun,
+					setDistance,
+					setWind,
+					setTime( t ) {
+
+						state.frozenTime = t === null ? null : Math.max( 0, Number( t ) || 0 );
+						if ( state.frozenTime !== null ) simTime = state.frozenTime;
+						stepAndRender( 0 );
+
+					}
+				};
+
+				let last = performance.now();
+				let mark = last;
+				let frames = 0;
+				let gpuSum = 0;
+				let gpuSamples = 0;
+
+				renderer.setAnimationLoop( () => {
+
+					if ( document.hidden ) return;
+					const now = performance.now();
+					const dt = Math.min( 0.05, ( now - last ) / 1000 );
+					last = now;
+
+					const measure = frames % 8 === 0;
+					if ( measure ) timer.begin();
+					stepAndRender( dt );
+					if ( measure ) {
+
+						timer.end().then( result => {
+
+							if ( result ) {
+
+								gpuSum += result.delta;
+								gpuSamples ++;
+
+							}
+
+						} ).catch( () => {} );
+
+					}
+
+					frames ++;
+					if ( now - mark >= 900 ) {
+
+						const fps = Math.round( frames * 1000 / ( now - mark ) );
+						const gpu = gpuSamples ? ' · ' + ( gpuSum / gpuSamples ).toFixed( 2 ) + ' ms GPU' : '';
+						el( 'timing' ).textContent = fps + ' FPS' + gpu;
+						mark = now;
+						frames = gpuSum = gpuSamples = 0;
+
+					}
+
+				} );
+
+			}
+
+			init().catch( error => {
+
+				el( 'hint' ).textContent = error.message;
+				console.error( error );
+
+			} );
+		</script>
+	</body>
+</html>

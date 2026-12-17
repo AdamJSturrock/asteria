@@ -35,6 +35,50 @@ try {
 	assert.equal( await offeredSeed( '?seed=' + fresh ), fresh );
 	assert.equal( await offeredSeed( '?seed=Asteria' ), 'Asteria' );
 
+	// The same stars must stay addressable as the disc bends. Measure
+	// the core independently of its surrounding arms, even on thin discs.
+	await page.goto( url + '?benchmark&time=0&heightScale=0.15&warp=0&bulge=0' );
+	await page.waitForFunction( () => !! window.galaxy );
+	const shape = await page.evaluate( () => {
+
+		const g = window.galaxy;
+		const ids = Array.from( { length: 5000 }, ( _, i ) => i );
+		const flat = ids.map( i => g.orbitPoint( i, 0 ) );
+		const set = key => {
+
+			const input = document.getElementById( 'gs-' + key );
+			input.value = '1';
+			input.dispatchEvent( new Event( 'input' ) );
+			g.frame( 0 );
+
+		};
+
+		set( 'bulge' );
+		let core = 0, outer = 0;
+		for ( const i of ids ) {
+
+			const p = g.orbitPoint( i, 0 );
+			const r = Math.hypot( p.x, p.z );
+			if ( r < 10 && Math.abs( p.y ) > 3 ) core ++;
+			if ( r > 24 && p.y !== flat[ i ].y ) throw Error( 'Bulge moved the outer disc' );
+
+		}
+
+		set( 'warp' );
+		for ( const i of ids ) {
+
+			const p = g.orbitPoint( i, 0 );
+			if ( p.x !== flat[ i ].x || p.z !== flat[ i ].z ) throw Error( 'Changed an in-plane orbit' );
+			if ( Math.hypot( p.x, p.z ) > 65 && Math.abs( p.y - flat[ i ].y ) > 1 ) outer ++;
+
+		}
+
+		document.getElementById( 'gs-reset' ).click();
+		return { core, outer, reset: ! new URLSearchParams( location.search ).has( 'warp' ) };
+
+	} );
+	assert( shape.core > 50 && shape.outer > 100 && shape.reset );
+
 	// An off-axis pick must rotate the ship at rest, then travel along
 	// that bearing even when the renderer rebases into the local system.
 	await page.setViewport( { width: 1100, height: 690 } );
@@ -512,6 +556,22 @@ try {
 		assert.equal( ( await advance( 0.25 ) ).active, false );
 
 	}
+
+	// Exercise both atmospheric star rays and the single-star path above.
+	await page.goto( url + '?benchmark&system&visit=0,0,200,0,0,0,0,90,0,0,0,0,0,0&land=0' );
+	await page.waitForFunction( () => !! window.galaxy );
+	const pair = await page.evaluate( async () => {
+
+		const g = window.galaxy;
+		g.renderer.backend.device.addEventListener( 'uncapturederror', event => console.error( event.error.message ) );
+		for ( let i = 0; i < 8; i ++ ) g.frame( 0.25 );
+		await g.renderer.backend.device.queue.onSubmittedWorkDone();
+		const [ a, b ] = g.planets[ 0 ].suns;
+		return a.mesh === g.system.sunMesh && b.mesh === g.system.binary.mesh &&
+			a.tint.getHex() !== b.tint.getHex() && document.getElementById( 'flight-hud' ).dataset.mode === 'landed';
+
+	} );
+	assert( pair, 'The atmosphere should follow both orbital stars on Corora b' );
 
 	// Belion c is a generated ocean world, independent of the Sol preset.
 	await page.emulateMediaFeatures( [ { name: 'prefers-reduced-motion', value: 'no-preference' } ] );

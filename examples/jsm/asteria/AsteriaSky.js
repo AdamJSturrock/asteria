@@ -51,8 +51,26 @@ function weatherField( random ) {
 
 }
 
+// Keep the orbital image (including transits, limb shading and colour)
+// visible through daylight haze. Only the scattered halo is added here.
+const aureole = wgslFn( `
+fn stellarHaze(ray:vec3f, up:vec3f, star:vec4f, tint:vec3f) -> vec4f {
+	let d = normalize(ray);
+	let pixels = max(0.0001, length(fwidth(d))*0.5);
+	let separation = length(d-star.xyz);
+	let radius = 2.0*sin(0.5*asin(star.w));
+	let coverage = min(1.0, radius*radius/(pixels*pixels));
+	let disc = 1.0-smoothstep(radius-pixels*0.9,radius+pixels*0.5,separation);
+	let glare = max(0.0,dot(d,star.xyz));
+	let dusk = 1.0-smoothstep(0.0,0.32,dot(star.xyz,up));
+	let light = tint*mix(vec3f(1.0),vec3f(1.0,0.32,0.09),dusk);
+	let halo = 0.05*pow(glare,6.0)+0.12*pow(glare,32.0)+0.42*pow(glare,410.0);
+	return vec4f(light*halo*coverage,disc);
+}
+` );
+
 const air = wgslFn( `
-fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:vec4f, weather:vec4f, apparent:f32) -> vec4f {
+fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:vec4f, weather:vec4f, stars:vec4f) -> vec4f {
 	let d = normalize(ray);
 	let mu = dot(d,up);
 	let h = max(0.0, state.x);
@@ -72,23 +90,17 @@ fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:v
 	let haze = mix(horizon,vec3f(1.25,0.36,0.092),dusk*(0.32+0.63*glare));
 	let zenith = mix(blue,vec3f(0.008,0.028,0.11),smoothstep(500.0,15500.0,h));
 	var sky = mix(zenith,haze,edge) * (0.025+0.975*daylight);
-	let gold = mix(vec3f(1.0,0.90,0.70),vec3f(1.0,0.25,0.038),dusk);
-	sky += gold * (0.06*pow(glare,6.0)+0.19*pow(glare,32.0)+0.72*pow(glare,410.0));
+	sky += stars.rgb;
 	let storm = weather.x * (1.0-smoothstep(1800.0,6500.0,h));
 	sky = mix(sky,(vec3f(0.047,0.072,0.126)+vec3f(0.13,0.143,0.15)*edge)*(0.035+0.965*daylight),storm*0.94);
 	sky += vec3f(0.48,0.65,1.0)*weather.y*(0.1+pow(glare,6.0));
-	// The projected star core spans a finite pixel footprint at high FOV.
-	let pixels = max(0.0003, length(fwidth(d))*0.38);
-	let sunRadius = length(d-sun);
-	let coverage = min(1.0,apparent*apparent/(pixels*pixels));
-	let disc = (1.0-smoothstep(apparent-pixels,apparent+pixels,sunRadius))*13.0*coverage;
-	let star = gold*(disc + 0.9*exp(-sunRadius*44.0)*coverage)*(1.0-0.98*storm);
 	// RGB is scattered radiance. Alpha is the fraction of the actual
 	// stellar background lost to the atmosphere along this direction.
 	let twilight = smoothstep(-0.21,0.015,dot(up,sun));
 	let transmission = mix(exp(-0.19*optical*path),1.0-visible,twilight)*(1.0-0.95*storm);
 	let fade = 1.0-smoothstep(60000.0,165000.0,h);
-	return vec4f((sky+star)*visible*fade, (1.0-transmission)*fade);
+	let direct = min(1.0,stars.a)*(1.0-0.98*storm)*exp(-0.035*optical*path);
+	return vec4f(sky*visible, 1.0-transmission)*fade*(1.0-direct);
 }
 ` );
 
@@ -324,7 +336,7 @@ function plankton( water, eye, random ) {
 
 }
 
-export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera } ) {
+export function createSky( { scene, planet, radius, seed, sun, suns, camera } ) {
 
 	let s = seed >>> 0;
 	const random = () => ( s = ( Math.imul( s, 1664525 ) + 1013904223 ) >>> 0 ) / 4294967296;
@@ -340,7 +352,7 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 	const eye = uniform( new THREE.Vector3() );
 	const up = uniform( new THREE.Vector3( 0, 1, 0 ) );
 	const sunDir = uniform( sun );
-	const apparent = uniform( sunRadius );
+	const stars = suns.map( ( { ray, tint } ) => aureole( positionGeometry, up, uniform( ray ), uniform( tint ) ) );
 	const tint = uniform( new THREE.Color( arid ? 0x8a6459 : kind === 'ice' ? 0x487eb3 : 0x2065b2 ) );
 	const pale = new THREE.Color( arid ? 0xf1bd8e : 0xb5d6ee );
 	const stormTint = new THREE.Color( 0x637789 );
@@ -375,7 +387,7 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 		side: THREE.BackSide, depthWrite: false, fog: false, transparent: true,
 		blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
 	} );
-	const skyColour = air( positionGeometry, up, sunDir, tint, haze, state, weather, apparent );
+	const skyColour = air( positionGeometry, up, sunDir, tint, haze, state, weather, stars.length === 2 ? stars[ 0 ].add( stars[ 1 ] ) : stars[ 0 ] );
 	if ( wet ) {
 
 		const lift = positionGeometry.normalize().dot( up ).mul( 0.56 ).add( 1 );

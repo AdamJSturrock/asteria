@@ -95,8 +95,11 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	key.shadow.camera.updateProjectionMatrix();
 	scene.add( key.target );
 	scene.fog = new THREE.FogExp2( 0xb5d6ee, 0.000075 );
-	const sunRadius = Math.min( 1, ( body.sunRadiusAU ?? 0.00465047 ) / planet.orbit );
-	const options = { scene, planet, radius, seed, sun, sunRadius, camera, natural, albedo: body.map };
+	// The orbital pass already draws each disc. Follow its exact viewing
+	// ray and angular radius from the pilot, including surface parallax.
+	const suns = body.suns.map( ( { mesh, tint } ) => ( { mesh, tint, ray: new THREE.Vector4() } ) );
+	const offset = new THREE.Vector3(), direction = new THREE.Vector3();
+	const options = { scene, planet, radius, seed, sun, suns, camera, natural, albedo: body.map };
 	const sky = createSky( options );
 	const solid = canLand( planet );
 	const wet = [ 'earth', 'ocean' ].includes( planet.surface );
@@ -265,6 +268,16 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 			lamp.intensity = submergence * 135000;
 			lamp.position.set( side * 22, 7, - 47 ).applyQuaternion( ship.group.quaternion ).add( craft.position );
 			lamp.target.position.set( side * 52, - 63, - 185 ).applyQuaternion( ship.group.quaternion ).add( craft.position );
+
+		}
+
+		offset.subVectors( camera.position, globe.position ).multiplyScalar( body.size / radius );
+		for ( const { mesh, ray } of suns ) {
+
+			direction.subVectors( mesh.position, body.mesh.position ).applyQuaternion( north ).sub( offset );
+			const apparent = Math.min( 1, mesh.scale.x / direction.length() );
+			direction.normalize();
+			ray.set( direction.x, direction.y, direction.z, apparent );
 
 		}
 

@@ -124,8 +124,8 @@ export function createPhotometry( system ) {
 	const { group, star, sunMesh, corona, binary, bodies } = system;
 	const primary = star.radius ** 2 * ( star.temperature / 5772 ) ** 4;
 	const secondary = binary ? primary * binary.ratio ** 3.5 : 0;
-	const items = [ source( star, sunMesh, new Color( star.color ), primary, corona ) ];
-	if ( binary ) items.push( source( binary, binary.mesh, new Color( 0xffc68a ), secondary, binary.corona ) );
+	const items = [ source( star, sunMesh, system.suns?.[ 0 ].tint ?? new Color( star.color ), primary, corona ) ];
+	if ( binary ) items.push( source( binary, binary.mesh, system.suns?.[ 1 ].tint ?? new Color( 0xffc68a ), secondary, binary.corona ) );
 	for ( const body of bodies ) {
 
 		const planet = body.planet;

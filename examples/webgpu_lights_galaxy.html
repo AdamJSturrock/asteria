@@ -683,6 +683,12 @@
 				<input id="gs-widthScale" type="range" min="0.5" max="1.75" step="0.01">
 				<label for="gs-heightScale">Thickness<output for="gs-heightScale" id="gs-heightScale-value"></output></label>
 				<input id="gs-heightScale" type="range" min="0.15" max="4" step="0.01">
+				<div id="gs-relief">
+					<label for="gs-bulge">Core bulge<output for="gs-bulge" id="gs-bulge-value"></output></label>
+					<input type="range" id="gs-bulge" min="0" max="2" step="0.01">
+					<label for="gs-warp"><span id="gs-warp-label">Arm warp</span><output for="gs-warp" id="gs-warp-value"></output></label>
+					<input type="range" id="gs-warp" min="0" max="3" step="0.01">
+				</div>
 				<label for="gs-densityScale">Stellar density<output for="gs-densityScale" id="gs-densityScale-value"></output></label>
 				<input id="gs-densityScale" type="range" min="-2" max="2" step="0.01">
 				<label for="gs-coreLight">Core brightness<output for="gs-coreLight" id="gs-coreLight-value"></output></label>
@@ -1446,7 +1452,7 @@
 
 			function galaxyProfile( id ) {
 
-				if ( ! regionId && id === 0 ) return { widthScale: 1, heightScale: 1, densityScale: 1, coreLight: 1, dustAmount: 1, clumps: 0.15, name: 'Milky Way', type: 'Spiral', arms: 4, twist: 1, spread: 1, speed: 1, direction: 'ccw', core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
+				if ( ! regionId && id === 0 ) return { widthScale: 1, heightScale: 1, densityScale: 1, coreLight: 1, dustAmount: 1, clumps: 0.15, bulge: 1, warp: 1, name: 'Milky Way', type: 'Spiral', arms: 4, twist: 1, spread: 1, speed: 1, direction: 'ccw', core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
 
 				const h = localHash( id );
 				const shape = localHash( id + 0x9e3779b9 );
@@ -1485,7 +1491,9 @@
 				const coreLight = ( 74 + localHash( id ^ 34721 ) % 55 ) / 100;
 				const clumps = ( ( type === 'Irregular' ? 38 : 4 ) + localHash( id ^ 1202 ) % 47 ) / 100;
 				const dustAmount = ( 55 + localHash( id ^ 34561 ) % 75 ) / 100;
-				return { name, type, arms, twist, spread, speed, direction, core, armsColor, knots, widthScale: 1, heightScale: 1, densityScale: 1, coreLight, clumps, dustAmount };
+				const bulge = ( 70 + localHash( id ^ 2794 ) % 56 ) / 100;
+				const warp = ( 45 + localHash( id ^ 8213 ) % 101 ) / 100;
+				return { name, type, arms, twist, spread, speed, direction, core, armsColor, knots, bulge, warp, widthScale: 1, heightScale: 1, densityScale: 1, coreLight, clumps, dustAmount };
 
 			}
 
@@ -1912,7 +1920,7 @@
 
 			const design = {};
 			let switchGalaxy;
-			const profileKeys = [ 'widthScale', 'heightScale', 'densityScale', 'coreLight', 'clumps', 'dustAmount', 'arms', 'twist', 'spread', 'speed', 'direction', 'core', 'armsColor', 'knots' ];
+			const profileKeys = [ 'widthScale', 'heightScale', 'densityScale', 'coreLight', 'clumps', 'dustAmount', 'bulge', 'warp', 'arms', 'twist', 'spread', 'speed', 'direction', 'core', 'armsColor', 'knots' ];
 			for ( const name of profileKeys ) design[ name ] = galaxyProfile( currentGalaxy )[ name ];
 
 			( () => {
@@ -2160,6 +2168,8 @@
 				el( 'gs-population' ).textContent = integer.format( catalogueSize );
 				el( 'gs-density' ).textContent = ( density < 0.0001 ? density.toExponential( 2 ) : precision.format( density ) ) + ' stars/ly³';
 				// Spheroids ignore the spiral phase. Irregulars use broad groups.
+				el( 'gs-relief' ).hidden = elliptical;
+				el( 'gs-warp-label' ).textContent = spiral ? 'Arm warp' : 'Disc warp';
 				el( 'gs-structure' ).hidden = elliptical;
 				el( 'gs-arm-label' ).textContent = spiral ? 'Spiral arms' : 'Star groups';
 				el( 'gs-field-label' ).textContent = spiral ? 'Arms' : elliptical ? 'Field' : 'Groups';
@@ -2299,7 +2309,7 @@
 					orbits[ j + 3 ] = random() * turn;
 					colours[ j ] = energy;
 					colours[ j + 1 ] = index;
-					colours[ j + 2 ] = bulge || field ? - 1 : sector;
+					colours[ j + 2 ] = bulge ? - 2 : field ? - 1 : sector;
 					colours[ j + 3 ] = spark;
 
 				}
@@ -2320,6 +2330,7 @@
 			const epochLight = uniform( 1 );
 			const epochTint = uniform( new THREE.Vector3( 1, 1, 1 ) );
 			const coreLight = uniform( 1 ), clumps = uniform( 0 ), dustAmount = uniform( 1 );
+			const bulgeDepth = uniform( 1 ), armWarp = uniform( 1 );
 			const depthRatio = uniform( 1 ), luminosity = uniform( 1 );
 			const cellPitch = uniform( 1 );
 			const memberThreshold = 0.16, leafThreshold = 0.0125;
@@ -2358,6 +2369,8 @@
 				const original = THREE.MathUtils.clamp( ( base.density / 0.0764 ) ** 0.075, 0.75, 1.25 );
 				luminosity.value = original * THREE.MathUtils.clamp( relative ** 0.15, 0.6, 1.9 );
 				shapeType.value = profile.type === 'Spiral' ? 0 : profile.type === 'Elliptical' ? 1 : 2;
+				bulgeDepth.value = profile.type === 'Elliptical' ? depthRatio.value : Math.max( depthRatio.value, 1.55 * design.bulge );
+				armWarp.value = profile.type === 'Elliptical' ? 0 : design.warp;
 				galaxyPhase.value = ( localHash( currentGalaxy ) % 1024 ) * turn / 1024;
 				handedness.value = design.direction === 'cw' ? - 1 : 1;
 				armCount.value = design.arms;
@@ -2396,12 +2409,16 @@
 				const phase = spherical.select( p.w, sector.lessThan( 0 ).select( p.y, spiral ) ).add( galaxyPhase );
 				const angle = phase.mul( handedness ).sub( turnAt( radius ).mul( restFrame.oneMinus() ) );
 				const irregular = shapeType.equal( 2 );
-				const height = irregular.select( p.z.mul( 1.8 ).add( sin( p.w ).mul( 4 ) ), p.z );
+				const core = sector.equal( - 2 ).and( spherical.not() );
+				const height = irregular.and( core.not() ).select( p.z.mul( 1.8 ).add( sin( p.w ).mul( 1.4 ) ), p.z );
 				const h = height.add( sin( time.mul( 0.21 ).mul( restFrame.oneMinus() ).add( p.w ) ).mul( 0.42 ) );
 				// Taper the disc continuously at its rim. A hard clamp here
 				// leaves bright horizontal sheets when viewed edge-on.
 				const taper = radius.div( 108 ).pow2().oneMinus().max( 0 ).sqrt();
-				const layer = h.div( h.pow2().add( irregular.select( 36, bulgeWeight( radius ).mul( 92 ).add( 4 ) ) ).sqrt() ).mul( taper );
+				// Keep the broad, warm bulge distinct from the thin arms crossing it.
+				// Its four-draw noise plus vertical oscillation stays within ±9.82.
+				const disc = h.div( h.pow2().add( irregular.select( 36, 8 ) ).sqrt() ).mul( depthRatio ).div( stellarDepth( radius ) );
+				const layer = core.select( h.div( 10 ), disc ).mul( taper );
 				const y = spherical.select( vertical.mul( shell ), layer ).mul( 14 );
 				moved.element( instanceIndex ).assign( vec4( cos( angle ).mul( radius ), y, sin( angle ).mul( radius ), radius ) );
 
@@ -2417,25 +2434,49 @@
 				const alive = smoothstep( birth, birth.add( 0.04 ), epochLight ).mul( retained );
 				const orbit = seedData.element( i );
 				const centre = smoothstep( 4, 28, orbit.x ).oneMinus();
-				const coreGain = mix( float( 1 ), coreLight, centre );
+				const bulge = c.z.equal( - 2 ).and( shapeType.equal( 1 ).not() );
+				const coreGain = mix( float( 1 ), coreLight, centre ).mul( bulge.select( 1.65, 1 ) );
 				const clusters = sin( orbit.x.mul( 0.57 ).add( galaxyPhase ).add( c.z.mul( armCount ).floor().mul( 7 ) ) );
 				const contrast = clusters.mul( clumps ).mul( 0.68 ).mul( centre.oneMinus() ).add( 1 );
 				return tints.element( uint( c.y ) ).rgb.mul( c.x ).mul( luminosity ).mul( coreGain ).mul( contrast ).mul( alive ).mul( epochTint ).min( 4.6 * gain );
 
 			};
 
-			// Give a spiral's central population room above the thin dust disc.
+			// Give the central population room above the thin dust disc.
 			// Keep bins in the original bounded coordinates and apply the same
 			// vertical scale to drawing, picking and reconstructed visits.
-			function bulgeWeight( radius ) {
+			function stellarDepth( radius ) {
 
-				return shapeType.equal( 0 ).select( smoothstep( 0, 24, radius ).oneMinus(), float( 0 ) );
+				return mix( bulgeDepth, depthRatio, smoothstep( 10, 24, radius ) );
 
 			}
 
-			function stellarDepth( radius ) {
+			// A broad bend and a smaller ripple travel with the disc. Apply
+			// both outside the light grid so even a thin disc can bend freely.
+			function discWarp( p, r ) {
 
-				return mix( depthRatio, depthRatio.max( 0.77 ), bulgeWeight( radius ) );
+				const ripple = sin( p.x.mul( 0.061 ).add( p.z.mul( 0.076 ) ).add( galaxyPhase ) );
+				return p.x.mul( 0.045 ).add( ripple.mul( 1.3 ) ).mul( smoothstep( 22, 104, r ) ).mul( armWarp );
+
+			}
+
+			function worldWarp( p ) {
+
+				const radius = p.xz.length();
+				return discWarp( aroundY( p, turnAt( radius ).negate() ), radius );
+
+			}
+
+			function warpAt( x, z, r ) {
+
+				const ripple = Math.sin( x * 0.061 + z * 0.076 + galaxyPhase.value );
+				return ( x * 0.045 + ripple * 1.3 ) * THREE.MathUtils.smoothstep( r, 22, 104 ) * armWarp.value;
+
+			}
+
+			function depthAt( r ) {
+
+				return THREE.MathUtils.lerp( bulgeDepth.value, depthRatio.value, THREE.MathUtils.smoothstep( r, 10, 24 ) );
 
 			}
 
@@ -2447,7 +2488,7 @@
 
 				const p = positions.element( i );
 				const angle = turnAt( p.w );
-				const position = vec3( cos( angle ).mul( p.x ).add( sin( angle ).mul( p.z ) ), p.y.mul( stellarDepth( p.w ) ),
+				const position = vec3( cos( angle ).mul( p.x ).add( sin( angle ).mul( p.z ) ), p.y.mul( stellarDepth( p.w ) ).add( discWarp( p, p.w ) ),
 					cos( angle ).mul( p.z ).sub( sin( angle ).mul( p.x ) ) );
 				return { position, intensity: radiance( i ) };
 
@@ -2534,7 +2575,7 @@
 
 			const noiseMap = clouds();
 			const infrared = uniform( 0 );
-			const extinction = uniform( 1 );
+			const extinction = uniform( 1 ), eyeWarp = uniform( 0 );
 			// Integrate along the finite eye-to-emitter segment in a flattened
 			// disc. The rational CDF approximates a Gaussian column. Measure
 			// from the emitter to avoid subtracting two distant eye positions.
@@ -2558,7 +2599,10 @@
 
 			function transmission( source ) {
 
-				const column = dustColumn( source, cameraPosition, depthRatio );
+				// Flatten the emitter and nearby eye into the dust layer's frame.
+				const localSource = source.sub( vec3( 0, worldWarp( source ), 0 ) );
+				const localEye = cameraPosition.sub( vec3( 0, eyeWarp, 0 ) );
+				const column = dustColumn( localSource, localEye, depthRatio );
 				const uv = aroundY( vec3( column.x, 0, column.y ), turnAt( column.xy.length() ).negate() ).xz;
 				const knots = texture( noiseMap, uv.mul( vec2( 0.017, handedness.mul( 0.017 ) ) ) ).level( 0 ).r;
 				const depth = column.z.mul( knots.pow2().mul( 0.125 ).add( 0.022 ) ).mul( extinction );
@@ -2728,7 +2772,7 @@
 			const cell = source.position.sub( vec3( min ) ).div( binSize ).floor();
 			const key = uint( cell.z.mul( 8 ).add( cell.y ).mul( 56 ).add( cell.x ) );
 			const group = bins.emitter( key );
-			const shaped = p => vec3( p.x, p.y.mul( stellarDepth( p.xz.length() ) ), p.z );
+			const shaped = p => vec3( p.x, p.y.mul( stellarDepth( p.xz.length() ) ).add( worldWarp( p ) ), p.z );
 			const current = mix( shaped( source.position ), shaped( group.position ), collapse );
 			const sparkle = colorData.element( id ).w;
 			const points = lights( count, current, source.intensity.mul( opacity ).mul( 0.6 ), sparkle.mul( 0.103 ).add( 0.043 ) );
@@ -2801,7 +2845,7 @@
 			const orbit = turnAt( rest.xz.length() );
 			gas.positionNode = vec3(
 				cos( orbit ).mul( rest.x ).add( sin( orbit ).mul( rest.z ) ),
-				rest.y.mul( depthRatio ),
+				rest.y.mul( depthRatio ).add( discWarp( rest, rest.xz.length() ) ),
 				cos( orbit ).mul( rest.z ).sub( sin( orbit ).mul( rest.x ) )
 			);
 			const st = varying( vec2( rest.x, rest.z.mul( handedness ) ).mul( 0.017 ).add( rest.y.mul( 0.029 ) ) );
@@ -5290,13 +5334,14 @@
 				const a = handedness.value * ( ( shapeType.value === 1 ? orbits[ focus + 3 ] : phase ) + galaxyPhase.value ) - spin;
 				const irregular = shapeType.value === 2;
 				const wave = Math.sin( orbits[ focus + 3 ] );
-				const h = ( irregular ? orbits[ focus + 2 ] * 1.8 + 4 * wave : orbits[ focus + 2 ] ) + 0.42 * wave;
+				const core = sector === - 2 && shapeType.value !== 1;
+				const h = ( irregular && ! core ? orbits[ focus + 2 ] * 1.8 + 1.4 * wave : orbits[ focus + 2 ] ) + 0.42 * wave;
 				const taper = Math.sqrt( Math.max( 0, 1 - ( r / 108 ) ** 2 ) );
-				const bulge = shapeType.value === 0 ? 1 - THREE.MathUtils.smoothstep( r, 0, 24 ) : 0;
-				const vertical = THREE.MathUtils.lerp( depthRatio.value, Math.max( 0.77, depthRatio.value ), bulge );
-				const height = shapeType.value === 1 ? ( orbitRandom( index + 101 ) * 2 - 1 ) * orbitRandom( index + 57 ) ** 0.82 :
-					h / Math.sqrt( h * h + ( irregular ? 36 : 4 + 92 * bulge ) ) * taper;
-				const point = new THREE.Vector3( r * Math.cos( a ), height * 14 * vertical, r * Math.sin( a ) );
+				const depth = depthAt( r );
+				const height = shapeType.value === 1 ? ( orbitRandom( index + 101 ) * 2 - 1 ) * orbitRandom( index + 57 ) ** 0.82 * depthRatio.value :
+					( core ? h / 10 * depth : h / Math.sqrt( h * h + ( irregular ? 36 : 8 ) ) * depthRatio.value ) * taper;
+				const bend = warpAt( r * Math.cos( a + spin ), r * Math.sin( a + spin ), r );
+				const point = new THREE.Vector3( r * Math.cos( a ), height * 14 + bend, r * Math.sin( a ) );
 				if ( ! child && ! leaf ) return point;
 
 				// Rebuild old visit links from their stable IDs, including when
@@ -5377,10 +5422,7 @@
 
 				if ( currentGalaxy !== 0 ) switchGalaxy( 0 );
 				reset();
-				const phase = 3.7 * Math.log( 1 + orbits[ 0 ] / 14 ) * design.twist + orbits[ 1 ] * design.spread;
-				const angle = phase * handedness.value;
-				const position = new THREE.Vector3( orbits[ 0 ] * Math.cos( angle ), 0, orbits[ 0 ] * Math.sin( angle ) );
-				pick = { id: 0, position, time: 0 };
+				pick = { id: 0, position: orbitPoint( 0, 0 ), time: 0 };
 				trackTarget( { kind: 'You are here', title: 'Sol', description: 'Orion Spur · Approximate location · ' + stellarStats( 0, 0, 0, 0, 1 ), action: 'Follow Sol' } );
 
 			}
@@ -7239,6 +7281,7 @@
 				halo.colorNode = sunLight.mul( r.mul( - 15 ).exp().mul( 2.4 ).add( r.mul( - 6 ).exp().mul( 0.19 ) ) ).mul( smoothstep( 0.33, 0.5, r ).oneMinus() );
 				const corona = new THREE.Sprite( halo );
 				group.add( corona );
+				const suns = [ { mesh: sunMesh, tint: sun } ];
 				if ( binary ) {
 
 					const tint = uniform( new THREE.Color( star.temperature * Math.sqrt( binary.ratio ) > 6500 ? 0xfff3cb : 0xff9756 ) );
@@ -7251,6 +7294,7 @@
 					sunMesh.name = star.name + ' A';
 					binary.mesh.name = star.name + ' B';
 					group.add( binary.mesh, binary.corona );
+					suns.push( { mesh: binary.mesh, tint: tint.value } );
 
 				}
 
@@ -7350,7 +7394,7 @@
 					const body = {
 						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
 						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296,
-						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), sunRadiusAU: radius
+						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns
 					};
 					addMoons( group, body, starlight );
 					return body;
@@ -7359,7 +7403,7 @@
 				overview.dataset.stars = binary ? 2 : 1;
 				orbitalScene.add( group );
 				const system = {
-					group, star, center, sunMesh, corona, binary, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback,
+					group, star, center, sunMesh, corona, binary, suns, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback,
 					au, radius, outerRadius, selected: - 1, moon: - 1, focus: new THREE.Vector3(), origin: new THREE.Vector3(), anchored: false, weight: 0
 				};
 				system.photometry = createPhotometry( system );
@@ -8893,15 +8937,18 @@
 				// window, in the same rest coordinates as the stars and dust.
 				if ( refresh ) lastEye.set( Infinity, 0, 0 );
 				const radius = Math.hypot( camera.position.x, camera.position.z );
-				const active = ! outside && ! comparing && dustOn && Math.abs( camera.position.y ) < 17 && radius < 167;
+				const { x, y, z } = camera.position;
+				const angle = radius < 167 ? orbitAngle( seconds, radius ) : 0;
+				const c = Math.cos( angle ), s = Math.sin( angle );
+				const rx = c * x - s * z, rz = s * x + c * z;
+				eyeWarp.value = radius < 155 ? warpAt( rx, rz, radius ) * ( 1 - THREE.MathUtils.smoothstep( radius, 108, 155 ) ) : 0;
+				const active = ! outside && ! comparing && dustOn && Math.abs( y - eyeWarp.value ) < 17 && radius < 167;
 				useLocal.value = active ? 1 : 0;
 				fineCage.visible = cage.visible && active;
 				if ( active ) {
 
-					const angle = cached ? orbitAngle( seconds, radius ) : 0;
-					const c = Math.cos( angle ), s = Math.sin( angle );
-					const { x, y, z } = camera.position;
-					eye.value.set( c * x - s * z, y / depthRatio.value, s * x + c * z );
+					const depth = depthAt( radius );
+					eye.value.set( cached ? rx : x, ( y - eyeWarp.value ) / depth, cached ? rz : z );
 					const sx = Math.round( eye.value.x / 10 ) * 10;
 					const sz = Math.round( eye.value.z / 10 ) * 10;
 					if ( sx !== lastEye.x || sz !== lastEye.z ) {
@@ -9782,7 +9829,7 @@
 							return planetary?.bodies;
 
 						},
-						renderer, timer, frame, countBins, camera, regionCentre, regionCount, universeRadius, diameterOf, worldToDisc, scaleFactor, webOrigin, bins, localBins, localOrigin, fineCage, positions, colorData, count, smoothing,
+						renderer, timer, frame, countBins, orbitPoint, camera, regionCentre, regionCount, universeRadius, diameterOf, worldToDisc, scaleFactor, webOrigin, bins, localBins, localOrigin, fineCage, positions, colorData, count, smoothing,
 						get regionId() {
 
 							return regionId;

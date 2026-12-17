@@ -1,0 +1,768 @@
+// Asteroid belts and comets, made of the same elements as the planets.
+//
+// Belts lie where a giant planet's resonances kept rock from gathering into a
+// planet. The Sun's main belt runs from Jupiter's 4:1 resonance to its 2:1,
+// with the Kirkwood gaps at the resonances between, and its Trojans share
+// Jupiter's orbit 60 degrees ahead and behind. Ice belts lie beyond the last
+// planet, with a crowd at the 3:2 resonance, as Pluto does. Asteroid classes
+// follow the Bus-DeMeo taxonomy: stony and enstatite rock close in,
+// carbonaceous and primitive dark rock farther out, and metal and basalt from
+// the cores and crusts of protoplanets broken apart.
+//
+// Comets keep the ices that froze where they formed. Their colours are what
+// glows in them: diatomic carbon is green, cyanogen violet, amidogen amber,
+// carbon monoxide ions blue, water ions orange, and sodium yellow. Dust shines
+// by starlight. Mixing ratios relative to water follow Bockelée-Morvan and
+// Biver 2017 (Phil. Trans. R. Soc. A 375, 20160252).
+import { composeSmallBody, elementOf, richest, stellarChemistry } from './AsteriaElements.js';
+
+const TURN = 2 * Math.PI, DEGREE = Math.PI / 180;
+const SOLAR_AU = 0.00465047, YEAR = 365.256;
+
+const clamp = ( v, a, b ) => Math.max( a, Math.min( b, v ) );
+const smooth = ( v, a, b ) => {
+
+	const t = clamp( ( v - a ) / ( b - a ), 0, 1 );
+	return t * t * ( 3 - 2 * t );
+
+};
+
+function stream( seed ) {
+
+	let state = seed >>> 0;
+	return () => {
+
+		state = ( state + 0x9e3779b9 ) >>> 0;
+		let x = Math.imul( state ^ state >>> 16, 0x7feb352d );
+		x = Math.imul( x ^ x >>> 15, 0x846ca68b );
+		return ( ( x ^ x >>> 16 ) >>> 0 ) / 4294967296;
+
+	};
+
+}
+
+// The same hash of a star's address that seeds its planets.
+export function addressHash( star ) {
+
+	const key = String( star.key ?? star.name );
+	let state = 2166136261;
+	for ( let i = 0; i < key.length; i ++ ) state = Math.imul( state ^ key.charCodeAt( i ), 16777619 );
+	return state >>> 0;
+
+}
+
+// Colour in linear light. Swatches are sRGB.
+const toLinear = c => c <= 0.04045 ? c / 12.92 : ( ( c + 0.055 ) / 1.055 ) ** 2.4;
+const toSRGB = c => c <= 0.0031308 ? c * 12.92 : 1.055 * c ** ( 1 / 2.4 ) - 0.055;
+const luminance = ( [ r, g, b ] ) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+const hexOf = rgb => '#' + rgb.map( c => Math.round( clamp( toSRGB( c ), 0, 1 ) * 255 ).toString( 16 ).padStart( 2, '0' ) ).join( '' );
+
+function linear( hex ) {
+
+	const n = parseInt( hex.slice( 1 ), 16 );
+	return [ n >> 16 & 255, n >> 8 & 255, n & 255 ].map( c => toLinear( c / 255 ) );
+
+}
+
+// A colour to show on a dark panel, with the hue of rgb and a readable lightness.
+function swatchOf( rgb ) {
+
+	const scale = ( 0.3 / Math.max( 1e-4, luminance( rgb ) ) ) ** 0.7;
+	const lifted = rgb.map( c => c * scale );
+	const peak = Math.max( ...lifted );
+	return hexOf( peak > 1 ? lifted.map( c => c / peak ) : lifted );
+
+}
+
+// What each material looks like in full sunlight. The brightness of each
+// colour is its albedo, the share of light it sends back.
+const pigments = Object.fromEntries( Object.entries( {
+	silicate: [ '#8b7c69', 0.22 ], // olivine and pyroxene, reddened by space weathering
+	rust: [ '#8f4a2c', 0.15 ], // iron oxides in the rock
+	magnetite: [ '#2e2c2b', 0.05 ], // iron oxidised by water, in primitive rock
+	metal: [ '#a3a6aa', 0.17 ], // nickel-iron
+	carbon: [ '#27282a', 0.035 ], // tar and soot
+	carbide: [ '#2b3440', 0.07 ], // silicon carbide and graphite
+	calcium: [ '#ddd6c9', 0.45 ], // feldspar and calcium-aluminium minerals
+	sulfur: [ '#cdb247', 0.45 ], // troilite and sulfur
+	ice: [ '#e3edf6', 0.72 ],
+	tholin: [ '#a8552f', 0.13 ], // tar cooked from methane by starlight
+	frost: [ '#f3e8e3', 0.88 ] // fresh nitrogen and methane frost
+} ).map( ( [ name, [ hex, albedo ] ] ) => {
+
+	const rgb = linear( hex ), scale = albedo / luminance( rgb );
+	return [ name, rgb.map( c => c * scale ) ];
+
+} ) );
+
+/**
+ * Colour and albedo of bare ground made of matter. Dark materials cover far
+ * more of the light than their mass, so a few percent of carbon darkens rock
+ * to soot, as in carbonaceous asteroids. Water shows as ice only where it is
+ * cold enough to stay on the surface; warmer, it is bound in dark clay.
+ */
+export function surfaceOf( matter, { tholin = 0, frost = 0, reduced = false, oxidised = false, temperature = 40 } = {} ) {
+
+	const m = matter.mass, { core: metal, water: ice } = matter.layers;
+	const carbide = matter.carbide ?? 0;
+	// Water altered the metal grains of primitive rock to magnetite.
+	const oxide = Math.max( 0, ( m.Fe ?? 0 ) - metal * ( oxidised ? 0 : 0.9 ) ) * ( reduced ? 0.08 : 1 );
+	const soot = Math.max( 0, ( m.C ?? 0 ) - ( matter.iceCarbon ?? 0 ) );
+	const frozen = 1 - smooth( temperature, 70, 110 );
+	const weights = {
+		silicate: 0.3 * ( 1 - ice ), rust: oxidised ? 0 : oxide * 1.8, magnetite: oxidised ? oxide * 1.8 : 0, metal: oxidised ? 0 : metal * 1.3,
+		carbon: soot * 60 * ( 1 - carbide ), carbide: carbide * 1.6,
+		calcium: ( ( m.Ca ?? 0 ) + ( m.Al ?? 0 ) ) * 2.6 + ( reduced ? 0.3 : 0 ),
+		sulfur: ( m.S ?? 0 ) * 2.2, ice: ice * 2.4 * frozen, tholin, frost
+	};
+	let total = 0;
+	const rgb = [ 0, 0, 0 ];
+	for ( const name in weights ) {
+
+		total += weights[ name ];
+		for ( let k = 0; k < 3; k ++ ) rgb[ k ] += weights[ name ] * pigments[ name ][ k ];
+
+	}
+
+	for ( let k = 0; k < 3; k ++ ) rgb[ k ] /= total;
+	return { rgb, albedo: luminance( rgb ), metal: weights.metal / total, swatch: swatchOf( rgb ) };
+
+}
+
+// Asteroid and ice-body classes. Each recipe condenses the class from its
+// star's elements at the temperature where it formed.
+const classes = {
+	E: { name: 'Enstatite', about: 'Pale rock that formed with no oxygen to spare', make: T => ( { blackbody: T + 60, volatiles: 0.02, core: 1.15 } ), look: { reduced: true } },
+	S: { name: 'Stony', about: 'Olivine and pyroxene with grains of nickel-iron', make: T => ( { blackbody: T, volatiles: 0.12 } ) },
+	V: { name: 'Basaltic', about: 'Lava crust of a protoplanet whose iron sank to its core', make: T => ( { blackbody: T, volatiles: 0.1, core: 0.03 } ) },
+	M: { name: 'Metallic', about: 'Nickel-iron from the core of a shattered protoplanet', make: T => ( { blackbody: T, volatiles: 0.05, core: 60 } ) },
+	C: { name: 'Carbonaceous', about: 'Clay, tar and minerals that hold water', make: T => ( { blackbody: Math.min( T, 175 ), volatiles: 0.55, water: 0.08, organics: 0.03 } ), look: { oxidised: true } },
+	D: { name: 'Primitive dark', about: 'Reddened tar and ice from the cold outer disc', make: T => ( { blackbody: Math.min( T, 120 ), volatiles: 0.8, water: 0.18, organics: 0.07 } ), look: { tholin: 0.12, oxidised: true } },
+	I: { name: 'Water ice', about: 'Dirty water ice with a little dust', make: T => ( { blackbody: Math.min( T, 90 ), volatiles: 0.9, water: 0.5, organics: 0.015 } ) },
+	R: { name: 'Ultra-red', about: 'Ice crusted with tholins, tar that starlight cooks from methane', make: T => ( { blackbody: Math.min( T, 60 ), volatiles: 0.9, water: 0.4, organics: 0.05 } ), look: { tholin: 2.6 } },
+	N: { name: 'Frosted', about: 'Fresh nitrogen and methane frost on a large ice world', make: T => ( { blackbody: Math.min( T, 45 ), volatiles: 1, water: 0.35, organics: 0.01 } ), look: { frost: 1.6 } }
+};
+
+// Share of each class in a belt at temperature T. The Sun's belt changes
+// from stony to carbonaceous near 2.7 AU, where a black sphere is 170 K.
+function sharesAt( T, kind, chemistry, shattered ) {
+
+	if ( kind === 'ice' ) return { I: 0.3, R: 0.1 + 0.42 * smooth( - T, - 70, - 35 ), D: 0.16, N: 0.05 * smooth( - T, - 50, - 32 ) };
+	if ( kind === 'trojan' ) return { D: 0.6 * smooth( - T, - 190, - 110 ) + 0.05, C: 0.28, S: 0.12 * smooth( T, 140, 200 ) + 0.03, M: 0.03 };
+	const warm = smooth( T, 150, 190 ), broken = shattered ? 4 : 1;
+	return {
+		E: 0.05 * smooth( T, 185, 240 ), S: 0.62 * warm + 0.06, V: 0.035 * broken * warm,
+		M: 0.035 * 10 ** chemistry.metals * broken, C: 0.7 * ( 1 - warm ) + 0.06, D: 0.18 * smooth( - T, - 150, - 115 )
+	};
+
+}
+
+function classAt( shares, u ) {
+
+	let total = 0;
+	for ( const id in shares ) total += shares[ id ];
+	let sum = 0;
+	for ( const id in shares ) {
+
+		sum += shares[ id ] / total;
+		if ( u < sum ) return id;
+
+	}
+
+	return Object.keys( shares ).at( - 1 );
+
+}
+
+function mixMakeup( parts ) {
+
+	const makeup = {}, layers = { core: 0, rock: 0, water: 0, gas: 0 };
+	let total = 0;
+	for ( const { share, matter } of parts ) {
+
+		total += share;
+		for ( const key in matter.mass ) makeup[ key ] = ( makeup[ key ] ?? 0 ) + share * matter.mass[ key ];
+		for ( const key in layers ) layers[ key ] += share * matter.layers[ key ];
+
+	}
+
+	for ( const key in makeup ) makeup[ key ] /= total;
+	for ( const key in layers ) layers[ key ] /= total;
+	return { makeup, layers };
+
+}
+
+// The platinum metals and gold follow iron into a core, so a shard of one
+// holds far more of them than ordinary rock. Largest by mass first.
+const precious = [ 'Pt', 'Ru', 'Pd', 'Os', 'Ir', 'Rh', 'Au', 'Re' ];
+const preciousIn = ( makeup, count = 3 ) => precious.filter( s => makeup[ s ] ).sort( ( a, b ) => makeup[ b ] - makeup[ a ] ).slice( 0, count );
+
+const rayleigh = ( random, sigma ) => sigma * Math.sqrt( - 2 * Math.log( 1 - random() * 0.999999 ) );
+const gauss = random => Math.sqrt( - 2 * Math.log( 1 - random() * 0.999999 ) ) * Math.cos( TURN * random() );
+
+/**
+ * Where a star's asteroid belts and comets are, and what they are made of.
+ *
+ * planets: from the system generator, with orbit (AU), mass (Earths), period
+ * (days) and seed. mass: the stars' combined mass in Suns. separation: the
+ * binary's separation in AU, if any.
+ */
+export function smallBodiesFor( star, planets, { mass = Math.max( 0.01, star.mass ), separation = 0 } = {} ) {
+
+	const sol = star.name === 'Sol';
+	const hash = addressHash( star );
+	const chemistry = sol ? { metals: 0, carbon: 0.5 } : stellarChemistry( hash );
+	// A separate stream, so the planets keep the draws they always had.
+	const random = stream( hash ^ 0x5bd1e995 );
+	const size = star.radius * SOLAR_AU;
+	const lightScale = star.radius * ( star.temperature / 5772 ) ** 2;
+	const system = {
+		star, mass, chemistry, lightScale, snow: 2.7 * lightScale,
+		blackbody: a => star.temperature * Math.sqrt( size / ( 2 * a ) ),
+		period: a => YEAR * Math.sqrt( a ** 3 / mass )
+	};
+	const clear = Math.max( 3 * separation, 2.5 * size );
+	const belts = [];
+	const ordered = [ ...planets ].sort( ( a, b ) => a.orbit - b.orbit );
+	const giants = ordered.filter( p => p.mass >= 15 );
+
+	// A rocky belt inside the first giant past the inner system, cleared of
+	// any planet already there.
+	const giant = giants.find( p => p.orbit > 0.4 * system.snow );
+	if ( giant && ( sol || random() < 0.82 ) ) {
+
+		let inner = Math.max( clear, giant.orbit * 0.3969 ), outer = giant.orbit * 0.63;
+		for ( const p of ordered ) {
+
+			if ( p === giant || p.orbit > giant.orbit ) continue;
+			if ( p.orbit * 1.3 > inner && p.orbit / 1.3 < outer ) {
+
+				if ( p.orbit < ( inner + outer ) / 2 ) inner = p.orbit * 1.3;
+				else outer = p.orbit / 1.3;
+
+			}
+
+		}
+
+		if ( outer > inner * 1.18 ) belts.push( makeBelt( system, random, { kind: 'rock', inner, outer, giant, sol } ) );
+
+	}
+
+	// Trojans gather 60 degrees ahead of and behind the largest giants.
+	for ( const p of giants.slice( 0, 2 ) ) {
+
+		if ( sol ? p.name !== 'Jupiter' : random() > 0.55 ) continue;
+		belts.push( makeBelt( system, random, { kind: 'trojan', inner: p.orbit * 0.94, outer: p.orbit * 1.06, giant: p, sol } ) );
+
+	}
+
+	// A cold belt beyond the last planet, held in place by it.
+	const last = ordered.at( - 1 );
+	if ( last ) {
+
+		const shepherd = last.mass >= 10;
+		const inner = last.orbit * ( shepherd ? 1.27 : 1.4 + 0.2 * random() );
+		const outer = last.orbit * ( shepherd ? 1.62 : 2 + 0.5 * random() );
+		if ( ( sol || random() < ( shepherd ? 0.8 : 0.45 ) ) && outer < 2000 && inner > clear ) {
+
+			belts.push( makeBelt( system, random, { kind: system.blackbody( inner ) < 110 ? 'ice' : 'rock', inner, outer, giant: last, outermost: true, sol } ) );
+
+		}
+
+	}
+
+	// Without a giant, rubble can still survive in a wide gap between planets.
+	if ( ! giant && ! sol ) {
+
+		for ( let i = 1; i < ordered.length; i ++ ) {
+
+			const a = ordered[ i - 1 ].orbit, b = ordered[ i ].orbit;
+			if ( b / a > 2.7 && a * 1.35 > clear && random() < 0.3 ) {
+
+				belts.push( makeBelt( system, random, { kind: 'rock', inner: a * 1.35, outer: b / 1.35, giant: null, sol } ) );
+				break;
+
+			}
+
+		}
+
+	}
+
+	belts.sort( ( a, b ) => a.inner - b.inner );
+	const comets = sol ? solComets( system ) : makeComets( system, random, ordered, giants, belts );
+	return { belts, comets, chemistry, system };
+
+}
+
+const solBelts = {
+	rock: { name: 'Main belt', mass: 4e-4, largest: 'Ceres, 940 km across' },
+	trojan: { name: 'Jupiter trojans', mass: 2e-5, largest: 'Hektor, 225 km across' },
+	ice: { name: 'Kuiper belt', mass: 0.02, largest: 'Pluto, 2,377 km across' }
+};
+
+function makeBelt( system, random, { kind, inner, outer, giant, outermost = false, sol } ) {
+
+	const { chemistry } = system;
+	const hot = system.blackbody( inner ), cold = system.blackbody( outer );
+	const shattered = kind === 'rock' && random() < 0.12;
+	// Belt masses in Earths. The Sun's main belt is 4e-4, its Kuiper belt about 0.02.
+	const massDraw = random();
+	let mass = kind === 'ice' ? 0.004 * 40 ** massDraw : kind === 'trojan' ? 4e-6 * 30 ** massDraw : 3e-5 * 300 ** massDraw;
+	const known = sol && solBelts[ kind ];
+	if ( known ) mass = known.mass;
+	const middle = Math.sqrt( inner * outer ), T = system.blackbody( middle );
+
+	// Condense each class once, at the middle of the belt.
+	const shares = sharesAt( T, kind, chemistry, shattered );
+	const kinds = {};
+	for ( const id in shares ) {
+
+		const recipe = classes[ id ];
+		const matter = composeSmallBody( { ...recipe.make( T ), chemistry } );
+		const surface = surfaceOf( matter, { ...recipe.look, temperature: T } );
+		let name = recipe.name;
+		if ( matter.carbide > 0.5 && ( id === 'S' || id === 'E' || id === 'V' ) ) name = 'Carbide';
+		kinds[ id ] = { id, name, about: name === 'Carbide' ? 'Silicon carbide and graphite, with diamond grit' : recipe.about, matter, surface, rich: id === 'M' ? preciousIn( matter.mass ) : [] };
+
+	}
+
+	// Average the shares across the belt's temperatures.
+	const average = {};
+	for ( let i = 0; i < 9; i ++ ) {
+
+		const s = sharesAt( system.blackbody( inner * ( outer / inner ) ** ( ( i + 0.5 ) / 9 ) ), kind, chemistry, shattered );
+		let total = 0;
+		for ( const id in s ) total += s[ id ];
+		for ( const id in s ) average[ id ] = ( average[ id ] ?? 0 ) + s[ id ] / total / 9;
+
+	}
+
+	const families = Object.keys( average ).filter( id => average[ id ] > 0.004 ).map( id => ( { ...kinds[ id ], share: average[ id ] } ) ).sort( ( a, b ) => b.share - a.share );
+	const { makeup, layers } = mixMakeup( families.map( f => ( { share: f.share, matter: f.matter } ) ) );
+	// Bodies wider than 1 km. The Sun's main belt holds over a million.
+	const bodies = Math.round( 1.3e6 * ( mass / 4e-4 ) ** 0.85 * ( kind === 'ice' ? 0.4 : 1 ) );
+	const largest = known ? known.largest : Math.round( ( kind === 'ice' ? 2300 : 940 ) * ( mass / ( kind === 'ice' ? 0.02 : 4e-4 ) ) ** 0.33 ).toLocaleString( 'en' ) + ' km across';
+	const giantName = giant?.name;
+	let name = known ? known.name : kind === 'trojan' ? giantName + ' trojans' : kind === 'ice' ? 'Ice belt' : outermost ? 'Outer belt' : shattered ? 'Shattered belt' : 'Asteroid belt';
+	if ( ! known && kind === 'rock' && families[ 0 ]?.name === 'Carbide' ) name = 'Carbide belt';
+	const gaps = [];
+	if ( kind === 'rock' && giant && ! outermost ) {
+
+		// Kirkwood gaps at the 3:1, 5:2 and 7:3 resonances.
+		for ( const [ p, q, width ] of [ [ 3, 1, 0.0085 ], [ 5, 2, 0.006 ], [ 7, 3, 0.004 ] ] ) {
+
+			const a = giant.orbit * ( q / p ) ** ( 2 / 3 );
+			if ( a > inner && a < outer ) gaps.push( { a, width: width * giant.orbit } );
+
+		}
+
+	}
+
+	return {
+		name, kind, inner, outer, mass, bodies, largest, shattered, giant: giantName ?? null,
+		phase: giant ? giant.seed / 4294967296 : 0, giantPeriod: giant?.period ?? 0, giantOrbit: giant?.orbit ?? 0,
+		temperature: [ Math.round( hot ), Math.round( cold ) ], gaps, families, makeup, layers,
+		seed: Math.floor( random() * 4294967296 ), shares: ( temperature ) => sharesAt( temperature, kind, chemistry, shattered ),
+		kinds
+	};
+
+}
+
+/**
+ * Orbits and colours for drawing a belt. Each vec4 slot is
+ * orbit: a (AU), e, inclination, node. motion: argument of periapsis, phase
+ * (turns), period (days), size weight. colour: linear reflectance and metal.
+ * Haze is wide, faint dust that follows the same orbits.
+ */
+export function beltParticles( belt, system, count ) {
+
+	const random = stream( belt.seed );
+	const { inner, outer, kind, gaps } = belt;
+	const orbit = new Float32Array( count * 4 ), motion = new Float32Array( count * 4 ), colour = new Float32Array( count * 4 );
+	const hazeCount = Math.round( count / 14 );
+	const haze = { orbit: new Float32Array( hazeCount * 4 ), motion: new Float32Array( hazeCount * 4 ), colour: new Float32Array( hazeCount * 4 ) };
+	const width = outer - inner;
+
+	const place = () => {
+
+		let a, e, i, period = null, phase = random();
+		if ( kind === 'trojan' ) {
+
+			a = belt.giantOrbit * ( 1 + 0.018 * gauss( random ) );
+			e = rayleigh( random, 0.06 );
+			i = rayleigh( random, 11 * DEGREE );
+			// Locked to the giant's period, leading or trailing by 60 degrees.
+			period = belt.giantPeriod;
+			phase = belt.phase + ( random() < 0.5 ? 1 : - 1 ) / 6 + 0.045 * gauss( random );
+
+		} else if ( kind === 'ice' ) {
+
+			const u = random();
+			if ( u < 0.27 ) {
+
+				// Resonant bodies at 3:2, like Pluto, on eccentric orbits.
+				a = belt.giantOrbit * 1.3104 * ( 1 + 0.006 * gauss( random ) );
+				e = 0.08 + 0.2 * random();
+				i = rayleigh( random, 10 * DEGREE );
+
+			} else if ( u < 0.82 ) {
+
+				a = inner + width * ( 0.38 + 0.62 * random() );
+				e = rayleigh( random, 0.05 );
+				i = rayleigh( random, ( random() < 0.5 ? 2 : 14 ) * DEGREE );
+
+			} else {
+
+				// Scattered by the last planet onto long, tilted orbits.
+				a = inner * ( 1 + 0.9 * random() ** 1.5 );
+				e = 0.12 + 0.22 * random();
+				i = rayleigh( random, 18 * DEGREE );
+
+			}
+
+		} else {
+
+			for ( let tries = 0; tries < 12; tries ++ ) {
+
+				// Soft edges, and fewer bodies in each resonance gap.
+				a = inner + width * ( random() + random() * 0.08 - 0.04 );
+				let keep = smooth( a, inner - width * 0.04, inner + width * 0.06 ) * ( 1 - smooth( a, outer - width * 0.06, outer + width * 0.04 ) );
+				for ( const gap of gaps ) keep *= 1 - 0.94 * Math.exp( - ( ( ( a - gap.a ) / gap.width ) ** 2 ) );
+				if ( random() < keep ) break;
+
+			}
+
+			e = rayleigh( random, 0.09 );
+			i = rayleigh( random, 7.5 * DEGREE );
+
+		}
+
+		return { a, e: Math.min( e, 0.6 ), i, node: random() * TURN, peri: random() * TURN, phase, period: period ?? system.period( a ) };
+
+	};
+
+	for ( let n = 0; n < count; n ++ ) {
+
+		const o = place();
+		const T = system.blackbody( o.a );
+		const kindOf = belt.kinds[ classAt( belt.shares( T ), random() ) ];
+		// Sizes follow a collisional cascade: many small bodies, few large.
+		const sizeWeight = Math.min( 6, random() ** - 0.4 );
+		const shade = 0.75 + 0.5 * random();
+		const tint = 0.06 * gauss( random );
+		const [ r, g, b ] = kindOf.surface.rgb;
+		orbit.set( [ o.a, o.e, o.i, o.node ], n * 4 );
+		motion.set( [ o.peri, o.phase, o.period, sizeWeight ], n * 4 );
+		colour.set( [ r * shade * ( 1 + tint ), g * shade, b * shade * ( 1 - tint ), kindOf.surface.metal ], n * 4 );
+
+	}
+
+	for ( let n = 0; n < hazeCount; n ++ ) {
+
+		const o = place();
+		const T = system.blackbody( o.a );
+		const s = belt.shares( T );
+		let total = 0;
+		const rgb = [ 0, 0, 0 ];
+		for ( const id in s ) {
+
+			total += s[ id ];
+			belt.kinds[ id ].surface.rgb.forEach( ( c, k ) => rgb[ k ] += c * s[ id ] );
+
+		}
+
+		haze.orbit.set( [ o.a, o.e * 0.6, o.i * 0.7, o.node ], n * 4 );
+		haze.motion.set( [ o.peri, o.phase, o.period, ( 0.08 + 0.1 * random() ) * ( kind === 'trojan' ? belt.giantOrbit * 0.06 : Math.max( width * 0.25, o.a * 0.06 ) ) ], n * 4 );
+		haze.colour.set( [ rgb[ 0 ] / total, rgb[ 1 ] / total, rgb[ 2 ] / total, 0 ], n * 4 );
+
+	}
+
+	return { orbit, motion, colour, haze };
+
+}
+
+/**
+ * Position on a Keplerian orbit, in the scene's axes: +Y is north and the
+ * planets circle the XZ plane, in the same sense as positionAt.
+ */
+export function orbitPosition( out, { a, e, inclination, node, perihelion, phase, period }, days ) {
+
+	const M = TURN * ( phase - days / period );
+	const m = M - TURN * Math.round( M / TURN );
+	// Danby's starting guess converges even close to a parabola.
+	let E = m + 0.85 * e * Math.sign( Math.sin( m ) );
+	for ( let k = 0; k < 12; k ++ ) {
+
+		const step = ( E - e * Math.sin( E ) - m ) / ( 1 - e * Math.cos( E ) );
+		E -= step;
+		if ( Math.abs( step ) < 1e-12 ) break;
+
+	}
+
+	const p = a * ( Math.cos( E ) - e ), q = a * Math.sqrt( 1 - e * e ) * Math.sin( E );
+	const co = Math.cos( node ), so = Math.sin( node ), cw = Math.cos( perihelion ), sw = Math.sin( perihelion );
+	const ci = Math.cos( inclination ), si = Math.sin( inclination );
+	const x = p * ( co * cw - so * sw * ci ) - q * ( co * sw + so * cw * ci );
+	const y = p * ( so * cw + co * sw * ci ) + q * ( co * cw * ci - so * sw );
+	const z = p * sw * si + q * cw * si;
+	return out.set( x, z, y );
+
+}
+
+// Molecules in comet ice: formula, and the temperature in K below which each
+// stays frozen in a young disc (Yamamoto 1985). Shares are by number,
+// relative to water, in a typical comet.
+const molecules = {
+	'H₂O': [ { H: 2, O: 1 }, 152, 1 ],
+	'CO₂': [ { C: 1, O: 2 }, 72, 0.12 ],
+	'CO': [ { C: 1, O: 1 }, 25, 0.1 ],
+	'CH₃OH': [ { C: 1, H: 4, O: 1 }, 99, 0.025 ],
+	'H₂S': [ { H: 2, S: 1 }, 57, 0.012 ],
+	'NH₃': [ { N: 1, H: 3 }, 78, 0.006 ],
+	'CH₄': [ { C: 1, H: 4 }, 31, 0.008 ],
+	'C₂H₆': [ { C: 2, H: 6 }, 45, 0.006 ],
+	'HCN': [ { H: 1, C: 1, N: 1 }, 95, 0.002 ],
+	'C₂H₂': [ { C: 2, H: 2 }, 57, 0.002 ],
+	'N₂': [ { N: 2 }, 22, 0.002 ]
+};
+const carbonBearing = new Set( [ 'CO₂', 'CO', 'CH₃OH', 'CH₄', 'C₂H₆', 'HCN', 'C₂H₂' ] );
+
+// What glows, its colour in linear light, and what to call it.
+export const emitters = {
+	C2: { rgb: [ 0.16, 1, 0.3 ], name: 'diatomic carbon (C₂)', hue: 'Green' },
+	CN: { rgb: [ 0.42, 0.3, 1 ], name: 'cyanogen (CN)', hue: 'Violet' },
+	NH2: { rgb: [ 1, 0.6, 0.2 ], name: 'amidogen (NH₂)', hue: 'Amber' },
+	O: { rgb: [ 1, 0.2, 0.15 ], name: 'oxygen atoms', hue: 'Red' },
+	COp: { rgb: [ 0.18, 0.42, 1 ], name: 'carbon monoxide ions (CO⁺)', hue: 'Blue' },
+	N2p: { rgb: [ 0.34, 0.3, 1 ], name: 'nitrogen ions (N₂⁺)', hue: 'Deep blue' },
+	H2Op: { rgb: [ 1, 0.48, 0.28 ], name: 'water ions (H₂O⁺)', hue: 'Orange' },
+	Na: { rgb: [ 1, 0.7, 0.14 ], name: 'sodium atoms (Na)', hue: 'Yellow' },
+	dust: { rgb: [ 1, 0.92, 0.8 ], name: 'starlight on dust', hue: 'White' }
+};
+
+function mixLight( parts ) {
+
+	const rgb = [ 0, 0, 0 ];
+	let total = 0;
+	for ( const [ id, strength ] of parts ) {
+
+		total += strength;
+		emitters[ id ].rgb.forEach( ( c, k ) => rgb[ k ] += c * strength );
+
+	}
+
+	return rgb.map( c => c / Math.max( 1e-9, total ) );
+
+}
+
+/**
+ * A comet's ices, dust and glow. formed: temperature in K where it froze.
+ * overrides: measured shares for named comets.
+ */
+function makeComet( system, random, { name, kind, orbit, radius, formed, dustToIce = null, ices = {} } ) {
+
+	const { chemistry } = system;
+	const carbon = ( chemistry.carbon / 0.5 ) ** 1.5;
+	// Hypervolatiles survive warmer births trapped in amorphous ice.
+	const shares = {};
+	const coDominated = formed < 40 && random() < 0.06;
+	for ( const [ molecule, [ , freezes, typical ] ] of Object.entries( molecules ) ) {
+
+		const kept = 0.15 + 0.85 * ( 1 - smooth( formed, freezes - 6, freezes + 10 ) );
+		const spread = Math.exp( 0.7 * gauss( random ) );
+		shares[ molecule ] = ices[ molecule ] ?? typical * kept * spread * ( carbonBearing.has( molecule ) ? carbon : 1 );
+
+	}
+
+	// A few comets are nearly all carbon monoxide and nitrogen, like C/2016 R2.
+	if ( coDominated && ! ices[ 'H₂O' ] ) {
+
+		shares[ 'H₂O' ] = 0.01;
+		shares.CO = 1;
+		shares[ 'N₂' ] = 0.08;
+
+	}
+
+	const dust = dustToIce ?? ( 0.4 + 2.6 * random() ** 1.5 ) * 10 ** ( chemistry.metals * 0.5 );
+	// Rosetta found 67P's dust nearly half tar by mass.
+	const grains = composeSmallBody( { blackbody: Math.min( formed + 60, 160 ), volatiles: 0.8, organics: 0.4, chemistry } );
+	grains.layers.water = 0;
+
+	// Elements by mass: ice, then dust.
+	const makeup = {};
+	let iceMass = 0;
+	for ( const [ molecule, share ] of Object.entries( shares ) ) {
+
+		const formula = molecules[ molecule ][ 0 ];
+		for ( const symbol in formula ) {
+
+			const m = share * formula[ symbol ] * elementOf[ symbol ].weight;
+			makeup[ symbol ] = ( makeup[ symbol ] ?? 0 ) + m;
+			iceMass += m;
+
+		}
+
+	}
+
+	for ( const symbol in makeup ) makeup[ symbol ] /= iceMass * ( 1 + dust );
+	for ( const symbol in grains.mass ) makeup[ symbol ] = ( makeup[ symbol ] ?? 0 ) + grains.mass[ symbol ] * dust / ( 1 + dust );
+	const layers = { core: grains.layers.core * dust / ( 1 + dust ), rock: ( 1 - grains.layers.core ) * dust / ( 1 + dust ), water: 1 / ( 1 + dust ), gas: 0 };
+
+	// Brightness of each band in visible light, scaled to a typical comet.
+	const total = Object.values( shares ).reduce( ( a, b ) => a + b, 0 );
+	const per = molecule => shares[ molecule ] / total;
+	const coma = {
+		C2: ( 3 * per( 'C₂H₂' ) + per( 'C₂H₆' ) ) / 0.011,
+		CN: 0.2 * per( 'HCN' ) / 0.0017,
+		NH2: 0.25 * per( 'NH₃' ) / 0.005,
+		O: 0.15 * ( per( 'H₂O' ) + 0.5 * per( 'CO₂' ) ) / 0.78,
+		dust: 0.42 * dust
+	};
+	const ion = {
+		COp: ( per( 'CO' ) + 0.5 * per( 'CO₂' ) ) / 0.13,
+		N2p: 0.7 * per( 'N₂' ) / 0.0016,
+		H2Op: 0.2 * per( 'H₂O' ) / 0.78
+	};
+	const sodium = grains.mass.Na ?? 0;
+	const surface = surfaceOf( grains, { temperature: 300 } );
+	const glowOf = parts => Object.entries( parts ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] )[ 0 ][ 0 ];
+	const comaLight = glowOf( coma ), ionLight = glowOf( ion );
+	const ices_ = Object.entries( shares ).map( ( [ name, share ] ) => ( { name, share: share / total } ) ).sort( ( a, b ) => b.share - a.share );
+	return {
+		name, kind, orbit, radius, formed: Math.round( formed ), dustToIce: dust, ices: ices_, makeup, layers,
+		q: orbit.a * ( 1 - orbit.e ), Q: orbit.a * ( 1 + orbit.e ), period: orbit.period,
+		glow: {
+			coma: mixLight( Object.entries( coma ) ), ion: mixLight( Object.entries( ion ) ),
+			dust: surface.rgb.map( c => c / Math.max( ...surface.rgb ) ),
+			gas: coma.C2 + coma.CN + coma.NH2 + coma.O, dustiness: coma.dust, sodium: sodium / 0.004,
+			comaLight, ionLight
+		},
+		// Water drives activity inside the snow line. Carbon monoxide and
+		// nitrogen wake a comet much farther out, more faintly.
+		reach: { water: system.snow * 1.15 * Math.sqrt( per( 'H₂O' ) + 0.05 ), volatile: system.snow * 4 * ( per( 'CO' ) + per( 'N₂' ) + 0.3 * per( 'CO₂' ) ) ** 0.5 },
+		light: system.lightScale
+	};
+
+}
+
+// Orbits of named comets: perihelion (AU), eccentricity, inclination, node and
+// argument of perihelion (degrees), period (years), nucleus radius (km).
+// JPL Small-Body Database, rounded. Halley reaches perihelion on day 0.
+function solComets( system ) {
+
+	const random = stream( 0x50c0 );
+	return [
+		[ '1P/Halley', 'Halley-type', 0.586, 0.967, 162.2, 59.4, 112.2, 75.3, 5.5, 0, 45, 0.9, { CO: 0.04, 'CO₂': 0.03 } ],
+		[ '2P/Encke', 'Jupiter-family', 0.336, 0.848, 11.8, 334.6, 186.5, 3.3, 2.4, 0.31, 50, 0.3, {} ],
+		[ '67P/Churyumov–Gerasimenko', 'Jupiter-family', 1.21, 0.649, 3.9, 36.3, 22.1, 6.44, 2, 0.62, 40, 2.4, { 'CO₂': 0.12, CO: 0.03 } ],
+		[ 'C/1995 O1 Hale–Bopp', 'Long-period', 0.914, 0.995, 89.4, 282.5, 130.6, 2530, 30, 0.9995, 70, 3, { CO: 0.21, 'CO₂': 0.06 } ],
+		[ '109P/Swift–Tuttle', 'Halley-type', 0.96, 0.963, 113.5, 139.4, 153, 133, 13, 0.42, 60, 1.4, {} ]
+	].map( ( [ name, kind, q, e, i, node, peri, years, radius, phase, formed, dustToIce, ices ] ) => {
+
+		const a = q / ( 1 - e );
+		const orbit = { a, e, inclination: i * DEGREE, node: node * DEGREE, perihelion: peri * DEGREE, phase, period: years * YEAR };
+		return makeComet( system, random, { name, kind, orbit, radius, formed, dustToIce, ices } );
+
+	} );
+
+}
+
+function makeComets( system, random, planets, giants, belts ) {
+
+	const { star, lightScale, snow } = system;
+	const evolved = star.radius < 0.04 || star.radius >= 10;
+	const count = Math.floor( ( evolved ? 2.5 : 5.5 ) * random() ** 1.2 ) + ( evolved ? 0 : 1 );
+	const outer = belts.find( b => b.kind === 'ice' ) ?? null;
+	const reach = Math.max( planets.at( - 1 )?.orbit ?? snow, snow * 4 );
+	const comets = [];
+	let periodic = 0, passing = 0;
+	for ( let n = 0; n < count; n ++ ) {
+
+		const roll = random();
+		let kind = roll < 0.45 ? 'Jupiter-family' : roll < 0.65 ? 'Halley-type' : roll < 0.95 ? 'Long-period' : 'Sungrazer';
+		const giant = giants.length ? giants[ Math.floor( random() * giants.length ) ] : null;
+		if ( kind === 'Jupiter-family' && ! giant ) kind = 'Long-period';
+		let q, a, inclination, formed;
+		if ( kind === 'Jupiter-family' ) {
+
+			// Captured from the ice belt, with aphelion near the giant.
+			const Q = giant.orbit * ( 0.85 + 0.35 * random() );
+			q = Math.min( snow * ( 0.2 + 0.5 * random() ), Q * 0.55 );
+			a = ( q + Q ) / 2;
+			inclination = rayleigh( random, 9 * DEGREE );
+			formed = outer ? system.blackbody( Math.sqrt( outer.inner * outer.outer ) ) : system.blackbody( reach * 1.5 );
+
+		} else if ( kind === 'Halley-type' ) {
+
+			const years = 20 + 180 * random();
+			a = Math.cbrt( years ** 2 * system.mass );
+			q = snow * ( 0.1 + 0.45 * random() );
+			inclination = Math.acos( 1 - 2 * random() );
+			formed = system.blackbody( reach * ( 0.3 + 0.7 * random() ) );
+
+		} else if ( kind === 'Long-period' ) {
+
+			a = reach * ( 6 + 30 * random() );
+			q = snow * ( 0.12 + 0.7 * random() );
+			inclination = Math.acos( 1 - 2 * random() );
+			formed = system.blackbody( reach * ( 0.2 + 0.8 * random() ) );
+
+		} else {
+
+			// Grazes the star, a few of its own radii from its surface.
+			a = reach * ( 3 + 6 * random() );
+			q = star.radius * SOLAR_AU * ( 1.6 + 1.6 * random() );
+			inclination = ( 125 + 30 * random() ) * DEGREE;
+			formed = system.blackbody( reach * ( 0.3 + 0.7 * random() ) );
+
+		}
+
+		a = Math.max( a, q * 1.05 );
+		const e = 1 - q / a;
+		const period = YEAR * Math.sqrt( a ** 3 / system.mass );
+		// The first comet is near perihelion when the system opens.
+		const phase = n === 0 ? ( - 0.035 + 0.085 * random() ) * Math.min( period, 1000 ) / period : random();
+		const orbit = { a, e, inclination, node: random() * TURN, perihelion: random() * TURN, phase, period };
+		const radius = 0.6 + 14 * random() ** 3;
+		const once = kind === 'Long-period' || kind === 'Sungrazer';
+		const name = once ? 'C/' + star.name + ' ' + String.fromCharCode( 65 + passing ++ ) : ++ periodic + 'P/' + star.name;
+		comets.push( makeComet( system, random, { name, kind, orbit, radius, formed: clamp( formed, 18, 150 ) } ) );
+
+	}
+
+	return comets;
+
+}
+
+/**
+ * Where a comet is on day days, and how strongly it glows. light: the star's
+ * position, from which its distance is measured. Tail lengths are in AU.
+ */
+export function cometState( comet, days, light, out ) {
+
+	orbitPosition( out.position, comet.orbit, days );
+	const r = Math.max( 1e-4, out.position.distanceTo( light ) );
+	const { water, volatile } = comet.reach;
+	const wake = ( reach, power ) => smooth( reach / r, 0.55, 1.25 ) * ( reach / r ) ** power;
+	const activity = wake( water, 2 ) + 0.25 * wake( volatile, 1.5 );
+	const size = Math.sqrt( comet.radius / 5 );
+	// Brightness rises with activity, far more slowly than the gas does.
+	const glow = Math.min( 9, Math.sqrt( activity ) * size );
+	const scale = Math.sqrt( comet.light );
+	out.r = r;
+	out.activity = activity;
+	out.glow = glow;
+	out.coma = 0.00045 * scale * Math.min( 6, glow ) ** 0.8;
+	out.ion = Math.min( 2.2 * r, 0.09 * scale * glow * ( 0.6 + 0.4 * comet.glow.gas / ( comet.glow.gas + comet.glow.dustiness ) ) );
+	out.dust = Math.min( 1.6 * r, 0.07 * scale * glow * ( 0.3 + comet.glow.dustiness ) ** 0.6 );
+	// Sodium boils off dust grains only close to the star.
+	out.sodium = Math.min( 1.2 * r, 0.05 * scale * glow ) * smooth( 0.75 * comet.light / r, 0.9, 1.6 ) * Math.min( 2, comet.glow.sodium );
+	return out;
+
+}
+
+/** Elements by mass, largest first, for a belt or comet. */
+export function smallBodySummary( body, count = 5 ) {
+
+	return richest( body.makeup, count );
+
+}

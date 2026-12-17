@@ -1,0 +1,196 @@
+// CPU checks for the blocks of ice inside a ring. Run with node test/e2e/asteria-rings.js.
+import assert from 'node:assert/strict';
+import { ringProfile } from '../../examples/jsm/asteria/AsteriaGasGiant.js';
+import {
+	CAP, DUST, OCTAVES, PERIOD, SHAPES, SPACING, TILE, bandFill, blockAt, blockShapes, column, depthOf, fill, octave, resolved, sampleRing, tileAt, tileOf
+} from '../../examples/jsm/asteria/AsteriaRingBlocks.js';
+
+const giant = ( seed, options = {} ) => ( {
+	name: 'Test ' + seed, kind: 'Gas giant', surface: 'gas', radius: 9.14, temperature: 90, color: '#dfa271', seed, rings: true, ringOpacity: 0.8, ...options
+} );
+const saturn = giant( 5, { name: 'Saturn' } ), metres = saturn.radius * 6371000;
+const table = ringProfile( saturn );
+const tile = ( k, r, angle = 1.1 ) => tileAt( k, r * metres, angle );
+const blocks = ( planet, t, list = ringProfile( planet ), time = 0 ) => Array.from( { length: TILE * TILE }, ( _, cell ) => blockAt( planet.seed, t, cell, list, planet.radius * 6371000, time ) );
+
+// The same seed gives the same blocks. Another seed gives others.
+for ( const k of [ 0, 3, 6 ] ) {
+
+	const t = tile( k, 1.8 );
+	assert.deepEqual( blocks( saturn, t ), blocks( giant( 5, { name: 'Saturn' } ), t ) );
+	assert.notDeepEqual( blocks( saturn, t ), blocks( giant( 6, { name: 'Saturn' } ), t ) );
+	const other = giant( 77 ), wide = tileAt( k, 1.7 * other.radius * 6371000, 2 );
+	assert.deepEqual( blocks( other, wide ), blocks( giant( 77 ), wide ) );
+
+}
+
+// Cells are fixed to the ring: every point of a tile finds that tile, and a
+// tile's place does not depend on where it is looked at from.
+for ( const k of [ 0, 2, 5 ] ) {
+
+	const t = tile( k, 2.1, 4.2 ), { tile: side } = octave( k );
+	for ( const [ du, dv ] of [ [ - 0.49, - 0.49 ], [ 0.49, 0.2 ], [ 0, 0.49 ], [ - 0.3, - 0.1 ] ] ) {
+
+		const r = t.radius + du * side, angle = t.angle + dv * t.arc / t.radius;
+		assert.deepEqual( tileAt( k, r, angle ), t );
+
+	}
+
+	assert.deepEqual( tileOf( k, t.band, t.index + t.count ), t );
+	assert( Math.abs( t.arc - side ) < 1e-3 * side, 'Tiles are not square' );
+
+}
+
+// Gaps stay gaps: the Encke Gap and the clear lanes in the Cassini Division hold nothing.
+for ( const r of [ 2.214, 1.953, 1.99, 1.452 ] ) {
+
+	for ( let k = 0; k < OCTAVES; k ++ ) {
+
+		const t = tile( k, r );
+		assert.equal( bandFill( table, k, t.band, metres ), 0, 'A gap is filled at ' + r );
+		assert( blocks( saturn, t, table ).every( b => b === null ), 'A block in the gap at ' + r );
+
+	}
+
+}
+
+// Dense ringlets are thick with ice, and the empty side of the edge is empty.
+assert( fill( table, 1.8 ) > 0.4 && fill( table, 2.6 ) === 0 && fill( table, 1.0 ) === 0 );
+assert( blocks( saturn, tile( 2, 1.8 ), table ).filter( Boolean ).length > 0.3 * TILE * TILE );
+assert( blocks( saturn, tile( 2, 2.5 ), table ).every( b => b === null ) );
+
+// The number of blocks follows the table. Measure the share of full cells in
+// narrow rings across the whole ring system, and the optical depth they cast.
+{
+
+	const k = 1, { size, cell } = octave( k );
+	let error = 0, bins = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, shadow = 0, expected = 0;
+	for ( let r = 1.1; r < 2.36; r += 0.0025 ) {
+
+		let full = 0, cells = 0, chance = 0;
+		for ( let n = 0; n < 6; n ++ ) {
+
+			const t = tile( k, r, 0.37 + n * 0.9 );
+			blocks( saturn, t, table ).forEach( ( b, c ) => {
+
+				const at = ( t.radius + ( ( c & 15 ) + 0.5 - TILE / 2 ) * cell ) / metres;
+				chance += fill( table, at );
+				cells ++;
+				if ( ! b ) return;
+				full ++;
+				shadow += Math.PI / 4 * b.size ** 2;
+
+			} );
+			expected += ( 1 - DUST ) * Math.min( CAP, depthOf( sampleRing( table, t.radius / metres )[ 0 ] ) ) / OCTAVES * ( TILE * cell ) * t.arc;
+
+		}
+
+		const x = chance / cells, y = full / cells;
+		error += Math.abs( x - y );
+		bins ++;
+		sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+
+	}
+
+	const correlation = ( sxy - sx * sy / bins ) / Math.sqrt( ( sxx - sx * sx / bins ) * ( syy - sy * sy / bins ) );
+	assert( error / bins < 0.03, 'Blocks stray from the table by ' + ( error / bins ).toFixed( 3 ) );
+	assert( correlation > 0.98, 'Blocks follow the table only ' + correlation.toFixed( 3 ) );
+	// Blocks cast the share of the optical depth they stand for.
+	assert( Math.abs( shadow / expected - 1 ) < 0.06, 'Blocks cast ' + ( shadow / expected ).toFixed( 3 ) + ' of their depth' );
+	assert( size > 0 && SPACING > 1 );
+
+}
+
+// The layer thins upwards and downwards from the plane, and big blocks keep closest to it.
+{
+
+	const heights = k => {
+
+		const out = [];
+		for ( let n = 0; n < 40; n ++ ) for ( const b of blocks( saturn, tile( k, 1.8, n * 0.11 ), table ) ) if ( b ) out.push( b.y );
+		return out;
+
+	};
+
+	for ( const k of [ 0, 3, 6 ] ) {
+
+		const ys = heights( k ), h = octave( k ).height, share = ( a, b ) => ys.filter( y => Math.abs( y ) >= a * h && Math.abs( y ) < b * h ).length / ys.length;
+		assert( share( 0, 1 ) > share( 1, 2 ) && share( 1, 2 ) > share( 2, 3 ) && share( 2, 3 ) > share( 4, 5 ) );
+		assert( Math.abs( ys.filter( y => y > 0 ).length / ys.length - 0.5 ) < 0.06, 'One side of the plane is fuller' );
+		assert( ys.every( y => Math.abs( y ) < 6.2 * h ) );
+
+	}
+
+	assert( octave( 0 ).height > octave( 6 ).height );
+	assert( column( - 1e6 ) < 1e-9 && column( 1e6 ) > 1 - 1e-9 && Math.abs( column( 0 ) - 0.5 ) < 1e-12 );
+
+}
+
+// Tumbling and drifting are slow, and seamless where the clock wraps.
+{
+
+	const t = tile( 3, 1.8 ), start = blocks( saturn, t, table, 0 ), wrapped = blocks( saturn, t, table, PERIOD ), later = blocks( saturn, t, table, 1 );
+	start.forEach( ( b, i ) => {
+
+		if ( ! b ) return assert.equal( wrapped[ i ], null );
+		const w = wrapped[ i ], dot = b.turn.reduce( ( s, q, j ) => s + q * w.turn[ j ], 0 );
+		assert( Math.abs( Math.abs( dot ) - 1 ) < 1e-9 && Math.abs( b.u - w.u ) < 1e-6 && Math.abs( b.y - w.y ) < 1e-6 );
+		// One second later the block has hardly moved or turned.
+		const l = later[ i ], turned = 2 * Math.acos( Math.min( 1, Math.abs( b.turn.reduce( ( s, q, j ) => s + q * l.turn[ j ], 0 ) ) ) );
+		assert( turned < 0.12 && Math.hypot( b.u - l.u, b.v - l.v, b.y - l.y ) < 0.02 * octave( 3 ).cell );
+
+	} );
+
+}
+
+// The sheet hands its depth over to the blocks near the eye, and keeps it far away.
+assert( Math.abs( resolved( 0, 50 ) - ( 1 - DUST ) ) < 1e-9 && resolved( 1e9, 50 ) === 0 );
+for ( let d = 1; d < 1e5; d *= 1.3 ) assert( resolved( d * 1.3, 50 ) <= resolved( d, 50 ) + 1e-12 );
+
+// Shapes: closed, sane and the same at every level of detail where they meet.
+{
+
+	const { levels, data, offsets } = blockShapes();
+	assert.equal( levels.length, offsets.length );
+	assert.deepEqual( blockShapes().data, data );
+	assert( data.every( Number.isFinite ) );
+	let last = 0;
+	levels.forEach( ( level, l ) => {
+
+		assert( level.index.every( i => i < level.count ) );
+		assert( level.count > last );
+		last = level.count;
+		for ( let s = 0; s < SHAPES; s ++ ) {
+
+			let sum = 0;
+			for ( let i = 0; i < level.count; i ++ ) {
+
+				const o = ( offsets[ l ] + s * level.count + i ) * 8, r = data[ o + 3 ];
+				assert( r > 0.15 && r < 1, 'A shape is torn' );
+				assert( Math.abs( Math.hypot( data[ o ], data[ o + 1 ], data[ o + 2 ] ) - 1 ) < 1e-5 );
+				assert( data[ o + 4 ] >= 0 && data[ o + 4 ] <= 1 && data[ o + 5 ] >= 0 && data[ o + 5 ] <= 1 );
+				sum += r * r;
+
+			}
+
+			if ( l > 1 ) assert( Math.abs( Math.sqrt( sum / level.count ) - 0.5 ) < 0.04, 'Levels of detail disagree in size' );
+
+		}
+
+	} );
+
+	// The first six vertices of the icosahedron splits are the same points at every level.
+	for ( let l = 2; l < levels.length; l ++ ) {
+
+		for ( let i = 0; i < 12; i ++ ) {
+
+			const a = ( offsets[ 1 ] + i ) * 8, b = ( offsets[ l ] + i ) * 8;
+			assert( Math.abs( data[ a + 3 ] - data[ b + 3 ] ) < 1e-6 );
+
+		}
+
+	}
+
+}
+
+console.log( 'asteria-rings: ok' );

@@ -134,17 +134,22 @@ export function lookOf( planet ) {
 
 }
 
+const solar = planet => [ 'Jupiter', 'Saturn', 'Uranus', 'Neptune' ].includes( planet.name );
+
 /**
  * Choose the look once and give the planet the colour it will be seen in, for
- * the lists, the charts and the point of light it shrinks to.
+ * the lists, the charts and the point of light it shrinks to. Its sky takes
+ * the same colours, so a pilot sinks into the clouds seen from orbit.
  */
 export function dressGiant( planet ) {
 
-	const name = lookOf( planet ), { zones, belts, streak } = looks[ name ];
+	const name = lookOf( planet ), { zones, belts, streak, deep, haze } = looks[ name ];
+	const sky = { zenith: hexOf( blend( rgb( deep ), rgb( haze ), 0.3 ) ), horizon: hexOf( blend( rgb( zones[ 0 ] ), rgb( haze ), 0.5 ) ), rim: haze };
+	if ( solar( planet ) ) return { ...planet, look: name, sky };
 	const mean = blend( rgb( zones[ 1 ] ), rgb( belts[ 0 ] ), 0.38 );
 	// A planet as black as coal still has to show up in a list.
 	const color = blend( mean, rgb( streak ), 0.35 * ( 1 - smooth( luma( mean ), 0.02, 0.2 ) ) );
-	return { ...planet, look: name, hue: planet.color, color: '#' + hexOf( color ).toString( 16 ).padStart( 6, '0' ) };
+	return { ...planet, look: name, sky, hue: planet.color, color: '#' + hexOf( color ).toString( 16 ).padStart( 6, '0' ) };
 
 }
 
@@ -326,8 +331,7 @@ export function giantProfile( planet ) {
 	const name = lookOf( planet );
 	const look = { ...looks[ name ] };
 	// Two giants of one kind still differ in depth of colour and in weather.
-	const solar = [ 'Jupiter', 'Saturn', 'Uranus', 'Neptune' ].includes( planet.name );
-	if ( ! solar ) {
+	if ( ! solar( planet ) ) {
 
 		look.contrast *= 0.5 + 0.75 * random();
 		look.swirl *= 0.7 + 0.65 * random();

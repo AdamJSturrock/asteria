@@ -33,6 +33,7 @@ for ( let seed = 1; seed < 40; seed ++ ) {
 	for ( const key of [ 'surface', 'radius', 'seed', 'name', 'temperature' ] ) assert.equal( dressed[ key ], plain[ key ] );
 	assert.equal( lookOf( dressed ), lookOf( plain ) );
 	assert.equal( dressGiant( dressed ).look, dressed.look );
+	assert( Object.values( dressed.sky ).every( c => Number.isInteger( c ) && c >= 0 && c <= 0xffffff ) );
 
 }
 

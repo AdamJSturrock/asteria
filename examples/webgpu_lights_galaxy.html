@@ -5877,7 +5877,8 @@
 							...planet, blackbody: 278.3 / Math.sqrt( orbit ), volatiles: name === 'Earth' ? 0.33 : name === 'Venus' ? 0.12 : 0.2, life: name === 'Earth',
 							air: { pressure, mix: mix.map( ( [ name, share ] ) => ( { name, share } ) ), breathable: name === 'Earth', trace: name === 'Mercury' }
 						} );
-						return { ...planet, makeup, layers, density, air };
+						const body = { ...planet, makeup, layers, density, air };
+						return isGiant( body ) ? dressGiant( body ) : body;
 
 					} );
 

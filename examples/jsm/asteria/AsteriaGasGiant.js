@@ -90,9 +90,9 @@ const looks = {
 	// Methane over a pale haze, nearly without features, as on Uranus.
 	pale: { zones: [ 0xb4e4e6, 0xa6dde2, 0xbfe9e8 ], belts: [ 0x92d1da, 0x86c8d4, 0x9fd8dd ], pole: 0xcdefec, spot: 0x6fb2c6, streak: 0xeafcfb, deep: 0x6db6c8, haze: 0xbdeef0, contrast: 0.34, swirl: 0.16, veil: 0.34, bands: 6 },
 	// More methane and a thinner haze, as on Neptune.
-	blue: { zones: [ 0x5b8ddb, 0x4c7cd0, 0x6d9fe2 ], belts: [ 0x3a64bb, 0x3157aa, 0x4a78c8 ], pole: 0x3c62ad, spot: 0x24408a, streak: 0xeef6ff, deep: 0x223f8c, haze: 0x7fb4f5, contrast: 0.52, swirl: 0.5, veil: 0.12, bands: 8 },
+	blue: { zones: [ 0x7cabe2, 0x6a99d8, 0x8ebdea ], belts: [ 0x4e7fc9, 0x4270ba, 0x6190d2 ], pole: 0x4f78bd, spot: 0x2c4c99, streak: 0xeef6ff, deep: 0x2d4f9e, haze: 0x7fb4f5, contrast: 0.52, swirl: 0.5, veil: 0.12, bands: 8 },
 	// Ammonia takes the edge off the blue. Between the two.
-	teal: { zones: [ 0x86cfcb, 0x74bfc2, 0x9adbd2 ], belts: [ 0x4f9eab, 0x43899d, 0x66b0b3 ], pole: 0x5b9fae, spot: 0x2d6d84, streak: 0xf0fffb, deep: 0x2f6f86, haze: 0x9fe6df, contrast: 0.5, swirl: 0.42, veil: 0.18, bands: 8 },
+	teal: { zones: [ 0xa0d9d8, 0x8fced2, 0xb2e3dd ], belts: [ 0x6cb4c0, 0x5ea3b4, 0x82c3c6 ], pole: 0x76b3c0, spot: 0x2d6d84, streak: 0xf0fffb, deep: 0x2f6f86, haze: 0x9fe6df, contrast: 0.5, swirl: 0.42, veil: 0.18, bands: 8 },
 	// A small giant under a deep photochemical haze.
 	veiled: { zones: [ 0xd3cbd3, 0xc6bccb, 0xd9d2cf ], belts: [ 0xa99fb3, 0x9a93ab, 0xb9aeb6 ], pole: 0xb0a9bd, spot: 0x8d86a4, streak: 0xf4effa, deep: 0x8b86a6, haze: 0xd8cbe6, contrast: 0.42, swirl: 0.5, veil: 0.42, bands: 6 },
 	// Warmer still, the haze turns to brown smog.
@@ -130,7 +130,7 @@ export function lookOf( planet ) {
 	if ( temperature > 190 ) return roll < 0.5 ? 'water' : 'teal';
 	// Methane swallows red light. The more there is, the deeper the blue.
 	const methane = share( 'CH₄' ) + 0.01 * ( roll - 0.5 );
-	return methane > 0.031 ? 'blue' : methane > 0.021 ? 'teal' : 'pale';
+	return methane > 0.032 ? 'blue' : methane > 0.0235 ? 'teal' : 'pale';
 
 }
 
@@ -232,8 +232,8 @@ function stormsOf( planet, look, bands, random, name ) {
 
 	} else if ( planet.name === 'Neptune' ) {
 
-		add( - 20, 50, 13, 6.2, 1, 0x1b3378, { tint: 0.72, collar: 0.1, arms: 0.3, bright: 1 } );
-		add( - 54, 105, 4.4, 2.6, 0.9, 0x1e3a80, { tint: 0.7, collar: 0.1, bright: 0.8 } );
+		add( - 20, 50, 13, 6.2, 1, 0x274a96, { tint: 0.78, collar: 0.1, arms: 0.3, bright: 1 } );
+		add( - 54, 105, 4.4, 2.6, 0.9, 0x2c509c, { tint: 0.7, collar: 0.1, bright: 0.8 } );
 		add( - 42, 25, 3.4, 1.4, 0.3, 0xf4fbff, { tint: 0.9, collar: 0, arms: 0.9 } );
 
 	} else {
@@ -252,7 +252,7 @@ function stormsOf( planet, look, bands, random, name ) {
 			const lat = ( lane.low + lane.high ) / 2, b = clamp( ( lane.high - lane.low ) * ( 0.42 + 0.2 * random() ), 2.2, 8.5 );
 			const bright = ! ice && random() < 0.4;
 			add( lat, 360 * random(), b * ( 1.35 + 0.9 * random() ), b, anti( lat ) * ( 1 + 0.6 * random() ), bright ? look.streak : look.spot, {
-				tint: 0.6 + 0.35 * random(), collar: bright ? - 0.2 : 0.3 + 0.4 * random(), wake: ice ? 0 : 1, bright: ice ? 0.4 + 0.6 * random() : 0, arms: 0.5
+				tint: 0.6 + 0.35 * random(), collar: bright ? - 0.2 : ( ice ? 0.1 : 0.3 ) + ( ice ? 0.2 : 0.4 ) * random(), wake: ice ? 0 : 1, bright: ice ? 0.4 + 0.6 * random() : 0, arms: 0.5
 			} );
 
 		}
@@ -453,7 +453,7 @@ function lanesOf( { planet, look, bands, jets, storms, poles, random } ) {
 	};
 
 	// One hemisphere can be clearer and bluer, depending on the season.
-	const season = planet.name === 'Saturn' ? 0.3 : planet.name === 'Jupiter' ? 0 : ( random() < 0.45 ? 0.45 : 0.1 ) * ( 2 * random() - 1 );
+	const season = planet.name === 'Saturn' ? 0.3 : [ 'Jupiter', 'Uranus' ].includes( planet.name ) ? 0 : ( random() < 0.45 ? 0.45 : 0.1 ) * ( 2 * random() - 1 );
 
 	let stream = 0;
 	const edges = bands.map( b => b.to * DEG ), calm = planet.surface === 'neptune' ? 3.4 : 1,

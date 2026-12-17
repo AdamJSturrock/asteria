@@ -82,7 +82,7 @@ const looks = {
 	// Water clouds are white. Clear air between them is blue.
 	water: { zones: [ 0xf0f2f2, 0xdfe6ea, 0xe9e4da ], belts: [ 0x6d8ba6, 0x4e6d8d, 0x92a3ab ], pole: 0x8fa3b4, spot: 0xc9a98c, streak: 0xffffff, deep: 0x32557c, haze: 0xbcd3e6, contrast: 0.95, swirl: 1.1, veil: 0.1, bands: 12 },
 	// Too warm for water to condense. Clear gas scatters deep blue.
-	azure: { zones: [ 0x4d7fb8, 0x3c69a4, 0x5f93bd ], belts: [ 0x24477f, 0x1b3768, 0x2f5c90 ], pole: 0x27457a, spot: 0x8fb7d0, streak: 0xb9d8e8, deep: 0x142a55, haze: 0x6ea5e6, contrast: 0.6, swirl: 0.7, veil: 0.1, bands: 11 },
+	azure: { zones: [ 0x6493c8, 0x5482b8, 0x78a8ce ], belts: [ 0x34609c, 0x2a5088, 0x4474aa ], pole: 0x3a5f98, spot: 0x8fb7d0, streak: 0xb9d8e8, deep: 0x142a55, haze: 0x6ea5e6, contrast: 0.6, swirl: 0.7, veil: 0.1, bands: 11 },
 	// Sodium and potassium vapour soak up almost all visible light.
 	alkali: { zones: [ 0x3c3336, 0x4a3c3a, 0x2f2a31 ], belts: [ 0x1d181c, 0x151318, 0x2a2022 ], pole: 0x1d1b25, spot: 0x6a4a3c, streak: 0x7c6459, deep: 0x100e14, haze: 0x6b4f5e, contrast: 0.85, swirl: 1, veil: 0.05, bands: 7 },
 	// Clouds of molten glass and iron, lit from below.

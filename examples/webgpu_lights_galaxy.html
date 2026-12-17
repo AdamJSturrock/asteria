@@ -7248,12 +7248,13 @@
 				let textureDetail = grain.xyz - vec3f(0.5);
 				let flecks = dot(textureDetail, vec3f(0.38,0.24,0.12));
 				let ground = smoothstep(0.0,0.035,detail.a) * (1.0-detail.r) * (1.0-detail.b);
-				let height = ground * dot(textureDetail,vec3f(0.046,0.009,0.0018)) + mix(0.12,0.025,earth)*detail.b;
 				// The slope of the map jumps from texel to texel, which draws steps
 				// along every ridge once a texel covers many pixels. Ease it out as
-				// the finer grain comes in.
+				// the finer grain comes in, and let that grain stand in for hills.
 				let pixel = length(sx) + length(sy);
-				let mapped = mix(0.12, 1.0, smoothstep(0.0004,0.0035,pixel));
+				let afar = smoothstep(0.0004,0.0035,pixel);
+				let mapped = mix(0.12, 1.0, afar);
+				let height = ground * dot(textureDetail,mix(vec3f(0.11,0.034,0.0085),vec3f(0.046,0.009,0.0018),afar)) + mix(0.12,0.025,earth)*detail.b;
 				let slope = rx * (dpdx(detail.a)*mapped + dpdx(height)) + ry * (dpdy(detail.a)*mapped + dpdy(height));
 				let relief = slope * (0.0031 * sign(area) / max(abs(area),0.00000000001));
 				let rock = normalize(n - relief * (1.0-detail.r) * (1.0-0.72*detail.b) / (1.0 + length(relief)));
@@ -7264,7 +7265,7 @@
 				let ambient = vec3f(0.042,0.064,0.106) * (0.64 + 0.36*viewCos);
 				let shadowCloud = 1.0 - 0.48*max(0.0, grain.w-detail.b);
 				let contrast = (1.0 - detail.r) * (0.54 + 0.28*ground + 0.42*detail.b);
-				let pigment = albedo * (1.0 + flecks*contrast);
+				let pigment = albedo * (1.0 + flecks*contrast*mix(2.0,1.0,afar));
 				var radiance = pigment * (ambient + sunTint * (5.25*direct*shadowCloud));
 
 				// Specular glint on exposed water, masked by clouds in the data map.

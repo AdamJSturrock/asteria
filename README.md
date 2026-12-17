@@ -17,12 +17,14 @@ Open the local address printed in the terminal. Each fresh visit suggests a diff
 
 In **Galaxy settings**, adjust **Core bulge** to round out the centre and **Arm warp** (or **Disc warp** in irregular galaxies) to bend the outer disc. Set both to zero for a flat profile. **Copy link** saves the shape with your visit.
 
-On the ground, press **E** to walk or **Space** to lift off. In flight, drag to steer, use **WASD** to move, **Space** and **X** to climb and descend, and **F** to brake. Try **Dive** on a wet planet or change **Weather** to see the sea respond to a storm.
+On the ground, press **E** to walk or **Space** to lift off. In flight, drag to steer, use **WASD** to move, **Space** and **X** to climb and descend, and **F** to brake. Try **Dive** on a wet planet or change **Weather** to see the sea respond to a storm. **Day** speeds up the planet's own clock or stops it.
+
+Every planet is made of real elements. Open **Elements** to see its core, air and gravity on a periodic table, and how high you can jump there. In **Scan planets**, choose an element to list the richest worlds first.
 
 ## Build and test
 
 - `npm run build` prepares a static site in `dist/`. Serve it over HTTPS or on localhost. Run `npm start` to preview a build.
-- `npm test` checks terrain, orbital motion, photometry, weather, woodland placement and resource disposal.
+- `npm test` checks terrain, rivers, planet composition, plants, orbital motion, photometry, weather and resource disposal.
 - `npm run test:flight` builds and flies a regression route in Chrome. It needs a WebGPU-capable machine. Set `CHROME_BIN` to use a specific Chrome executable.
 
 The entry point is [webgpu_lights_galaxy.html](examples/webgpu_lights_galaxy.html). The [Asteria modules](examples/jsm/asteria/) contain the ship, surface flight, oceans, atmosphere, vegetation and orbital systems.
@@ -32,6 +34,8 @@ The entry point is [webgpu_lights_galaxy.html](examples/webgpu_lights_galaxy.htm
 The starting point and pinned [Three.js runtime](vendor/three) come from [Adam's Three.js fork at b4f1ce7](https://github.com/AdamJSturrock/three.js/tree/b4f1ce7dad95b2988fbfd129b5b5d06d6402eaa3). The custom lighting modules depend on that build's node APIs. The [MIT licence](LICENSE) accompanies the runtime.
 
 - [The Matrix](https://github.com/AdamJSturrock/the-matrix) informed the wind coordinates and bounded terrain cache. Weather runs locally from the seed, position and elapsed time. [Licence](notices/the-matrix.txt)
-- [ProcThreeTree](https://github.com/AdamJSturrock/ProcThreeTree) supplied the tree designs and informed distant rendering and weather transitions. Asteria projects each species onto three intersecting planes for distant views, using the same positions and colours as nearby trees. [Licence](notices/procthreetree.txt)
+- [ProcThreeTree](https://github.com/AdamJSturrock/ProcThreeTree) supplied the tree designs and informed distant rendering and weather transitions. Asteria projects each species onto three intersecting planes for distant views, using the same positions and colours as nearby trees. `node scripts/bake-plants.js <ProcThreeTree folder>` packs the 48 plants and stones in [examples/models/asteria](examples/models/asteria). [Licence](notices/procthreetree.txt)
+- Planet composition uses the Solar System abundances and condensation temperatures in [Lodders 2003](https://doi.org/10.1086/375492). Atomic weights, densities, melting and boiling points come from Wikipedia's [List of chemical elements](https://en.wikipedia.org/wiki/List_of_chemical_elements), and the air of the Sun's planets from NASA's planetary fact sheets.
+- Valleys use the priority-flood method of Barnes, Lehman and Mulla (2014) and the implicit erosion step of Braun and Willett (2013), written from the papers.
 - [AnyWater](https://github.com/apekshik/anywater) was a visual reference for the original WebGPU ocean shaders.
 - [Earth, Moon and elevation imagery credits](examples/textures/asteria/credits.txt) include NASA Earth Observatory and the teams behind the individual datasets.

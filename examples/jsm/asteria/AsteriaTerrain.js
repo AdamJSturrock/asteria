@@ -380,6 +380,14 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	const base = new THREE.Color( wet ? foliage?.meadow ?? 0x879346 : icy ? 0xc6e5f3 : lava ? 0x403532 : planet.color || 0xa28470 );
 	const moss = new THREE.Color( wet ? foliage?.shade ?? 0x374e24 : icy ? 0x6ea6c6 : lava ? 0x251c24 : desert ? 0x964629 : 0x5f595a );
 	const stone = new THREE.Color( wet ? 0x776d62 : icy ? 0x607c96 : lava ? 0x221b20 : desert ? 0x844529 : 0x655a51 );
+	if ( planet.makeup && planet.sky && ! wet && ! icy && ! lava ) {
+
+		// Bare ground takes every shade from the rock the planet is made of.
+		moss.set( planet.color ).multiplyScalar( 0.46 );
+		stone.set( planet.color ).multiplyScalar( 0.34 );
+
+	}
+
 	const beach = new THREE.Color( 0xd6b984 ), ice = new THREE.Color( 0xf4f6fa );
 	const silt = new THREE.Color( 0x73918b ), basalt = new THREE.Color( 0x33464c );
 	const shade = new THREE.Color(), granite = new THREE.Color( 0x454550 );

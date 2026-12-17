@@ -45,8 +45,8 @@ export function foliageOf( seed, starTemperature = 5772 ) {
 		hue: h, accent: accent - Math.floor( accent ),
 		leaf: hsl( h, strong, ( 0.3 + 0.1 * depth ) * dim ),
 		orbit: hsl( h, strong * 0.72, 0.34 * dim ),
-		meadow: hsl( h - 0.04, strong * 0.8, 0.43 * dim ), shade: hsl( h + 0.02, strong * 0.95, 0.235 * dim ), lush: hsl( h + 0.01, strong * 1.1, 0.26 * dim ),
-		blade: hsl( h, strong * 1.05, 0.24 * dim ), tip: hsl( h - 0.07, strong, 0.54 * dim ), petal: hsl( accent, 0.62, 0.66 )
+		meadow: hsl( h - 0.05, strong * 0.56, 0.43 * dim ), shade: hsl( h + 0.02, strong * 0.66, 0.25 * dim ), lush: hsl( h + 0.01, strong * 0.85, 0.27 * dim ),
+		blade: hsl( h, strong * 0.85, 0.25 * dim ), tip: hsl( h - 0.08, strong * 0.85, 0.54 * dim ), petal: hsl( accent, 0.62, 0.66 )
 	};
 
 }
@@ -141,11 +141,11 @@ function adapt( r, g, b, foliage, out ) {
 		tone.setHex( foliage.leaf ).getHSL( green, THREE.SRGBColorSpace );
 		// Keep the shading drawn into the leaf, and a little of its own hue.
 		const own = THREE.MathUtils.clamp( h - 0.32, - 0.14, 0.14 ) * 0.45;
-		tone.setHSL( ( green.h + own + 1 ) % 1, Math.min( 0.85, green.s * ( 0.6 + 0.8 * s ) + 0.06 ), Math.min( 0.8, l * ( 0.72 + green.l ) ), THREE.SRGBColorSpace );
+		tone.setHSL( ( green.h + own + 1 ) % 1, Math.min( 0.85, green.s * ( 0.6 + 0.8 * s ) + 0.06 ), Math.min( 0.8, l * ( 0.95 + green.l ) + 0.02 ), THREE.SRGBColorSpace );
 
 	} else if ( foliage && s > 0.42 && l > 0.2 ) {
 
-		tone.setHSL( ( foliage.accent + ( h - 0.5 ) * 0.12 + 1 ) % 1, s * 0.9, l, THREE.SRGBColorSpace );
+		tone.setHSL( ( foliage.accent + ( h - 0.5 ) * 0.12 + 1 ) % 1, s * 0.58, l, THREE.SRGBColorSpace );
 
 	}
 

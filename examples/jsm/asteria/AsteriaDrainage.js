@@ -290,7 +290,9 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1 }
 		outlet[ i ] = heights[ i ] <= 0 || rimOf( i, n ) === 0 ? 1 : 0;
 		let rough = 0;
 		for ( let o = 0, scale = 46, gain = 1; o < 4; o ++, scale /= 2.1, gain *= 0.52 ) rough += gain * noise( x / scale, y / scale, seed + o * 7919 );
-		const relief = 26 + 0.24 * Math.min( base[ i ], 700 );
+		// Plains give way to hill country every ten kilometres or so.
+		const region = 0.4 + 1.3 * smooth( noise( x / 130, y / 130, seed ^ 0x2f6b ), - 0.35, 0.4 );
+		const relief = ( 62 + 0.25 * Math.min( base[ i ], 900 ) ) * region * smooth( base[ i ], 0, 60 ) + 8;
 		const h = base[ i ] + rough * relief;
 		// Water goes around protected ground instead of through it.
 		ground[ i ] = outlet[ i ] ? heights[ i ] : Math.max( 1, h + 180 * protect );
@@ -392,7 +394,7 @@ function* traceRivers( { n, spacing, heights, surface }, outlet, { receiver, ord
 
 	const total = n * n;
 	const node = new Int32Array( total ).fill( - 1 );
-	const cells = [];
+	const cells = [], ends = new Map();
 	for ( let k = 0; k < total && cells.length < MAX_NODES - 1; k ++ ) {
 
 		const i = order[ k ];
@@ -400,9 +402,11 @@ function* traceRivers( { n, spacing, heights, surface }, outlet, { receiver, ord
 		const down = receiver[ i ];
 		if ( node[ down ] < 0 ) {
 
-			// A river ends in the sea or where it leaves the survey.
+			// A river ends in the sea or where it leaves the survey. Each one
+			// has a mouth of its own, even if two share a bay.
 			if ( guard && guard[ down ] > 0.02 || heights[ down ] > 0 && rimOf( down, n ) >= 34 ) continue;
-			node[ down ] = cells.length;
+			if ( heights[ down ] <= 0 ) ends.set( i, cells.length );
+			else node[ down ] = cells.length;
 			cells.push( down );
 
 		}
@@ -425,7 +429,7 @@ function* traceRivers( { n, spacing, heights, surface }, outlet, { receiver, ord
 		py[ k ] = y + ( hash( x, y, seed ^ 0x5bd1e995 ) - 0.5 ) * ( sea ? 0 : 0.78 );
 		width[ k ] = widthOf( area[ i ] );
 		if ( end ) continue;
-		const j = next[ k ] = node[ receiver[ i ] ];
+		const j = next[ k ] = ends.get( i ) ?? node[ receiver[ i ] ];
 		if ( trunk[ j ] < 0 || area[ i ] > area[ cells[ trunk[ j ] ] ] ) trunk[ j ] = k;
 
 	}
@@ -442,6 +446,19 @@ function* traceRivers( { n, spacing, heights, surface }, outlet, { receiver, ord
 			py[ k ] += 0.42 * ( ( py[ a ] + py[ b ] ) / 2 - py[ k ] );
 
 		}
+
+	}
+
+	// Bring every mouth back to the shoreline, where the water is level with
+	// the tide, instead of the middle of the first cell of open sea.
+	for ( const [ i, end ] of ends ) {
+
+		const k = node[ i ], x = px[ k ], y = py[ k ], dx = px[ end ] - x, dy = py[ end ] - y;
+		let t = 0.1;
+		while ( t < 1 && sampleGrid( heights, n, x + dx * t, y + dy * t ) > 0.4 ) t += 0.04;
+		t = Math.min( 1, t + 0.06 );
+		px[ end ] = x + dx * t;
+		py[ end ] = y + dy * t;
 
 	}
 
@@ -510,34 +527,43 @@ export function chord( rivers, k, t, out ) {
 }
 
 const from = { x: 0, y: 0 }, to = { x: 0, y: 0 };
+const ranges = new Float64Array( CHORDS ), places = new Float64Array( CHORDS );
 
-// Distance in metres outside the water's edge of one link, with the level,
-// width and fall at the nearest point. Negative inside the channel.
+// Distance in metres outside the water's edge of one link, with the level
+// and width at the nearest point. Negative inside the channel.
 export function measure( survey, k, x, y, out ) {
 
 	const { rivers, spacing } = survey;
 	const { level, width, next } = rivers, j = next[ k ];
-	let best = Infinity, along = 0;
+	let best = Infinity;
 	chord( rivers, k, 0, from );
-	for ( let s = 1; s <= CHORDS; s ++ ) {
+	for ( let s = 0; s < CHORDS; s ++ ) {
 
-		chord( rivers, k, s / CHORDS, to );
+		chord( rivers, k, ( s + 1 ) / CHORDS, to );
 		const dx = to.x - from.x, dy = to.y - from.y;
 		const t = clamp( ( ( x - from.x ) * dx + ( y - from.y ) * dy ) / Math.max( 1e-9, dx * dx + dy * dy ), 0, 1 );
 		const u = x - from.x - dx * t, v = y - from.y - dy * t;
-		const d = u * u + v * v;
-		if ( d < best ) {
-
-			best = d;
-			along = ( s - 1 + t ) / CHORDS;
-
-		}
-
+		ranges[ s ] = u * u + v * v;
+		places[ s ] = ( s + t ) / CHORDS;
+		best = Math.min( best, ranges[ s ] );
 		from.x = to.x;
 		from.y = to.y;
 
 	}
 
+	// Inside a bend two stretches can be equally near, at quite different
+	// levels on a steep river. Average them there instead of switching over.
+	const floor = ( 2 / spacing ) ** 2;
+	let along = 0, total = 0;
+	for ( let s = 0; s < CHORDS; s ++ ) {
+
+		const weight = ( ( best + floor ) / ( ranges[ s ] + floor ) ) ** 5;
+		along += places[ s ] * weight;
+		total += weight;
+
+	}
+
+	along /= total;
 	out.width = width[ k ] + ( width[ j ] - width[ k ] ) * along;
 	out.level = level[ k ] + ( level[ j ] - level[ k ] ) * along;
 	out.edge = Math.sqrt( best ) * spacing - out.width / 2;
@@ -580,7 +606,7 @@ export function carve( survey, x, y, h, water = null ) {
 	for ( let i = first; i < last; i ++ ) {
 
 		const { edge, level } = measure( survey, rivers.links[ i ], x, y, hit );
-		if ( edge < REACH ) lift = Math.max( lift, level + 0.3 - 0.14 * Math.max( 0, edge - 12 ) - 40 * Math.max( 0, edge / REACH ) ** 4 );
+		if ( edge < REACH ) lift = Math.max( lift, level + 0.3 - 0.14 * Math.max( 0, edge - 12 ) - 130 * Math.max( 0, edge / REACH ) ** 4 );
 
 	}
 

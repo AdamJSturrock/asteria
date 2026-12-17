@@ -737,6 +737,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		element( 'flight-weather' ).hidden = ! world.planet.atmosphere || ! world.wet && world.planet.surface !== 'cloud';
 		element( 'takeoff' ).hidden = ! parked;
 		element( 'flight-day' ).hidden = ! parked && ! walk && ! flight;
+		element( 'flight-elements' ).hidden = false;
 		element( 'disembark' ).hidden = ! parked;
 		element( 'board' ).hidden = ! walk;
 		element( 'orbit' ).hidden = mode === 'ascent';
@@ -785,7 +786,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		element( 'flight-weather' ).textContent = 'Weather · Auto';
 		element( 'flight-camera' ).textContent = cockpit ? 'Chase' : 'Cockpit';
 		element( 'flight-world' ).textContent = body.planet.name;
-		element( 'flight-radius' ).textContent = body.planet.kind + ' · ' + range( 2 * world.radius ) + ' across';
+		element( 'flight-radius' ).textContent = body.planet.kind + ' · ' + range( 2 * world.radius ) + ' across · ' + body.planet.gravity.toFixed( 2 ) + ' g';
 		lift = false;
 		position.set( 0, world.orbit, 0 );
 		previous.copy( position );
@@ -1424,7 +1425,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		document.body.classList.add( 'piloting' );
 		hud.dataset.mode = 'space';
 		hud.classList.toggle( 'cockpit', cockpit );
-		for ( const key of [ 'takeoff', 'disembark', 'board', 'manual', 'touchdown', 'flight-weather', 'flight-day', 'flight-map', 'flight-heat' ] ) element( key ).hidden = true;
+		for ( const key of [ 'takeoff', 'disembark', 'board', 'manual', 'touchdown', 'flight-weather', 'flight-day', 'flight-elements', 'flight-map', 'flight-heat' ] ) element( key ).hidden = true;
 		for ( const key of [ 'flight-lift', 'flight-camera', 'orbit', 'cruise', 'flight-look' ] ) element( key ).hidden = false;
 		element( 'height-label' ).textContent = 'Distance';
 		element( 'orbit' ).textContent = 'Exit flight';

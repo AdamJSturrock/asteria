@@ -37,7 +37,7 @@ const limits = { tree: 2500, herb: 760, rock: 420 };
 const spread = {
 	'Kapok': 1.5, 'Indian Banyan': 1.5, 'Loop-root Mangrove': 1.3, 'African Baobab': 1.25, 'Dragon\'s Blood Tree': 1.9,
 	'Silk Floss Tree': 1.35, 'Weeping Willow': 1.7, 'Jacaranda': 1.3, 'Golden Trumpet Tree': 1.35, 'Giant Sequoia': 2.1,
-	'Italian Cypress': 2.2, 'Rainbow Eucalyptus': 1.4, 'Japanese Maple': 1.3, 'Tree Wisteria': 1.5, 'Monkey Puzzle': 1.6,
+	'Italian Cypress': 2.2, 'Rainbow Eucalyptus': 1.4, 'Japanese Maple': 1.3, 'Tree Wisteria': 1.5, 'Monkey Puzzle': 1.1,
 	'Blue Spruce': 2.1, 'European Larch': 1.5, 'Scots Pine': 1.6, 'Silver Birch': 1.4, 'Great Basin Bristlecone Pine': 1.2
 };
 

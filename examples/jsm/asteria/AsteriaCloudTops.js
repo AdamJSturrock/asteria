@@ -211,13 +211,14 @@ fn giantFolds(facts: texture_2d<f32>, lanes: texture_2d<f32>, wind: texture_cube
 	let face = floor(pixel.x/size);
 	let at = floor(pixel-vec2f(face*size,0.0))*2.0/(size-1.0)-1.0;
 	let p = giantFace(i32(face),at);
-	return vec4f(giantTrace(wind,windSampler,p,0.22,16)-p,textureSampleLevel(wind,windSampler,p,0.0).w);
+	return vec4f(giantTrace(wind,windSampler,p,0.14,12)-p,textureSampleLevel(wind,windSampler,p,0.0).w);
 }
 `, [ giantFace, giantTrace ] );
 
 // Where the air at q set out from, and how that changes along three
 // directions. Texture units only interpolate in 256 steps, which would show
-// as stairs this close, so interpolate by hand.
+// as stairs this close, so fit a smooth curve through nine texels by hand.
+// Straight lines between texels would crease the clouds along the grid.
 const giantOrigin = wgslFn( `
 fn giantOrigin(folds: texture_2d<f32>, q: vec3f, sun: vec3f, qx: vec3f, qy: vec3f) -> mat4x4f {
 	let a = abs(q);
@@ -246,19 +247,48 @@ fn giantOrigin(folds: texture_2d<f32>, q: vec3f, sun: vec3f, qx: vec3f, qy: vec3
 	let size = i32(textureDimensions(folds).y);
 	let span = 0.5*f32(size-1);
 	let g = (at+1.0)*span;
-	let i = clamp(vec2i(g),vec2i(0),vec2i(size-2));
-	let f = g-vec2f(i);
-	let o = vec2i(face*size,0)+i;
-	let c00 = textureLoad(folds,o,0);
-	let c10 = textureLoad(folds,o+vec2i(1,0),0);
-	let c01 = textureLoad(folds,o+vec2i(0,1),0);
-	let c11 = textureLoad(folds,o+vec2i(1,1),0);
-	let du = mix(c10-c00,c11-c01,f.y)*span/d;
-	let dv = mix(c01-c00,c11-c10,f.x)*span/d;
+	let corner = vec2i(face*size,0);
+	let edge = min(min(g.x,g.y),f32(size-1)-max(g.x,g.y));
+	let inner = smoothstep(0.5,2.5,edge);
+	var here = vec4f(0.0);
+	var du = vec4f(0.0);
+	var dv = vec4f(0.0);
+	if (inner > 0.0) {
+		let i = clamp(vec2i(round(g)),vec2i(1),vec2i(size-2));
+		let f = g-vec2f(i);
+		let wx = vec3f(0.5*(0.5-f.x)*(0.5-f.x),0.75-f.x*f.x,0.5*(0.5+f.x)*(0.5+f.x));
+		let wy = vec3f(0.5*(0.5-f.y)*(0.5-f.y),0.75-f.y*f.y,0.5*(0.5+f.y)*(0.5+f.y));
+		let sx = vec3f(f.x-0.5,-2.0*f.x,f.x+0.5);
+		let sy = vec3f(f.y-0.5,-2.0*f.y,f.y+0.5);
+		for (var j = 0; j < 3; j++) {
+			let c0 = textureLoad(folds,corner+i+vec2i(-1,j-1),0);
+			let c1 = textureLoad(folds,corner+i+vec2i(0,j-1),0);
+			let c2 = textureLoad(folds,corner+i+vec2i(1,j-1),0);
+			let line = c0*wx.x+c1*wx.y+c2*wx.z;
+			here += line*wy[j];
+			du += (c0*sx.x+c1*sx.y+c2*sx.z)*wy[j];
+			dv += line*sy[j];
+		}
+	}
+	// Two faces only share the texels on the edge itself. Straight lines there
+	// keep both sides equal.
+	if (inner < 1.0) {
+		let i = clamp(vec2i(g),vec2i(0),vec2i(size-2));
+		let f = g-vec2f(i);
+		let c00 = textureLoad(folds,corner+i,0);
+		let c10 = textureLoad(folds,corner+i+vec2i(1,0),0);
+		let c01 = textureLoad(folds,corner+i+vec2i(0,1),0);
+		let c11 = textureLoad(folds,corner+i+vec2i(1,1),0);
+		here = mix(mix(mix(c00,c10,f.x),mix(c01,c11,f.x),f.y),here,inner);
+		du = mix(mix(c10-c00,c11-c01,f.y),du,inner);
+		dv = mix(mix(c01-c00,c11-c10,f.x),dv,inner);
+	}
+	du *= span/d;
+	dv *= span/d;
 	let toward = vec2f(dot(sun,s),dot(sun,t))-at*dot(sun,m);
 	let right = vec2f(dot(qx,s),dot(qx,t))-at*dot(qx,m);
 	let down = vec2f(dot(qy,s),dot(qy,t))-at*dot(qy,m);
-	return mat4x4f(mix(mix(c00,c10,f.x),mix(c01,c11,f.x),f.y),du*toward.x+dv*toward.y,du*right.x+dv*right.y,du*down.x+dv*down.y);
+	return mat4x4f(here,du*toward.x+dv*toward.y,du*right.x+dv*right.y,du*down.x+dv*down.y);
 }
 ` );
 
@@ -297,10 +327,10 @@ fn giantDeck(tops: texture_cube<f32>, topsSampler: sampler, folds: texture_2d<f3
 			sides = vec2f(length(qx),length(qy));
 			foot = pow(max(sides.x,sides.y),0.62)*pow(max(min(sides.x,sides.y),1e-9),0.38)*scale;
 		}
-		let show = 1.0-smoothstep(0.09,0.32,foot);
+		let show = 1.0-smoothstep(0.07,0.26,foot);
 		if (show <= 0.0) { if (i < 3) { continue; } break; }
 		let g = textureSampleLevel(curls,curlsSampler,fract(x*0.125),0.0);
-		let swirl = cross(up,g.xyz)*select(0.3,0.2,i < 3);
+		let swirl = cross(up,g.xyz)*0.3;
 		var value = g.w;
 		var rise = dot(g.xyz,along);
 		if (i > 2) {
@@ -314,7 +344,8 @@ fn giantDeck(tops: texture_cube<f32>, topsSampler: sampler, folds: texture_2d<f3
 		slope += rise*hill*show;
 		if (i < 2) { broad += g.w*show; }
 		if (i == 1) { near = show; }
-		if (i < 3) { push += back*swirl*show; }
+		// Only bend the colours below once the bends are wide enough to look smooth.
+		if (i < 3) { push += back*swirl*(1.0-smoothstep(0.02,0.1,foot)); }
 		x = turn*(x+swirl)*grow+vec3f(17.3,5.1,29.7);
 		up = turn*up;
 		along = turn*along;
@@ -355,14 +386,19 @@ fn giantSurface(tops: texture_cube<f32>, topsSampler: sampler, folds: texture_2d
 	let level = light-n*sun;
 	// Each lane turns as one. Undo its drift and read the clouds it carries.
 	let a = mat3x3f(turns.x,0.0,turns.y,0.0,1.0,0.0,-turns.y,0.0,turns.x);
+	// Where two lanes meet, one layer of cloud slides over the other along a
+	// ragged line. Most pixels then need only one of them.
+	var over = join;
+	if (join > 0.0 && join < 1.0) {
+		let ragged = 0.6*textureSampleLevel(curls,curlsSampler,fract(n*3.1),0.0).w+0.4*textureSampleLevel(curls,curlsSampler,fract(n.zxy*10.7),0.0).w;
+		over = smoothstep(0.42,0.58,join+ragged*2.4*join*(1.0-join));
+	}
 	var deck = mat2x4f();
-	if (join < 0.999) { deck = giantDeck(tops,topsSampler,folds,curls,curlsSampler,a*n,a*nx,a*ny,a*level,fine,pale,deep); }
-	if (join > 0.001) {
+	if (over < 0.999) { deck = giantDeck(tops,topsSampler,folds,curls,curlsSampler,a*n,a*nx,a*ny,a*level,fine,pale,deep); }
+	if (over > 0.001) {
 		let b = mat3x3f(turns.z,0.0,turns.w,0.0,1.0,0.0,-turns.w,0.0,turns.z);
 		let next = giantDeck(tops,topsSampler,folds,curls,curlsSampler,b*n,b*nx,b*ny,b*level,fine,pale,deep);
-		// Let the higher cloud win along the join, as one layer sliding over another.
-		let w = smoothstep(0.0,1.0,clamp(join+(next[0].w-deck[0].w)*2.4*join*(1.0-join),0.0,1.0));
-		deck = deck*(1.0-w)+next*w;
+		deck = deck*(1.0-over)+next*over;
 	}
 	let pigment = deck[0].rgb;
 	// Clouds lean toward or away from the sun. Near the terminator they throw
@@ -374,20 +410,20 @@ fn giantSurface(tops: texture_cube<f32>, topsSampler: sampler, folds: texture_2d
 	let light1 = pow(max(direct,1e-5),0.94)*pow(max(mu,0.02),0.1)*shade;
 	let dusk = exp(-abs(sun)*8.5)*0.62;
 	let sunTint = sunlight*mix(vec3f(1.0),vec3f(1.0,0.58,0.33),dusk);
-	var radiance = pigment*(sunTint*light1*4.1+vec3f(0.011,0.014,0.021)+sunlight*ringlight);
+	var radiance = pigment*(sunTint*light1*3.4+vec3f(0.011,0.014,0.021)+sunlight*ringlight);
 
 	// Haze above the clouds. It hides them toward the limb, where the path is long.
 	let path = pow(1.0-mu,3.2);
-	let veil = clamp(haze.a*(0.42+1.5*path),0.0,0.82);
+	let veil = clamp(haze.a*(0.3+1.5*path),0.0,0.8);
 	let lit = smoothstep(-0.2,0.45,sun);
-	radiance = mix(radiance,haze.rgb*sunTint*(lit*(0.3+0.7*max(sun,0.0)))*3.3*shade,veil);
-	radiance += haze.rgb*sunTint*pow(1.0-mu,5.0)*lit*0.9*shade;
+	radiance = mix(radiance,haze.rgb*sunTint*(lit*(0.3+0.7*max(sun,0.0)))*2.7*shade,veil);
+	radiance += haze.rgb*sunTint*pow(1.0-mu,5.0)*lit*0.7*shade;
 
 	// Hot gas glows through the gaps between clouds. The hottest air blows
 	// east of noon before it has had time to cool.
 	if (ember.a > 0.001) {
 		let noon = vec3f(light.x*0.82+light.z*0.57,light.y,light.z*0.82-light.x*0.57);
-		let warmth = (0.22+0.78*smoothstep(-0.9,0.7,dot(n,noon)))*(1.0-0.82*smoothstep(-0.1,0.45,sun));
+		let warmth = (0.22+0.78*smoothstep(-0.9,0.7,dot(n,noon)))*(1.0-0.88*smoothstep(-0.1,0.45,sun));
 		let gap = 1.0-smoothstep(0.2,0.62,deck[0].w);
 		radiance += ember.rgb*ember.a*warmth*(0.06+2.8*gap*gap*gap)*(0.5+0.5*mu);
 	}
@@ -471,7 +507,7 @@ fn giantAir(point: vec3f, eye: vec3f, light: vec3f, sunlight: vec3f, haze: vec4f
 	let tint = mix(vec3f(1.0,0.34,0.12),haze.rgb,smoothstep(-0.14,0.2,sun));
 	// The flight sky draws its own air below this height.
 	let outside = smoothstep(scale.y,scale.z,length(eye)-1.0);
-	return tint*sunlight*glow*end*smoothstep(-0.24,0.26,sun)*(0.35+0.9*haze.a)*1.7*outside;
+	return tint*sunlight*glow*end*smoothstep(-0.24,0.26,sun)*(0.35+0.9*haze.a)*1.35*outside;
 }
 ` );
 
@@ -749,7 +785,7 @@ export function createGiant( { planet, renderer, light, eye, sunlight, rings } )
 		// Ice giants stay calm however close the pilot gets.
 		fine: float( THREE.MathUtils.clamp( 0.12 + 0.95 * look.swirl * ( 1 - look.veil ), 0.16, 1.1 ) * ( planet.surface === 'neptune' ? 0.72 : 1 ) ),
 		pale: uniform( new THREE.Color( ...profile.streak ) ), deep: uniform( new THREE.Color( ...profile.deep ) ),
-		haze, ember: uniform( new THREE.Vector4( ...profile.heat, 3.2 * profile.glow ** 1.5 ) ),
+		haze, ember: uniform( new THREE.Vector4( ...profile.heat, 0.5 * profile.glow + 2.8 * profile.glow ** 2 ) ),
 		shade: rings ? rings.shade : float( 1 ), ringlight: float( rings ? 0.02 * ( planet.ringOpacity ?? 0 ) : 0 )
 	} );
 

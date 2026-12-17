@@ -7433,9 +7433,10 @@
 						} );
 						if ( ! giant ) material.colorNode = planetAir( positionGeometry, localEye, localLight, air );
 						const shell = new THREE.Mesh( sphere, material );
-						shell.scale.setScalar( giant ? giant.thickness : 1.046 );
+						shell.scale.setScalar( 1.046 );
 						shell.name = 'Orbital air';
 						shell.raycast = () => {};
+						if ( giant ) shell.scale.setScalar( giant.thickness );
 
 						mesh.add( shell );
 
@@ -7455,9 +7456,9 @@
 					button.onclick = () => moveToPlanet( i );
 					strip.append( button );
 					const body = {
-						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, giant, albedo, mask, night, localLight, localEye,
+						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
 						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296,
-						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance
+						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance, giant
 					};
 					addMoons( group, body, starlight );
 					return body;

@@ -708,7 +708,7 @@ export function pigment( profile, q, p ) {
 }
 
 /** Inner and outer edge of the ring table in planet radii, and its length. */
-export const RING_INNER = 1.06, RING_OUTER = 2.4, RING_SAMPLES = 2048;
+export const RING_INNER = 1.06, RING_OUTER = 2.56, RING_SAMPLES = 2048;
 
 /**
  * One table of ring material from the inside out, used by the rings, by their
@@ -725,7 +725,7 @@ export function ringProfile( planet ) {
 	let full = - Math.log( 1 - 0.97 * clamp( planet.ringOpacity ?? 0.8, 0.01, 0.98 ) );
 	if ( planet.name === 'Saturn' ) {
 
-		// Radii of the D, C, B, A and F rings in Saturn radii, from Voyager.
+		// The D, C and B rings, the Cassini Division, then the A and F rings.
 		full = 2.1;
 		sheet( 1.11, 1.235, 0.006, 0.5, 0.5, 0.5, 0.6, 0.02 );
 		sheet( 1.239, 1.527, 0.055, 0.75, 0.42, 0.62, 0.08 );
@@ -747,16 +747,18 @@ export function ringProfile( planet ) {
 
 		// Narrow threads as dark as coal.
 		full = 1.4;
-		for ( const [ r, depth ] of [ [ 1.637, 0.3 ], [ 1.652, 0.4 ], [ 1.666, 0.3 ], [ 1.75, 0.45 ], [ 1.786, 0.4 ], [ 1.834, 0.3 ], [ 1.863, 0.5 ], [ 1.9, 0.45 ], [ 2.001, 1 ] ] ) sheet( r - 0.0022 * ( 0.6 + depth ), r + 0.0022 * ( 0.6 + depth ), depth, 0.2, 0.16, 0.4, 0.03, 0.0008 );
+		for ( const [ r, depth ] of [ [ 1.637, 0.3 ], [ 1.652, 0.4 ], [ 1.666, 0.3 ], [ 1.75, 0.45 ], [ 1.786, 0.4 ], [ 1.846, 0.3 ], [ 1.863, 0.5 ], [ 1.89, 0.45 ], [ 1.957, 0.05 ], [ 2.001, 1 ] ] ) sheet( r - 0.0022 * ( 0.6 + depth ), r + 0.0022 * ( 0.6 + depth ), depth, 0.2, 0.16, 0.4, 0.03, 0.0008 );
 		sheet( 1.5, 2.02, 0.004, 0.6, 0.2, 0.4, 1, 0.04 );
 
 	} else if ( planet.name === 'Neptune' ) {
 
+		// Galle, Le Verrier, Lassell, Arago and Adams.
 		full = 0.12;
-		sheet( 1.67, 1.74, 0.12, 0.2, 0.2, 0.7, 0.8, 0.02 );
-		sheet( 2.146, 2.152, 0.8, 0.2, 0.25, 0.7, 0.5, 0.001 );
-		sheet( 2.152, 2.31, 0.06, 0.2, 0.2, 0.7, 0.8, 0.02 );
-		sheet( 2.311, 2.32, 1, 0.3, 0.25, 0.7, 0.6, 0.001 );
+		sheet( 1.652, 1.732, 0.12, 0.2, 0.2, 0.7, 0.8, 0.02 );
+		sheet( 2.145, 2.151, 0.8, 0.2, 0.25, 0.7, 0.5, 0.001 );
+		sheet( 2.151, 2.308, 0.06, 0.2, 0.2, 0.7, 0.8, 0.02 );
+		sheet( 2.308, 2.312, 0.15, 0.2, 0.2, 0.7, 0.8, 0.001 );
+		sheet( 2.538, 2.544, 1, 0.3, 0.25, 0.7, 0.6, 0.001 );
 
 	} else {
 

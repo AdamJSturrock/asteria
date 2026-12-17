@@ -370,7 +370,7 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 		if ( total < 1e-4 ) return color.lerp( own, amount * ( 1 - sea ) ** 2 );
 		const part = n => interpolate( colours[ 3 * a + n ], colours[ 3 * b + n ], colours[ 3 * c + n ], colours[ 3 * d + n ] ) / total;
 		mixed.setRGB( part( 0 ), part( 1 ), part( 2 ) );
-		return color.lerp( own.lerp( mixed, THREE.MathUtils.smoothstep( sea, 0.01, 0.3 ) ), amount );
+		return color.lerp( own.lerp( mixed, THREE.MathUtils.smoothstep( sea, 0.01, 0.12 ) ), amount );
 
 	}
 

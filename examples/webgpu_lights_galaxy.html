@@ -7626,7 +7626,7 @@
 					strip.append( button );
 					const body = {
 						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
-						brightness,
+						brightness: giant?.brightness ?? brightness,
 						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296,
 						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance, giant
 					};

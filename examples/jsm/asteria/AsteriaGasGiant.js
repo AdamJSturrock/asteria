@@ -180,7 +180,7 @@ function bandsOf( planet, look, random ) {
 	const count = look.bands * ( planet.name === 'Saturn' ? 1.1 : 0.62 + 0.85 * random() );
 	// The equatorial zone is the widest. Some planets have a dark equator.
 	const wide = ( 5 + 9 * random() ) * ( 15 / count ) ** 0.6;
-	const dark = planet.name ? planet.name !== 'Saturn' && random() < 0.3 : false;
+	const dark = planet.name !== 'Saturn' && random() < 0.3;
 	for ( const side of [ - 1, 1 ] ) {
 
 		let lat = side < 0 ? wide * ( 0.75 + 0.4 * random() ) : wide, belt = ! dark;
@@ -336,7 +336,8 @@ export function giantProfile( planet ) {
 		look.contrast *= 0.5 + 0.75 * random();
 		look.swirl *= 0.7 + 0.65 * random();
 		look.veil *= 0.6 + 0.9 * random();
-		const tint = rgb( parseInt( ( planet.hue ?? planet.color ).slice( 1 ), 16 ) ), drift = 0.22 * random(), other = looks[ name === 'jovian' ? 'umber' : name === 'umber' ? 'rose' : name === 'rose' ? 'amber' : name ];
+		const tint = rgb( parseInt( ( planet.hue ?? planet.color ).slice( 1 ), 16 ) ), drift = 0.22 * random();
+		const other = looks[ { jovian: 'umber', umber: 'rose', rose: 'amber' }[ name ] ?? name ];
 		const shift = hex => {
 
 			const c = rgb( hex ), l = luma( c ) / max( 0.02, luma( tint ) );
@@ -370,7 +371,7 @@ export function giantProfile( planet ) {
 	for ( let i = 0; i < bands.length - 1; i ++ ) {
 
 		const edge = bands[ i ].to, poleward = edge > 0 ? bands[ i + 1 ] : bands[ i ];
-		const strength = ( planet.name ? 0.7 + 0.6 * random() : 1 ) * mix( 1, 0.45, abs( edge ) / 90 );
+		const strength = ( 0.7 + 0.6 * random() ) * mix( 1, 0.45, abs( edge ) / 90 );
 		jets.push( { lat: edge * DEG, speed: ( poleward.belt ? 0.95 : - 0.55 ) * strength * look.swirl ** 0.3 + ( abs( edge ) < 18 ? 0.3 : 0 ) } );
 
 	}
@@ -406,8 +407,7 @@ export function giantProfile( planet ) {
 export function emberOf( temperature ) {
 
 	const t = clamp( temperature, 700, 4000 ) / 1000;
-	const glow = [ 0.68, 0.55, 0.45 ].map( um => exp( - 14.388 / ( um * t ) + 14.388 / ( 0.68 * t ) ) );
-	return glow;
+	return [ 0.68, 0.55, 0.45 ].map( um => exp( - 14.388 / ( um * t ) + 14.388 / ( 0.68 * t ) ) );
 
 }
 

@@ -430,7 +430,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	return { align, background, observe, inverseNorth, sun, spin: body.spin, orbitGain, brightness: body.brightness ?? 1, get skylight() {
+	return { align, background, observe, inverseNorth, sun, sunlight: key.color, spin: body.spin, orbitGain, brightness: body.brightness ?? 1, get skylight() {
 
 		return skylight;
 
@@ -475,8 +475,27 @@ function createRig() {
 	const rim = new THREE.DirectionalLight( 0x72baff, 3.5 );
 	key.position.set( - 3, 5, 3 );
 	rim.position.set( 1, 2, - 5 );
-	scene.add( camera, key, rim, new THREE.HemisphereLight( 0xe1ebff, 0x6a76a2, 1.35 ) );
-	return { scene, camera, ship, jets, cabin };
+	const fill = new THREE.HemisphereLight( 0xe1ebff, 0x6a76a2, 1.35 );
+	scene.add( camera, key, rim, fill );
+	const studio = key.position.clone(), white = key.color.clone();
+
+	/**
+	 * Light the ship by the sun of the world below it, or as in a studio when
+	 * there is none. exposure: how far the eye is open, so that the hull keeps
+	 * its brightness as the ship climbs away from the ground.
+	 */
+	function light( sun, colour, lit, exposure ) {
+
+		const gain = sun ? Math.min( 2.4, 1 / exposure ) : 1;
+		key.position.copy( sun ?? studio );
+		key.color.copy( colour ?? white );
+		key.intensity = sun ? 3 * lit * gain : 2.6;
+		rim.intensity = sun ? ( 0.25 + 0.5 * lit ) * gain : 3.5;
+		fill.intensity = sun ? ( 0.16 + 0.55 * lit ) * gain : 1.35;
+
+	}
+
+	return { scene, camera, ship, jets, cabin, light };
 
 }
 
@@ -723,6 +742,16 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	function drawRig( dt, detached, aspect ) {
 
 		const { scene, camera, ship, cabin, jets } = rig;
+		if ( world && ! cruising ) {
+
+			// High up the sun shows past the edge of the planet.
+			const { sun, radius } = world, reach = Math.hypot( position.x, position.y + radius, position.z );
+			const elevation = ( position.x * sun.x + ( position.y + radius ) * sun.y + position.z * sun.z ) / reach;
+			const dip = Math.sqrt( 2 * Math.max( 0, height ) / radius );
+			rig.light( sun, world.sunlight, smoothstep( elevation + dip, - 0.03, 0.08 ), renderer.toneMappingExposure );
+
+		} else rig.light();
+
 		if ( detached ) {
 
 			if ( ship.group.parent !== scene ) scene.add( ship.group );

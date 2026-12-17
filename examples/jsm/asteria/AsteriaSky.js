@@ -123,7 +123,7 @@ fn coastalCloudShell(ray:vec3f, up:vec3f, state:vec4f, weather:vec4f) -> vec3f {
 ` );
 
 const vapour = wgslFn( `
-fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state:vec4f, weather:vec4f,
+fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, pigment:vec3f, state:vec4f, weather:vec4f,
 	flow:vec2f, cloud:texture_3d<f32>, cloudSampler:sampler) -> vec4f {
 	let d = normalize(ray);
 	let mu = dot(up,d);
@@ -188,10 +188,12 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state
 				let f = smoothstep(0.405,0.71,body+0.19*fine*(erosion-0.5))*envelope;
 				let alpha = 1.0-exp(-ds*density*f);
 				let cap = textureSampleLevel(cloud,cloudSampler,coord + sun*0.044,0.0).r;
-				let direct = clamp((broad-cap)*1.8+u*0.95+0.12,0.0,1.0)*(1.0-0.68*storm);
-				let shadow = mix(vec3f(0.35,0.46,0.63),vec3f(0.036,0.058,0.096),storm);
+				// Billows facing the sun shine and the hollows between them do
+				// not. Without that a deck seen from above is one white sheet.
+				let direct = clamp((broad-cap)*2.9+(detail-0.5)*1.25+u*0.62+0.2,0.0,1.0)*(1.0-0.68*storm);
+				let shadow = mix(vec3f(0.23,0.31,0.44),vec3f(0.036,0.058,0.096),storm);
 				let rim = glow*(1.0-0.65*f)*(1.0-0.92*storm);
-				var col = (shadow+warm*(direct*0.88+rim))*day;
+				var col = (shadow+warm*(direct*0.8+rim))*pigment*day;
 				col += flash*vec3f(0.54,0.69,1.0)*(0.25+direct+glow);
 				let haze = smoothstep(4500.0,62000.0,t-beyond);
 				col = mix(col,horizon*day,haze*0.83);
@@ -217,7 +219,7 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state
 		let v = textureSampleLevel(cloud,cloudSampler,p,0.0).r;
 		let w = textureSampleLevel(cloud,cloudSampler,p*5.3+vec3f(v*0.35),0.0).r;
 		let a = smoothstep(0.48,0.92,v*0.70+w*0.30)*fraction*rangeFade*groundMask*0.41*(1.0-smoothstep(52000.0,115000.0,tHigh-max(0.0,h-8300.0)));
-		let ice = mix(horizon,vec3f(1.0,0.98,0.97),0.68)*day;
+		let ice = mix(horizon,vec3f(1.0,0.98,0.97)*pigment,0.68)*day;
 		lit += (ice*(1.0-total)+through*(ice*total-lit))*a;
 		total += a*(1.0-total);
 	}
@@ -416,9 +418,19 @@ export function createSky( { scene, planet, radius, seed, sun, suns, camera } ) 
 
 		const m = new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide, fog: false, transparent: true, depthWrite: false, depthTest: true } );
 		const volume = texture3D( field );
+		// Water clouds are white. Those of other worlds take the colour of
+		// their air, as bright as the same cloud would be in white.
+		const pigment = uniform( new THREE.Color( 0xffffff ) );
+		if ( ! wet ) {
+
+			const { r, g, b } = pale;
+			pigment.value.setRGB( r, g, b ).multiplyScalar( 1 / Math.max( r, g, b, 0.001 ) ).lerp( new THREE.Color( 0xffffff ), 0.22 );
+
+		}
+
 		const shell = cloudShell( positionGeometry, up, state, weather );
 		m.positionNode = shell;
-		m.colorNode = vapour( varying( shell ), up, sunDir, eye, haze, state, weather, flow, volume, volume );
+		m.colorNode = vapour( varying( shell ), up, sunDir, eye, haze, pigment, state, weather, flow, volume, volume );
 		clouds = add( new THREE.Mesh( new THREE.SphereGeometry( 1, 80, 56 ), m ), 50 );
 		clouds.name = 'Cumulus and cirrus';
 		if ( wet ) rain = add( rainfall( weather, eye, random, flow ), 51 );

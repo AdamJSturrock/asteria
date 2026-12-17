@@ -1,6 +1,6 @@
 // CPU checks for asteroid belts and comets. Run with node test/e2e/asteria-belts.js.
 import assert from 'node:assert/strict';
-import { beltParticles, cometState, orbitPosition, smallBodiesFor } from '../../examples/jsm/asteria/AsteriaSmallBodies.js';
+import { beltAnchor, beltParticles, cometState, orbitPosition, rockAt, rockField, smallBodiesFor } from '../../examples/jsm/asteria/AsteriaSmallBodies.js';
 
 const near = ( value, wanted, slack, label ) => assert( Math.abs( value - wanted ) <= slack, label + ': ' + value.toFixed( 3 ) + ', expected about ' + wanted );
 
@@ -169,4 +169,32 @@ for ( let k = 0; k < 600 && ! carbide; k ++ ) {
 }
 
 assert( carbide, 'No carbide belts around carbon-rich stars' );
+
+// Up close: rocks of the belt's own kinds, clear of the large body, drifting
+// as neighbouring orbits do. Farther out means slower, so they fall behind.
+const swarm = rockField( main, 400 );
+assert( swarm.hero.radius >= 15 && swarm.hero.radius <= 115 );
+assert( swarm.rocks.every( rock => main.families.includes( rock.family ) ), 'A rock from another belt' );
+const n = 2 * Math.PI / system.period( 2.6 ), at = {};
+for ( const rock of swarm.rocks ) {
+
+	for ( const day of [ 0, 37, 4000 ] ) {
+
+		rockAt( rock, n, day, swarm, at );
+		assert( Math.abs( at.y ) <= swarm.length + 1e-6 && at.fade >= 0 && at.fade <= 1, 'Rock outside the field' );
+		assert( Math.hypot( at.x, at.y, at.z ) > swarm.hero.radius * 2, 'A rock passes through the large body' );
+
+	}
+
+}
+
+const outer = { ...swarm.rocks[ 0 ], delta: 1000, epicycle: 0, along: 0, bob: 0 };
+rockAt( outer, n, 1, swarm, at );
+near( at.y, - 1.5 * n * 1000, 1e-9, 'Shear of an outer rock' );
+const lagrange = beltAnchor( trojans, system, 300, 0 );
+const giantAngle = 2 * Math.PI * trojans.phase - 2 * Math.PI / trojans.giantPeriod * 300;
+const anchorAngle = 2 * Math.PI * lagrange.phase - 2 * Math.PI / lagrange.period * 300;
+near( Math.abs( Math.sin( anchorAngle - giantAngle ) ), Math.sin( Math.PI / 3 ), 1e-9, 'Trojan view off a Lagrange point' );
+const middle = beltAnchor( main, system, 500, 1.2 );
+near( ( ( 2 * Math.PI * middle.phase - 2 * Math.PI / middle.period * 500 ) % ( 2 * Math.PI ) + 2 * Math.PI ) % ( 2 * Math.PI ), 1.2, 1e-9, 'Belt view away from the eye' );
 console.log( 'Belts and comets: ok' );

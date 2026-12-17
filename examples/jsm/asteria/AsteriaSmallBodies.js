@@ -766,3 +766,111 @@ export function smallBodySummary( body, count = 5 ) {
 	return richest( body.makeup, count );
 
 }
+
+// A close view inside a belt. Real neighbours are millions of km apart, so
+// this is a dense swarm, like the young family of a recent collision, round
+// one large body and scaled to it. Units are km in a frame that orbits with
+// it: x out from the star, y along the orbit, z north.
+
+/**
+ * The large body at the centre of a belt's close view, and the rocks round it.
+ * Each rock drifts by Hill's equations: a guiding centre offset radially by
+ * delta slides along the orbit at -1.5 n delta, plus a small epicycle and a
+ * vertical bob.
+ */
+export function rockField( belt, count = 900 ) {
+
+	const random = stream( belt.seed ^ 0x2f6b1c3d );
+	const pick = () => {
+
+		const u = random();
+		let sum = 0;
+		for ( const family of belt.families ) {
+
+			sum += family.share;
+			if ( u < sum ) return family;
+
+		}
+
+		return belt.families[ 0 ];
+
+	};
+
+	const ice = belt.kind === 'ice', trojan = belt.kind === 'trojan';
+	const heroFamily = pick();
+	const hero = {
+		family: heroFamily, seed: Math.floor( random() * 4294967296 ),
+		radius: ice ? 40 + 260 * random() ** 2 : trojan ? 20 + 130 * random() ** 2 : 15 + 100 * random() ** 2
+	};
+	const scale = hero.radius / 60;
+	const width = 2200 * scale, length = 2200 * scale, height = 800 * scale;
+	const rocks = [];
+	for ( let i = 0; i < count; i ++ ) {
+
+		// Mostly small, a few a fifth the size of the large body.
+		const radius = scale * Math.min( 24, 1.4 * ( 1 - random() ) ** - 0.6 );
+		const epicycle = width * 0.12 * random();
+		// Crowd towards the large body, as fragments of it would.
+		const u = 2 * random() - 1;
+		let delta = Math.sign( u ) * Math.abs( u ) ** 1.8 * width * 0.88;
+		// Keep every orbit clear of the large body.
+		const clear = epicycle + hero.radius * 3 + radius;
+		if ( Math.abs( delta ) < clear ) delta = Math.sign( delta || 1 ) * ( clear + random() * width * 0.1 );
+		const v = 2 * random() - 1;
+		const axis = [ gauss( random ), gauss( random ), gauss( random ) ];
+		const norm = Math.hypot( ...axis ) || 1;
+		rocks.push( {
+			family: pick(), radius, delta, along: Math.sign( v ) * Math.abs( v ) ** 1.7 * length, epicycle, phase: random() * TURN,
+			bob: height * ( 0.15 + 0.85 * random() ), bobPhase: random() * TURN,
+			axis: axis.map( c => c / norm ), spin: TURN * 24 / ( 2 + 20 * random() ** 2 ), turn: random() * TURN,
+			shade: 0.8 + 0.4 * random(), shape: Math.floor( random() * 4 )
+		} );
+
+	}
+
+	return { hero, rocks, width, length, height };
+
+}
+
+/**
+ * Where a rock is on day days, in km from the large body. n is the orbit's
+ * mean motion in radians a day. Rocks that drift past the end of the field
+ * come back in at the other; fade says how far they are from that seam.
+ */
+export function rockAt( rock, n, days, field, out ) {
+
+	const t = n * days + rock.phase;
+	const along = rock.along - 1.5 * n * rock.delta * days - 2 * rock.epicycle * Math.sin( t );
+	const span = 2 * field.length;
+	const y = along - span * Math.floor( ( along + field.length ) / span );
+	out.x = rock.delta + rock.epicycle * Math.cos( t );
+	out.y = y;
+	out.z = rock.bob * Math.cos( n * days + rock.bobPhase );
+	out.fade = smooth( field.length - Math.abs( y ), 0, field.length * 0.15 );
+	return out;
+
+}
+
+/**
+ * A point that orbits inside a belt, for the camera to follow: on its
+ * middle orbit, or at a giant's Lagrange point for Trojans. towards: the
+ * angle round the star that the point should be at on day days.
+ */
+export function beltAnchor( belt, system, days, towards ) {
+
+	if ( belt.kind === 'trojan' ) {
+
+		const period = belt.giantPeriod, rate = TURN / period;
+		// Choose whichever Lagrange point is nearer the given angle.
+		const angle = s => TURN * ( belt.phase + s / 6 ) - rate * days;
+		const gap = s => Math.abs( Math.atan2( Math.sin( angle( s ) - towards ), Math.cos( angle( s ) - towards ) ) );
+		const side = gap( 1 ) <= gap( - 1 ) ? 1 : - 1;
+		return { a: belt.giantOrbit, period, phase: belt.phase + side / 6 };
+
+	}
+
+	const a = Math.sqrt( belt.inner * belt.outer );
+	const period = system.period( a );
+	return { a, period, phase: ( towards + TURN * days / period ) / TURN };
+
+}

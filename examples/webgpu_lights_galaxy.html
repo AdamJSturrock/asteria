@@ -6664,7 +6664,7 @@
 			el( 'pilot-planet' ).onclick = () => launchShip( false, true );
 			const systemPanel = el( 'system-panel' );
 			const orbitMap = createOrbitMap( el( 'orbit-map' ), moveToPlanet );
-			const assay = createAssay( [ el( 'planet-elements' ), el( 'flight-elements' ) ], () => planetary?.bodies[ planetary.selected ]?.planet );
+			createAssay( [ el( 'planet-elements' ), el( 'flight-elements' ) ], () => smallTarget()?.body ?? planetary?.bodies[ planetary.selected ]?.planet );
 			const systemDistance = () => ( planetary?.outerRadius ?? intro?.outerRadius ?? 30.08 ) * unitsPerAU() * 3.25 / Math.min( 1, camera.aspect );
 
 			const chartButton = el( 'flight-chart' );
@@ -7619,26 +7619,30 @@
 					} ) )
 				] );
 				group.add( trails.group );
+				small.buttons = [];
 				small.belts.forEach( ( belt, i ) => {
 
 					const button = document.createElement( 'button' );
+					small.buttons.push( { button, kind: 'belt', index: i } );
 					button.className = 'belt';
 					button.textContent = belt.name;
 					button.style.setProperty( '--planet', belt.families[ 0 ].surface.swatch );
 					button.style.setProperty( '--edge', belt.families[ 1 ]?.surface.swatch ?? belt.families[ 0 ].surface.swatch );
 					button.title = belt.families.slice( 0, 3 ).map( family => family.name ).join( ', ' ) + ' · ' + precision.format( belt.inner ) + '–' + precision.format( belt.outer ) + ' AU';
-					button.onclick = () => assay.openBody( belt );
+					button.onclick = () => moveToSmallBody( 'belt', i );
 					strip.append( button );
 
 				} );
 				small.comets.forEach( ( comet, i ) => {
 
 					const button = document.createElement( 'button' );
+					small.buttons.push( { button, kind: 'comet', index: i } );
 					button.className = 'comet';
 					button.textContent = comet.name;
 					const [ r, g, b ] = comet.glow.coma.map( c => Math.round( 255 * Math.min( 1, c ) ** ( 1 / 2.2 ) ) );
 					button.style.setProperty( '--planet', `rgb(${ r },${ g },${ b })` );
-					button.onclick = () => assay.openBody( comet, small.stateOf( i ) );
+					button.title = comet.kind + ' comet · ' + emittersHue( comet );
+					button.onclick = () => moveToSmallBody( 'comet', i );
 					strip.append( button );
 
 				} );
@@ -7852,6 +7856,65 @@
 
 				}
 
+				const target = smallTarget();
+				for ( const { button, kind, index } of planetary.small.buttons ) button.setAttribute( 'aria-pressed', target?.kind === kind && target.index === index );
+				if ( target ) {
+
+					el( 'system-overview' ).setAttribute( 'aria-pressed', false );
+					el( 'system-name' ).textContent = target.name;
+					el( 'system-stats' ).textContent = describeSmallBody( target );
+					el( 'planet-elements' ).hidden = false;
+					el( 'land-planet' ).hidden = el( 'pilot-planet' ).hidden = el( 'low-orbit' ).hidden = true;
+
+				}
+
+			}
+
+			// A belt or comet the camera is following, if any.
+			function smallTarget() {
+
+				return planetary?.component?.track ? planetary.component : null;
+
+			}
+
+			function emittersHue( comet ) {
+
+				const glow = { C2: 'green head', CN: 'violet head', NH2: 'amber head', O: 'red head', dust: 'dusty white head' }[ comet.glow.comaLight ];
+				const tail = { COp: 'blue ion tail', N2p: 'deep blue ion tail', H2Op: 'orange ion tail' }[ comet.glow.ionLight ];
+				return glow + ', ' + tail;
+
+			}
+
+			function describeSmallBody( target ) {
+
+				const AU = n => precision.format( n ) + ' AU';
+				if ( target.kind === 'comet' ) {
+
+					const comet = target.body, now = comet.now;
+					const years = comet.period / 365.256;
+					const activity = now.glow < 0.015 ? 'Dormant' : now.glow < 0.6 ? 'Stirring' : now.glow < 2.5 ? 'Active' : 'Blazing';
+					return comet.kind + ' comet · ' + AU( comet.q ) + ' to ' + AU( comet.Q ) + ' · every ' + ( years >= 2 ? integer.format( years ) + ' years' : integer.format( comet.period ) + ' days' ) +
+						' · ' + AU( now.r ) + ' from ' + planetary.star.name + ' · ' + activity + ( activity === 'Dormant' ? '' : ' · ' + emittersHue( comet ) ) +
+						' · Nucleus ' + precision.format( comet.radius * 2 ) + ' km across';
+
+				}
+
+				const belt = target.body, kind = { rock: 'Asteroid belt', trojan: 'Trojan asteroids', ice: 'Ice belt' }[ belt.kind ];
+				return kind + ' · ' + precision.format( belt.inner ) + '–' + AU( belt.outer ) + ' · Mostly ' + belt.families.slice( 0, 2 ).map( f => f.name.toLowerCase() ).join( ' and ' ) +
+					' · Nearest large body ' + integer.format( Math.round( target.hero.radius * 2 ) ) + ' km across, ' + target.hero.family.name.toLowerCase();
+
+			}
+
+			function moveToSmallBody( kind, index ) {
+
+				launchRequest = null;
+				if ( ! planetary ) return;
+				orbitMap.close();
+				planetary.component = planetary.small.target( kind, index, orbitalCamera.position );
+				planetary.selected = planetary.moon = - 1;
+				describePlanet();
+				beginDolly( planetary.component.view * planetary.au, false );
+
 			}
 
 			// Only the offset is integrated while anchored. Reconstitute the distant
@@ -8004,14 +8067,15 @@
 				const moving = planetary.drift.span > 0 && ! expedition.cruising && ! hiddenBody;
 				const paths = moving ? THREE.MathUtils.smoothstep( ratio, 0.8, 2.5 ) * weight : 0;
 				planetary.trails.view( paths );
+				// Belts fade near a planet and vanish from its sky. Comets stay.
+				planetary.small.view( hiddenBody ? 0 : 0.3 + 0.7 * THREE.MathUtils.smoothstep( ratio, 0.004, 0.08 ), orbitalCamera );
+				clearance = Math.min( clearance, planetary.small.clearance( eye ) );
 				orbitalCamera.near = Math.max( 1e-12, clearance * 0.08 );
 				orbitalCamera.far = eye.length() + outerRadius * 3 + ( paths > 0 ? planetary.drift.wake : 0 );
 				orbitalCamera.updateProjectionMatrix();
 				orbitalPass.setResolutionScale( 1 );
 				orbitLine.opacity = 0.22 * THREE.MathUtils.smoothstep( ratio, 0.012, 0.32 ) * ( 1 - THREE.MathUtils.smoothstep( ratio, 6, 50 ) ) * ( 1 - paths );
 				if ( expedition.cruising || hiddenBody ) orbitLine.opacity = 0;
-				// Belts fade near a planet and vanish from its sky. Comets stay.
-				planetary.small.view( hiddenBody ? 0 : 0.3 + 0.7 * THREE.MathUtils.smoothstep( ratio, 0.004, 0.08 ) );
 				backgroundLight.value = planetary.photometry.update( orbitalCamera, renderer, weight, dt );
 				if ( hiddenBody ) hiddenBody.mesh.visible = false;
 
@@ -8101,7 +8165,23 @@
 				const body = selectedBody();
 				if ( ! body ) {
 
-					if ( cruise && planetary.component ) planetary.focus.copy( planetary.component.position ).multiplyScalar( planetary.au );
+					const small = smallTarget();
+					if ( small && ! cruise ) {
+
+						// Follow a belt or comet like a planet, and let it go once the
+						// view has pulled far enough back.
+						const span = small.position.length() * planetary.au;
+						const full = Math.max( small.view * planetary.au * 4, span * 0.4 );
+						const weight = 1 - THREE.MathUtils.smoothstep( distance, full, Math.max( span * 3, full * 2 ) );
+						planetary.focus.copy( small.position ).multiplyScalar( weight * planetary.au );
+						if ( weight === 0 ) {
+
+							planetary.component = null;
+							describePlanet();
+
+						}
+
+					} else if ( cruise && planetary.component ) planetary.focus.copy( planetary.component.position ).multiplyScalar( planetary.au );
 					else planetary.focus.multiplyScalar( Math.exp( - 12 * dt ) );
 					return;
 
@@ -8389,6 +8469,14 @@
 					const axis = new THREE.Vector3().crossVectors( view, sunward );
 					if ( axis.lengthSq() < 1e-8 ) axis.crossVectors( view, north );
 					view.applyAxisAngle( axis.normalize(), angle * u );
+
+				} else if ( smallTarget() ) {
+
+					// Swing round to see a comet's tail side on, or a lit asteroid.
+					const side = smallTarget().side();
+					const axis = new THREE.Vector3().crossVectors( view, side );
+					if ( axis.lengthSq() < 1e-8 ) axis.crossVectors( view, north );
+					view.applyAxisAngle( axis.normalize(), view.angleTo( side ) * u );
 
 				}
 
@@ -9267,7 +9355,7 @@
 
 					const body = selectedBody();
 					controls.minDistance = body ? body.worldSize * ( expedition.cruising || ! body.planet ? 1.0001 : 2.6 ) :
-						planetary.au * planetary.radius * 1.1;
+						smallTarget() ? smallTarget().near * planetary.au : planetary.au * planetary.radius * 1.1;
 
 				}
 

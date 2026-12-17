@@ -101,6 +101,7 @@ export function createAssay( buttons, current ) {
 
 		const planet = current();
 		if ( ! planet?.makeup ) return;
+		if ( planet.ices || planet.families ) return openBody( planet );
 		if ( document.pointerLockElement ) document.exitPointerLock();
 		const { air, layers, makeup, gravity } = planet;
 		const solid = air.pressure !== null;
@@ -171,7 +172,7 @@ export function createAssay( buttons, current ) {
 	const kinds = rows => '<div class="kinds">' + rows.map( ( [ colour, name, text ] ) => `<div><i style="--c:${ colour }"></i><span><b>${ name }</b> · ${ text }</span></div>` ).join( '' ) + '</div>';
 
 	/** Show what an asteroid belt or comet is made of. state: a comet's state today. */
-	function openBody( body, state = null ) {
+	function openBody( body, state = body.now ?? null ) {
 
 		if ( document.pointerLockElement ) document.exitPointerLock();
 		const comet = !! body.ices;

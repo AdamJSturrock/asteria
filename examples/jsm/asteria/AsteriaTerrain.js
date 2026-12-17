@@ -677,10 +677,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 				bedrock = 0.11 * smooth( h, trees, line );
 				broken = 0.62 * smooth( h + 180 * broad, trees - 200, trees + 500 );
 				snow = smooth( h + m * 120 + broad * 160, line - 250, line + 350 );
-				// Woods keep more of their own colour than open country. Near a
-				// coast the map's large texels are part sea, so trust them less.
-				if ( natural ) geography.tint( x, z, tint, ( 0.14 + ( 0.6 - 0.26 * smooth( m, 0.1, 0.7 ) ) * smooth( h, 0, 12 ) ) * ( 1 - geography.seaAt( x, z ) ) ** 2 );
-				else if ( geography && d > 3400 ) geography.tint( x, z, tint, 0.66 * smooth( d, 3400, 20000 ) * smooth( h, 0, 9 ) );
+				// Woods keep more of their own colour than open country.
+				if ( natural ) geography.landTint( x, z, tint, 0.14 + ( 0.66 - 0.26 * smooth( m, 0.1, 0.7 ) ) * smooth( h, 0, 12 ) );
+				else if ( geography && d > 3400 ) geography.landTint( x, z, tint, 0.66 * smooth( d, 3400, 20000 ) * smooth( h, 0, 9 ) );
 				tint.multiplyScalar( 1 + 0.15 * broad * smooth( h, 1, 18 ) );
 				if ( edge < 110 ) {
 

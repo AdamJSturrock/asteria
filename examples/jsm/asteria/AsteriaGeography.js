@@ -300,6 +300,80 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 
 	}
 
-	return { seed, latitude, longitude, measured: !! relief, uvAt, heightAt, seaAt, glowAt, quantiles, tint };
+	// The colour of the nearest dry land, about 150 km to a cell. One texel of
+	// the map can hold beach, hills and open water at once, so along a coast
+	// its own colour says little about the ground.
+	let inland = null;
+	const broad = { width: 256, height: 128 }, mixed = new THREE.Color();
+	function readInland() {
+
+		const { width: w, height: h } = broad, share = new Float32Array( w * h );
+		let colours = new Float32Array( w * h * 3 ), weights = share;
+		for ( let j = 0, k = 0; j < h; j ++ ) {
+
+			for ( let i = 0; i < w; i ++, k ++ ) {
+
+				for ( const [ s, t ] of [[ 0.25, 0.25 ], [ 0.75, 0.75 ]] ) {
+
+					const across = ( i + s ) / w, down = ( j + t ) / h;
+					const sea = mask[ maskOffset( Math.floor( down * height ) * width + Math.floor( across * width ) ) ] / 255;
+					const dry = ( 1 - sea ) ** 6;
+					if ( dry < 0.05 ) continue;
+					const at = decode( Math.floor( down * ground.height ) * ground.width + Math.floor( across * ground.width ) );
+					for ( let n = 0; n < 3; n ++ ) colours[ k * 3 + n ] += dry * rgb[ at + n ];
+					share[ k ] += dry;
+
+				}
+
+			}
+
+		}
+
+		// Spread land colours out to sea, a cell at a time.
+		for ( let pass = 0; pass < 5; pass ++ ) {
+
+			const next = colours.slice(), gained = weights.slice();
+			for ( let j = 0, k = 0; j < h; j ++ ) for ( let i = 0; i < w; i ++, k ++ ) {
+
+				if ( weights[ k ] > 0.25 ) continue;
+				for ( const [ x, y ] of [[ 1, 0 ], [ - 1, 0 ], [ 0, 1 ], [ 0, - 1 ]] ) {
+
+					if ( j + y < 0 || j + y >= h ) continue;
+					const q = ( j + y ) * w + ( i + x + w ) % w;
+					for ( let n = 0; n < 3; n ++ ) next[ k * 3 + n ] += 0.25 * colours[ q * 3 + n ];
+					gained[ k ] += 0.25 * weights[ q ];
+
+				}
+
+			}
+
+			colours = next;
+			weights = gained;
+
+		}
+
+		inland = { colours, weights };
+
+	}
+
+	// As tint, but along a coast it asks the land next door.
+	function landTint( x, z, color, amount = 1 ) {
+
+		const sea = seaAt( x, z );
+		if ( sea < 0.01 || ! pixels || ! mask ) return tint( x, z, color, amount );
+		if ( ! inland ) readInland();
+		const own = tint( x, z, mixed, 1 ).clone();
+		locate( x, z, broad );
+		const { colours, weights } = inland;
+		const total = interpolate( weights[ a ], weights[ b ], weights[ c ], weights[ d ] );
+		// Far from any land there is nothing to ask.
+		if ( total < 1e-4 ) return color.lerp( own, amount * ( 1 - sea ) ** 2 );
+		const part = n => interpolate( colours[ 3 * a + n ], colours[ 3 * b + n ], colours[ 3 * c + n ], colours[ 3 * d + n ] ) / total;
+		mixed.setRGB( part( 0 ), part( 1 ), part( 2 ) );
+		return color.lerp( own.lerp( mixed, THREE.MathUtils.smoothstep( sea, 0.01, 0.3 ) ), amount );
+
+	}
+
+	return { seed, latitude, longitude, measured: !! relief, uvAt, heightAt, seaAt, glowAt, quantiles, tint, landTint };
 
 }

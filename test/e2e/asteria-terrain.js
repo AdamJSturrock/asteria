@@ -71,6 +71,46 @@ for ( const angle of [ 0, Math.PI ] ) {
 
 }
 
+// A desert that meets the sea stays sand to the water's edge, though the map
+// there is mostly blue. Out in open ocean there is no land to copy.
+{
+
+	const width = 512, height = 256, pixels = new Uint8Array( width * height * 4 ), mask = new Uint8Array( width * height * 4 );
+	for ( let i = 0; i < width * height; i ++ ) {
+
+		// Columns run from longitude - 180. Land lies west of 1.5 degrees east.
+		const x = i % width, wet = x > 258 ? 255 : x === 258 ? 128 : 0;
+		const row = height - 1 - Math.floor( i / width );
+		mask[ ( row * width + x ) * 4 ] = wet;
+		pixels.set( wet === 255 ? [ 8, 40, 90, 255 ] : wet ? [ 100, 100, 100, 255 ] : [ 190, 160, 120, 255 ], i * 4 );
+
+	}
+
+	const reference = { width, height, surface: new Int16Array( width * height ), pixels, mask };
+	const geography = createGeography( { planet, radius, globe: { quaternion: new THREE.Quaternion().setFromAxisAngle( new THREE.Vector3( 0, 0, 1 ), Math.PI / 2 ) }, albedo: { userData: { geography: { reference } } } } );
+	const sand = new THREE.Color().setRGB( 190 / 255, 160 / 255, 120 / 255, THREE.SRGBColorSpace );
+	const at = new THREE.Vector2(), found = new THREE.Color();
+	let shores = 0, seas = 0;
+	for ( let d = - 900000; d <= 900000; d += 20000 ) for ( const [ x, z ] of [[ d, 0 ], [ 0, d ]] ) {
+
+		const sea = geography.seaAt( x, z );
+		geography.uvAt( x, z, at );
+		geography.landTint( x, z, found.setRGB( 0, 1, 0 ), 1 );
+		assert( Number.isFinite( found.r + found.g + found.b ) );
+		if ( at.x * width > 264 ) seas ++;
+		else if ( at.x * width > 250 && at.x * width < 259 ) {
+
+			if ( sea > 0.3 ) shores ++;
+			assert( Math.abs( found.r - sand.r ) + Math.abs( found.g - sand.g ) + Math.abs( found.b - sand.b ) < 0.09, `Coast at ${ at.x * width } lost its sand: ${ found.toArray() }` );
+
+		}
+
+	}
+
+	assert( shores > 0 && seas > 0, 'The test must cross a coast' );
+
+}
+
 // Re-enter at a new tangent origin. The site seed changes but the planet
 // seed and every metre of relief at the shared location must survive.
 const target = new THREE.Vector3( 154321, 0, - 29342 );
@@ -145,11 +185,11 @@ function checkSeams( x, z, altitude ) {
 }
 
 let tintAtOrigin = 0;
-const tint = a.geography.tint;
-a.geography.tint = ( x, z, color, amount ) => {
+const { landTint } = a.geography;
+a.geography.landTint = ( x, z, color, amount ) => {
 
 	if ( x === 0 && z === 0 ) tintAtOrigin = amount;
-	return tint( x, z, color, amount );
+	return landTint( x, z, color, amount );
 
 };
 

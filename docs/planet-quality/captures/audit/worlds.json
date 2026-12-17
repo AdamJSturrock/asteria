@@ -1,0 +1,443 @@
+{
+	"earth": {
+		"score": 0.03060179907115087,
+		"id": 224248,
+		"planet": 3,
+		"name": "Aeles G0000-4T14-00-00 e",
+		"kind": "Earth-like world",
+		"radius": 0.9959920339402742,
+		"color": "#5683bd",
+		"atmosphere": 0.5865857795896939,
+		"temperature": 241,
+		"star": 6550,
+		"surface": "earth",
+		"info": {
+			"name": "Aeles G0000-4T14-00-00 e",
+			"kind": "Earth-like world",
+			"radius": 0.9959920339402742,
+			"atmosphere": 0.5865857795896939,
+			"surface": "earth",
+			"temperature": 241,
+			"color": "#5683bd",
+			"rings": false,
+			"solid": true,
+			"detail": "ready",
+			"map": 1536,
+			"site": {
+				"score": 5.068965841067535,
+				"lat": 31.34,
+				"lon": -95.34,
+				"height": 221.9226850367067,
+				"cloud": 0.0284191070442512,
+				"around": {
+					"low": -1686.9441416452125,
+					"high": 2364.062865777615,
+					"cloud": 0.06267517936306492,
+					"water": 0.40625,
+					"glow": 0
+				},
+				"sun": 41.83589921504365
+			},
+			"overcast": {
+				"score": 4.202581578094041,
+				"lat": 29.68,
+				"lon": 141.21,
+				"height": 1216.54173866666,
+				"cloud": 0.8973678291939133,
+				"around": {
+					"low": -1020.7946755555901,
+					"high": 3192.324426667007,
+					"cloud": 0.6493260301707673,
+					"water": 0.0625,
+					"glow": 0
+				},
+				"sun": 35.078755712054424
+			}
+		},
+		"site": {
+			"score": 5.068965841067535,
+			"lat": 31.34,
+			"lon": -95.34,
+			"height": 221.9226850367067,
+			"cloud": 0.0284191070442512,
+			"around": {
+				"low": -1686.9441416452125,
+				"high": 2364.062865777615,
+				"cloud": 0.06267517936306492,
+				"water": 0.40625,
+				"glow": 0
+			},
+			"sun": 41.83589921504365
+		},
+		"overcast": {
+			"score": 4.202581578094041,
+			"lat": 29.68,
+			"lon": 141.21,
+			"height": 1216.54173866666,
+			"cloud": 0.8973678291939133,
+			"around": {
+				"low": -1020.7946755555901,
+				"high": 3192.324426667007,
+				"cloud": 0.6493260301707673,
+				"water": 0.0625,
+				"glow": 0
+			},
+			"sun": 35.078755712054424
+		}
+	},
+	"desert": {
+		"score": 0.024827110597531402,
+		"id": 81595,
+		"planet": 0,
+		"name": "Wynae G0000-1QYJ-00-00 b",
+		"kind": "Desert world",
+		"radius": 0.9509563069231808,
+		"color": "#ebb875",
+		"atmosphere": 0.23617902194783089,
+		"temperature": 397,
+		"star": 5150,
+		"surface": "desert",
+		"info": {
+			"name": "Wynae G0000-1QYJ-00-00 b",
+			"kind": "Desert world",
+			"radius": 0.9509563069231808,
+			"atmosphere": 0.23617902194783089,
+			"surface": "desert",
+			"temperature": 397,
+			"color": "#ebb875",
+			"rings": false,
+			"solid": true,
+			"detail": "ready",
+			"map": 1536,
+			"site": {
+				"score": 0.8921251267970484,
+				"lat": 33,
+				"lon": 32.48,
+				"height": 4423.442133333234,
+				"cloud": 0,
+				"around": {
+					"low": 2974.073070579731,
+					"high": 5204.385887572352,
+					"cloud": 0,
+					"water": 0,
+					"glow": 0
+				},
+				"sun": 30.074890248626865
+			},
+			"overcast": null
+		},
+		"site": {
+			"score": 0.8921251267970484,
+			"lat": 33,
+			"lon": 32.48,
+			"height": 4423.442133333234,
+			"cloud": 0,
+			"around": {
+				"low": 2974.073070579731,
+				"high": 5204.385887572352,
+				"cloud": 0,
+				"water": 0,
+				"glow": 0
+			},
+			"sun": 30.074890248626865
+		}
+	},
+	"ice": {
+		"score": 0.023591014110575112,
+		"id": 871775,
+		"planet": 6,
+		"name": "Ryneon G0000-IONZ-00-00 h",
+		"kind": "Ice world",
+		"radius": 0.8986075937305577,
+		"color": "#9bcfdd",
+		"atmosphere": 0.12204269801042975,
+		"temperature": 146,
+		"star": 6400,
+		"surface": "ice",
+		"info": {
+			"name": "Ryneon G0000-IONZ-00-00 h",
+			"kind": "Ice world",
+			"radius": 0.8986075937305577,
+			"atmosphere": 0.12204269801042975,
+			"surface": "ice",
+			"temperature": 146,
+			"color": "#9bcfdd",
+			"rings": false,
+			"solid": true,
+			"detail": "ready",
+			"map": 1536,
+			"site": {
+				"score": 0.893577531729279,
+				"lat": 41.3,
+				"lon": -77.08,
+				"height": 3111.548874074196,
+				"cloud": 0,
+				"around": {
+					"low": 1714.3386936246661,
+					"high": 3948.2825229478635,
+					"cloud": 0,
+					"water": 0,
+					"glow": 0
+				},
+				"sun": 38.04381160904758
+			},
+			"overcast": null
+		},
+		"site": {
+			"score": 0.893577531729279,
+			"lat": 41.3,
+			"lon": -77.08,
+			"height": 3111.548874074196,
+			"cloud": 0,
+			"around": {
+				"low": 1714.3386936246661,
+				"high": 3948.2825229478635,
+				"cloud": 0,
+				"water": 0,
+				"glow": 0
+			},
+			"sun": 38.04381160904758
+		}
+	},
+	"lava": {
+		"score": 0.03152439734473278,
+		"id": 109789,
+		"planet": 0,
+		"name": "Rynas G0000-2CPP-00-00 b",
+		"kind": "Lava world",
+		"radius": 0.9429185834783129,
+		"color": "#f65d26",
+		"atmosphere": 0.20404235388142988,
+		"temperature": 1135,
+		"star": 5550,
+		"surface": "lava",
+		"info": {
+			"name": "Rynas G0000-2CPP-00-00 b",
+			"kind": "Lava world",
+			"radius": 0.9429185834783129,
+			"atmosphere": 0.20404235388142988,
+			"surface": "lava",
+			"temperature": 1135,
+			"color": "#f65d26",
+			"rings": false,
+			"solid": true,
+			"detail": "ready",
+			"map": 1536,
+			"site": {
+				"score": 4.466879578420259,
+				"lat": -1.86,
+				"lon": -118.58,
+				"height": 1468.8978038520645,
+				"cloud": 0,
+				"around": {
+					"low": 1065.3701906173512,
+					"high": 2242.9706552022108,
+					"cloud": 0,
+					"water": 0,
+					"glow": 0.9989598481465788
+				},
+				"sun": 37.23621857248949
+			},
+			"overcast": null
+		},
+		"site": {
+			"score": 4.466879578420259,
+			"lat": -1.86,
+			"lon": -118.58,
+			"height": 1468.8978038520645,
+			"cloud": 0,
+			"around": {
+				"low": 1065.3701906173512,
+				"high": 2242.9706552022108,
+				"cloud": 0,
+				"water": 0,
+				"glow": 0.9989598481465788
+			},
+			"sun": 37.23621857248949
+		}
+	},
+	"gas": {
+		"score": 0.022503338530509558,
+		"id": 552300,
+		"planet": 0,
+		"name": "Lorar G0000-BU5O-00-00 b",
+		"kind": "Hot gas giant",
+		"radius": 11.027571219485253,
+		"color": "#edcf93",
+		"atmosphere": 0.45306496316622946,
+		"temperature": 1095,
+		"star": 6150,
+		"surface": "gas",
+		"info": {
+			"name": "Lorar G0000-BU5O-00-00 b",
+			"kind": "Hot gas giant",
+			"radius": 11.027571219485253,
+			"atmosphere": 0.45306496316622946,
+			"surface": "gas",
+			"temperature": 1095,
+			"color": "#edcf93",
+			"rings": false,
+			"solid": false,
+			"detail": "ready",
+			"map": 1536,
+			"site": null,
+			"overcast": null
+		}
+	},
+	"ocean": {
+		"id": 17,
+		"planet": 1,
+		"surface": "ocean",
+		"info": {
+			"name": "Belion G0000-000H-00-00 c",
+			"kind": "Ocean world",
+			"radius": 0.8446653107600286,
+			"atmosphere": 0.5253034144906327,
+			"surface": "ocean",
+			"temperature": 273,
+			"color": "#238bba",
+			"rings": false,
+			"solid": true,
+			"detail": "ready",
+			"map": 1536,
+			"site": {
+				"score": 4.825758674450703,
+				"lat": -19.29,
+				"lon": 90.58,
+				"height": 98.57391229673718,
+				"cloud": 0,
+				"around": {
+					"low": -2481.1676639667,
+					"high": 1948.2175168913523,
+					"cloud": 0.06972349826156714,
+					"water": 0.4375,
+					"glow": 0
+				},
+				"sun": 36.161063225362845
+			},
+			"overcast": {
+				"score": 4.032570443252729,
+				"lat": 37.15,
+				"lon": -5.7,
+				"height": -8093.2539555558005,
+				"cloud": 0.8684527523601764,
+				"around": {
+					"low": -10071.223545850644,
+					"high": -6594.509407407463,
+					"cloud": 0.6424040620574001,
+					"water": 1,
+					"glow": 0
+				},
+				"sun": 33.81134360498146
+			}
+		},
+		"site": {
+			"score": 4.825758674450703,
+			"lat": -19.29,
+			"lon": 90.58,
+			"height": 98.57391229673718,
+			"cloud": 0,
+			"around": {
+				"low": -2481.1676639667,
+				"high": 1948.2175168913523,
+				"cloud": 0.06972349826156714,
+				"water": 0.4375,
+				"glow": 0
+			},
+			"sun": 36.161063225362845
+		},
+		"overcast": {
+			"score": 4.032570443252729,
+			"lat": 37.15,
+			"lon": -5.7,
+			"height": -8093.2539555558005,
+			"cloud": 0.8684527523601764,
+			"around": {
+				"low": -10071.223545850644,
+				"high": -6594.509407407463,
+				"cloud": 0.6424040620574001,
+				"water": 1,
+				"glow": 0
+			},
+			"sun": 33.81134360498146
+		}
+	},
+	"sol": {
+		"sol": true,
+		"planet": 2,
+		"surface": "earth",
+		"info": {
+			"name": "Earth",
+			"kind": "Rocky",
+			"radius": 1,
+			"atmosphere": 0.58,
+			"surface": "earth",
+			"temperature": 255,
+			"color": "#488ddd",
+			"rings": false,
+			"solid": true,
+			"detail": "ready",
+			"map": 4096,
+			"site": {
+				"score": 4.541614751549746,
+				"lat": 26.36,
+				"lon": 34.14,
+				"height": 220.86654814484484,
+				"cloud": 0.003084314306501144,
+				"around": {
+					"low": -4549.4499754958015,
+					"high": 1461.925655358567,
+					"cloud": 0.1240424526016866,
+					"water": 0.34375,
+					"glow": 0
+				},
+				"sun": 44.98493037498269
+			},
+			"overcast": {
+				"score": 3.73983504241673,
+				"lat": 41.3,
+				"lon": 10.9,
+				"height": -4528.936592592569,
+				"cloud": 0.8306296780439946,
+				"around": {
+					"low": -4529,
+					"high": 399.97984461235774,
+					"cloud": 0.509732002761582,
+					"water": 0.78125,
+					"glow": 0
+				},
+				"sun": 30.53649576901564
+			}
+		},
+		"site": {
+			"score": 4.541614751549746,
+			"lat": 26.36,
+			"lon": 34.14,
+			"height": 220.86654814484484,
+			"cloud": 0.003084314306501144,
+			"around": {
+				"low": -4549.4499754958015,
+				"high": 1461.925655358567,
+				"cloud": 0.1240424526016866,
+				"water": 0.34375,
+				"glow": 0
+			},
+			"sun": 44.98493037498269
+		},
+		"overcast": {
+			"score": 3.73983504241673,
+			"lat": 41.3,
+			"lon": 10.9,
+			"height": -4528.936592592569,
+			"cloud": 0.8306296780439946,
+			"around": {
+				"low": -4529,
+				"high": 399.97984461235774,
+				"cloud": 0.509732002761582,
+				"water": 0.78125,
+				"glow": 0
+			},
+			"sun": 30.53649576901564
+		}
+	}
+}

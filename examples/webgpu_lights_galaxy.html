@@ -7248,8 +7248,13 @@
 				let textureDetail = grain.xyz - vec3f(0.5);
 				let flecks = dot(textureDetail, vec3f(0.38,0.24,0.12));
 				let ground = smoothstep(0.0,0.035,detail.a) * (1.0-detail.r) * (1.0-detail.b);
-				let height = detail.a + ground * dot(textureDetail,vec3f(0.046,0.009,0.0018)) + mix(0.12,0.025,earth)*detail.b;
-				let slope = rx * dpdx(height) + ry * dpdy(height);
+				let height = ground * dot(textureDetail,vec3f(0.046,0.009,0.0018)) + mix(0.12,0.025,earth)*detail.b;
+				// The slope of the map jumps from texel to texel, which draws steps
+				// along every ridge once a texel covers many pixels. Ease it out as
+				// the finer grain comes in.
+				let pixel = length(sx) + length(sy);
+				let mapped = mix(0.12, 1.0, smoothstep(0.0004,0.0035,pixel));
+				let slope = rx * (dpdx(detail.a)*mapped + dpdx(height)) + ry * (dpdy(detail.a)*mapped + dpdy(height));
 				let relief = slope * (0.0031 * sign(area) / max(abs(area),0.00000000001));
 				let rock = normalize(n - relief * (1.0-detail.r) * (1.0-0.72*detail.b) / (1.0 + length(relief)));
 				let daylight = smoothstep(-0.045,0.09,mu);
@@ -7280,7 +7285,6 @@
 				// A lake of melt skins over. Up close it is dark crust with light in
 				// the rifts, and from afar the two blend to one glow. Melt in full
 				// sun hardly looks brighter than melt at night.
-				let pixel = length(sx) + length(sy);
 				let wide = mix(1.0-smoothstep(0.0,0.07,abs(textureDetail.y)), 0.45, smoothstep(0.0015,0.007,pixel));
 				let close = mix(1.0-smoothstep(0.0,0.085,abs(textureDetail.z)), 0.45, smoothstep(0.0003,0.0014,pixel));
 				let rifts = wide*0.55 + close*0.65;

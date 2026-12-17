@@ -1,0 +1,69 @@
+Earth imagery from NASA Earth Observatory
+
+Day — Blue Marble Next Generation, August 2004 base map
+NASA Earth Observatory, produced by Reto Stöckli (NASA Goddard Space Flight Center) from Terra MODIS data.
+https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/
+https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-map/
+Original RGB JPEG, 5400 × 2700, 1616254 bytes
+https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/august/world.200408.3x5400x2700.jpg
+
+Night — Black Marble, 2016 grayscale world map, 0.1° per pixel
+NASA Earth Observatory, Joshua Stevens. Suomi NPP VIIRS data from Miguel Román, NASA Goddard Space Flight Center.
+https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/
+https://science.nasa.gov/svs/black-marble-2016/
+Original grayscale JPEG, 3600 × 1800, 365655 bytes
+https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_01deg_gray.jpg
+
+NASA requests credit. Its Earth reuse guidance permits reuse of original materials including commercial use unless otherwise marked. Avoid implying NASA endorsement.
+https://science.nasa.gov/earth/faq/
+https://www.nasa.gov/nasa-brand-center/images-and-media/
+
+SHA-256 of original downloads
+2048023ccc62250c677c0f4b03d4362f997b130eb0154a6cad00aa1b27c390b9  earth-day.jpg
+4d2158f59123dadf0696a1cf8909c45018a1de8d0daab40da04122a5aa7f27c6  earth-night.jpg
+
+Earth relief — land, ice surface and seafloor
+NOAA National Geophysical Data Center (2009). ETOPO1 1 Arc-Minute Global Relief Model.
+NOAA National Centers for Environmental Information (NCEI). Accessed 16 December 2026.
+Amante, C. and B. W. Eakins (2009). ETOPO1 1 Arc-Minute Global Relief Model: Procedures,
+Data Sources and Analysis. NOAA Technical Memorandum NESDIS NGDC-24.
+https://doi.org/10.7289/V5C8276M
+https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO1/data/ice_surface/cell_registered/binary/etopo1_ice_c_i2.zip
+For visualization only. Do not use for navigation.
+
+The 21600 × 10800 cell-registered grid was averaged by pixel overlap to 4096 × 2048.
+Heights are stored in metres relative to sea level, rounded to 4 m except within 16 m
+of sea level where whole metres are retained. Each pixel represents a cell average.
+North is up, west edge 180° W, east edge 180° E. Decode raw RGB bytes without colour
+conversion using height = 256 × red + green − 32768.
+
+SHA-256
+dcad80619f91773d0ba9c159f6d7b504664a42f0222c059689ea8efc207dd25d  etopo1_ice_c_i2.zip
+a2b585d618a7364799294f7693d1b5a065e6cd2c19d543339df783c3bb21be9a  earth-elevation.png
+
+Himalaya relief — Mount Everest and surrounding ranges
+Mapzen Terrain Tiles (Skadi) via AWS Open Data. Accessed 16 December 2026.
+SRTM and GMTED2010 terrain data courtesy of the U.S. Geological Survey.
+Shuttle Radar Topography Mission (SRTM), NASA and NGA. Public domain in the United States.
+https://registry.opendata.aws/terrain-tiles/
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+https://github.com/tilezen/joerd/blob/master/docs/data-sources.md
+https://s3.amazonaws.com/elevation-tiles-prod/skadi/N27/N27E086.hgt.gz
+https://s3.amazonaws.com/elevation-tiles-prod/skadi/N27/N27E087.hgt.gz
+https://s3.amazonaws.com/elevation-tiles-prod/skadi/N28/N28E086.hgt.gz
+https://s3.amazonaws.com/elevation-tiles-prod/skadi/N28/N28E087.hgt.gz
+
+The four one-arcsecond tiles were joined at shared rows and columns. Every third
+sample in each direction was retained without modifying heights. The 2401 × 2401
+grid spans 27°–29° N and 86°–88° E, including both endpoints. Pixel centres are
+3 arcseconds apart, starting at 29° N, 86° E in the upper left. Heights use the
+same packed RGB metre encoding as earth-elevation.png.
+
+SHA-256
+f2cecbfa21bb67ac7f1889f225e99b14d393eca9d8b95742d96cb0e2f8785281  himalaya.png
+
+Moon — CGI Moon Kit, lunar colour map, 2048 × 1024
+NASA's Scientific Visualization Studio. Visualization by Ernie Wright.
+Lunar Reconnaissance Orbiter Camera (LROC), NASA/GSFC/Arizona State University.
+https://science.nasa.gov/svs/cgi-moon-kit/
+https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/lroc_color_2k.jpg

@@ -1,0 +1,20 @@
+{
+  "name": "asteria-cosmic-explorer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build && npm start",
+    "build": "node scripts/build.js",
+    "start": "vite preview --host 127.0.0.1",
+    "test": "node --test test/e2e/asteria-orbits.js test/e2e/asteria-terrain.js test/e2e/asteria-photometry.js test/e2e/asteria-weather.js test/e2e/asteria-flora.js",
+    "test:flight": "npm run build && node test/e2e/asteria-flight.js"
+  },
+  "dependencies": {
+    "three": "file:vendor/three"
+  },
+  "devDependencies": {
+    "puppeteer-core": "24.42.0",
+    "vite": "8.4.2"
+  }
+}

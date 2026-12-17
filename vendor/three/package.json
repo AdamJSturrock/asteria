@@ -1,0 +1,11 @@
+{
+  "name": "three",
+  "version": "0.187.0-asteria",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./build/three.webgpu.js",
+    "./webgpu": "./build/three.webgpu.js",
+    "./tsl": "./build/three.tsl.js"
+  }
+}

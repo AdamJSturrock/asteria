@@ -99,7 +99,7 @@ export function createProjection( cabin, camera ) {
 
 	}
 
-	function update( chart, active, yaw, tilt, bounds, projected, compact ) {
+	function update( chart, active, yaw, tilt, bounds, projected, compact, pilot, nose ) {
 
 		const { items, mode, lines } = chart;
 		const system = mode === 'system';
@@ -120,20 +120,28 @@ export function createProjection( cabin, camera ) {
 		matrix.multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse ).multiply( globe.matrixWorld );
 		// Project the actual 3D centres for pointer picking and labels. This
 		// includes head bob, free look and the current lens, even in portrait.
-		projected.length = items.length;
-		for ( let i = 0; i < items.length; i ++ ) {
+		function project( position, v ) {
 
-			const v = projected[ i ] ||= {};
-			v.item = items[ i ];
-			point.copy( v.item ).applyMatrix4( matrix );
+			point.copy( position ).applyMatrix4( matrix );
 			v.x = ( 1 + point.x ) * innerWidth / 2 - bounds.left;
 			v.y = ( 1 - point.y ) * innerHeight / 2 - bounds.top;
 			v.k = 1 - point.z;
 
 		}
 
+		project( chart.ship, pilot );
+		project( chart.ship.clone().addScaledVector( chart.forward, 0.1 ), nose );
+		projected.length = items.length;
+		for ( let i = 0; i < items.length; i ++ ) {
+
+			const v = projected[ i ] ||= {};
+			v.item = items[ i ];
+			project( v.item, v );
+
+		}
+
 		cursor = 0;
-		marker( 0, 0, 0, 0, system ? 0.061 : 0.026, chart.color || aqua, true );
+		if ( system ) marker( 0, 0, 0, 0, 0.061, chart.color || aqua, true );
 		tint.set( aqua ).multiplyScalar( mode === 'web' ? 2.6 : 0.8 );
 		orbit( 0, 0, 0, 1.03, 96 );
 		if ( lines ) {
@@ -155,17 +163,12 @@ export function createProjection( cabin, camera ) {
 			const selected = item === active;
 			const size = system ? 0.023 + Math.min( 0.025, 0.008 * Math.sqrt( item.size ) ) : selected ? 0.032 : 0.021;
 			const r = compact ? 1.4 * size : size;
-			marker( i + 1, x, y, z, r, item.color || aqua, selected );
+			marker( system ? i + 1 : i, x, y, z, r, item.color || aqua, selected );
 			tint.set( selected ? gold : aqua ).multiplyScalar( selected ? 7.2 : 2.1 );
 			if ( system ) {
 
 				orbit( 0, 0, 0, Math.hypot( x, z ), 80 );
 				if ( item.rings ) orbit( x, y, z, 1.6 * r, 28, 0.36 );
-
-			} else if ( selected ) {
-
-				vertex( 0, 0, 0 );
-				vertex( x, y, z );
 
 			}
 
@@ -180,7 +183,7 @@ export function createProjection( cabin, camera ) {
 
 		for ( const group of [ bodies, halos ] ) {
 
-			group.count = items.length + 1;
+			group.count = items.length + Number( system );
 			group.instanceMatrix.needsUpdate = group.instanceColor.needsUpdate = true;
 
 		}
@@ -284,7 +287,7 @@ export function createHologram( button, onVisit ) {
 			}
 		</style>
 		<span class="caption"></span>
-		<canvas aria-label="Navigation chart. Tap to expand or drag to rotate."></canvas>
+		<canvas aria-label="Navigation chart. The teal marker shows your ship. Tap to expand or drag to rotate."></canvas>
 		<div class="scales port">${icon( 'auto' )}${icon( 'world' )}${icon( 'local' )}${icon( 'system' )}</div>
 		<div class="scales starboard">${icon( 'stars' )}${icon( 'galaxies' )}${icon( 'web' )}${icon( 'expand' )}</div>
 		<div class="actions">
@@ -302,6 +305,7 @@ export function createHologram( button, onVisit ) {
 	const scales = panel.querySelectorAll( '[data-scope]' );
 	let scope = 'auto', zoom = 1;
 	const projected = [];
+	const pilot = {}, nose = {};
 	const tau = Math.PI * 2;
 	let data, chosen, drag, deck, expanded = false, yaw = 0.4, tilt = 0.63, last = 0;
 
@@ -493,7 +497,7 @@ export function createHologram( button, onVisit ) {
 		const amber = '#ffcf83';
 		if ( deck ) {
 
-			deck.update( chart, active, yaw, tilt, canvas.getBoundingClientRect(), projected, ! expanded );
+			deck.update( chart, active, yaw, tilt, canvas.getBoundingClientRect(), projected, ! expanded, pilot, nose );
 
 		} else {
 
@@ -517,7 +521,47 @@ export function createHologram( button, onVisit ) {
 
 		ctx.globalAlpha = 1;
 		ctx.font = '500 11px ui-monospace,monospace';
-		const occupied = [];
+		// Overlay the pilot in both views, outside the pickable destinations.
+		// Project the nose as well so dragging the chart rotates the heading.
+		const course = projected.find( v => v.item === active );
+		ctx.save();
+		if ( course ) {
+
+			ctx.setLineDash( [ 3, 4 ] );
+			ctx.strokeStyle = '#ffcf8399';
+			ctx.beginPath();
+			ctx.moveTo( pilot.x, pilot.y );
+			ctx.lineTo( course.x, course.y );
+			ctx.stroke();
+			ctx.setLineDash( [] );
+
+		}
+
+		const dx = nose.x - pilot.x, dy = nose.y - pilot.y;
+		ctx.translate( pilot.x, pilot.y );
+		ctx.fillStyle = '#65ffeb';
+		ctx.strokeStyle = '#011924';
+		ctx.lineWidth = 2;
+		ctx.beginPath();
+		if ( Math.hypot( dx, dy ) < 0.5 ) {
+
+			ctx.arc( 0, 0, 5, 0, tau );
+
+		} else {
+
+			ctx.rotate( Math.atan2( dy, dx ) );
+			ctx.moveTo( 10, 0 );
+			ctx.lineTo( - 7, 7 );
+			ctx.lineTo( - 4, 0 );
+			ctx.lineTo( - 7, - 7 );
+			ctx.closePath();
+
+		}
+
+		ctx.stroke();
+		ctx.fill();
+		ctx.restore();
+		const occupied = [ { left: pilot.x - 11, right: pilot.x + 11, y: pilot.y + 4 } ];
 		ctx.shadowColor = '#011924';
 		ctx.shadowBlur = 4;
 		for ( const v of labels ) {
@@ -798,13 +842,21 @@ export function createHologram( button, onVisit ) {
 
 		}
 
-		ctx.shadowColor = system ? amber : '#87fffe';
-		ctx.shadowBlur = 14;
-		ctx.fillStyle = '#edfffd';
-		ctx.beginPath();
-		ctx.arc( cx, cy, system ? 4 : 2.8, 0, tau );
-		ctx.fill();
-		ctx.shadowBlur = 0;
+		if ( system ) {
+
+			ctx.shadowColor = amber;
+			ctx.shadowBlur = 14;
+			ctx.fillStyle = '#edfffd';
+			ctx.beginPath();
+			ctx.arc( cx, cy, 4, 0, tau );
+			ctx.fill();
+			ctx.shadowBlur = 0;
+
+		}
+
+		const { ship, forward } = data;
+		project( ship.x, ship.y, ship.z, pilot );
+		project( ship.x + forward.x * 0.1, ship.y + forward.y * 0.1, ship.z + forward.z * 0.1, nose );
 		projected.length = items.length;
 		for ( let i = 0; i < items.length; i ++ ) {
 

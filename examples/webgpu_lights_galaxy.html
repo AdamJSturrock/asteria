@@ -6548,14 +6548,13 @@
 			let routes, galaxyChart, filamentChart, starChart;
 			let pendingCourse = null;
 
-			function nearbyChart() {
+			function nearbyChart( at ) {
 
 				const neighbours = [];
 				const point = new THREE.Vector3();
-				const at = webOrigin.value;
 				for ( let id = 0; id <= map.count; id ++ ) {
 
-					if ( id === currentGalaxy ) continue;
+					if ( id === currentGalaxy && at.distanceTo( webOrigin.value ) * webScale() < 110 ) continue;
 					if ( id === 0 ) point.setScalar( 0 );
 					else point.fromArray( map.positions, ( id - 1 ) * 3 );
 					const d2 = point.distanceToSquared( at );
@@ -6566,34 +6565,28 @@
 
 				}
 
-				const radius = Math.sqrt( neighbours[ 23 ].d2 );
-				const items = neighbours.map( ( { id, d2 } ) => {
+				const items = neighbours.map( ( { id } ) => {
 
 					const galaxy = galaxyProfile( id );
-					const distance = Math.sqrt( d2 );
-					const p = galaxyLocation( id ).sub( at ).divideScalar( Math.sqrt( distance * radius ) );
-					return { x: p.x, y: p.y, z: p.z, name: galaxy.name, id, color: galaxy.armsColor,
-						detail: galaxy.type + ' · ' + formatDistance( distance * webScale() * 1000 / scaleFactor.value ) };
+					return { name: galaxy.name, id, color: galaxy.armsColor, type: galaxy.type, point: galaxyLocation( id ) };
 
 				} );
-				return { mode: 'galaxies', title: galaxyProfile( currentGalaxy ).name, items, lines: [] };
+				return { mode: 'galaxies', items, eye: at.clone(), radius: Math.sqrt( neighbours.at( - 1 ).d2 ), scanned: performance.now() };
 
 			}
 
 			// Scan actual catalogue addresses. Within a system start with its
 			// resolved stellar cell, then expand the search for sparse galaxies.
-			function stellarChart() {
+			function stellarChart( eye ) {
 
 				const source = planetary?.source;
-				const eye = source ? planetary.anchored ? planetary.origin : planetary.center.value : camera.position;
 				const nearby = [];
 				function candidate( id, child, leaf ) {
 
 					if ( source && id === source.id && child === ( source.child || 0 ) && leaf === ( source.leaf || 0 ) ) return;
-					const offset = orbitPoint( id, seconds, child, leaf ).sub( eye );
-					const d = offset.length();
+					const d = orbitPoint( id, seconds, child, leaf ).distanceTo( eye );
 					if ( ! d || nearby.length === 20 && d >= nearby[ 19 ].d ) return;
-					nearby.push( { id, child, leaf, offset, d } );
+					nearby.push( { id, child, leaf, d } );
 					nearby.sort( ( a, b ) => a.d - b.d );
 					if ( nearby.length > 20 ) nearby.pop();
 
@@ -6614,7 +6607,7 @@
 
 				}
 
-				if ( nearby.length < 20 ) {
+				if ( nearby.length < 20 || ! source || camera.position.distanceTo( planetary.center.value ) > cellPitch.value ) {
 
 					for ( let i = 0; i < 4096; i ++ ) {
 
@@ -6626,16 +6619,50 @@
 				}
 
 				const radius = nearby.at( - 1 )?.d;
-				const items = nearby.map( ( { id, child, leaf, offset, d } ) => {
+				const items = nearby.map( ( { id, child, leaf } ) => {
 
 					const host = starObject( currentGalaxy, id, child, leaf );
-					const { x, y, z } = offset.divideScalar( Math.sqrt( d * radius ) );
-					return { id: host.key, name: host.name, x, y, z, color: host.color, address: { id, child, leaf, host },
-						detail: host.type + ' · ' + formatDistance( d * 1000 / scaleFactor.value ) };
+					return { id: host.key, name: host.name, color: host.color, type: host.type, address: { id, child, leaf, host } };
 
 				} );
-				return { mode: 'stars', title: planetary?.star.name ?? galaxyProfile( currentGalaxy ).name, items,
-					eye: eye.clone(), radius, time: seconds, scanned: performance.now() };
+				return { mode: 'stars', items, eye: eye.clone(), radius, time: seconds, scanned: performance.now() };
+
+			}
+
+			// Cache catalogue searches, never the plotted offsets or ranges. The
+			// square-root scale keeps the closest objects clear of the ship.
+			function needsScan( chart, eye ) {
+
+				return ! chart || performance.now() - chart.scanned > 240 && (
+					eye.distanceTo( chart.eye ) > chart.radius * 0.025 || chart.mode === 'stars' && Math.abs( seconds - chart.time ) > 1 );
+
+			}
+
+			function localChart( chart, eye, units ) {
+
+				let radius = 0;
+				const items = chart.items.map( item => {
+
+					const a = item.address;
+					const point = a ? orbitPoint( a.id, seconds, a.child, a.leaf ) : item.point.clone();
+					const offset = point.sub( eye );
+					const distance = offset.length();
+					radius = Math.max( radius, distance );
+					return { ...item, offset, distance, detail: item.type + ' · ' + formatDistance( distance * units ) + ' away' };
+
+				} );
+				items.sort( ( a, b ) => a.distance - b.distance );
+				for ( const item of items ) {
+
+					const p = item.offset.divideScalar( Math.sqrt( item.distance * radius ) || 1 );
+					item.x = p.x;
+					item.y = p.y;
+					item.z = p.z;
+
+				}
+
+				const title = chart.mode === 'stars' && planetary ? planetary.star.name : galaxyProfile( currentGalaxy ).name;
+				return { mode: chart.mode, title, items, ship: new THREE.Vector3() };
 
 			}
 
@@ -6651,13 +6678,59 @@
 					const h = localHash( key );
 					const name = surveyRoots[ h & 31 ] + surveyEndings[ ( h >>> 5 ) & 15 ] + ' Filament ' + surveyCode( key, 2 );
 					const point = galaxyLocation( host );
-					const span = a.distanceTo( b ) * surveyRadius * 1000 * expansion.value;
-					items.push( { id: host, name, x: point.x, y: point.y, z: point.z, color: '#99e6ff',
-						detail: formatDistance( span ) + ' · ' + galaxyProfile( host ).name } );
+					items.push( { id: host, name, point, color: '#99e6ff', host: galaxyProfile( host ).name } );
 
 				}
 
 				return { mode: 'web', title: 'Region ' + surveyCode( regionId, 5 ), items, lines };
+
+			}
+
+			function regionChart( at ) {
+
+				const chart = filamentChart ??= webChart();
+				// Beyond this region, zoom out with the pilot to keep both in view.
+				const scale = 1 / Math.max( 1, at.length() );
+				const items = chart.items.map( item => {
+
+					const { x, y, z } = item.point;
+					const range = item.point.distanceTo( at ) * surveyRadius * expansion.value * 1000;
+					return { ...item, x: x * scale, y: y * scale, z: z * scale, detail: item.host + ' · ' + formatDistance( range ) + ' away' };
+
+				} );
+				const lines = scale === 1 ? chart.lines : chart.lines.map( line => line.map( n => n * scale ) );
+				return { ...chart, items, lines, ship: at.clone().multiplyScalar( scale ) };
+
+			}
+
+			function systemChart( position ) {
+
+				const ship = position.clone().divideScalar( planetary.au );
+				const distance = ship.length();
+				// Interpolate between the same exaggerated orbit rings used for planets.
+				let previous = 0, inner = 0, projected = 1.04;
+				const items = planetary.bodies.map( ( body, id ) => {
+
+					const { planet, mesh } = body;
+					const radius = 0.14 + 0.84 * ( id + 1 ) / planetary.bodies.length;
+					const orbit = mesh.position.length();
+					if ( distance >= previous && distance <= orbit && orbit > previous ) {
+
+						projected = THREE.MathUtils.lerp( inner, radius, ( distance - previous ) / ( orbit - previous ) );
+
+					}
+
+					inner = radius;
+					previous = orbit;
+					const { x, y, z } = mesh.position;
+					const scale = radius / orbit;
+					const range = ship.distanceTo( mesh.position );
+					const label = range < 0.01 ? integer.format( range * AU_KM ) + ' km' : precision.format( range ) + ' AU';
+					return { id, name: planet.name, x: x * scale, y: y * scale, z: z * scale, color: planet.color,
+						size: planet.radius, rings: planet.rings, detail: planet.kind + ' · ' + label + ' away', selected: id === planetary.selected };
+
+				} );
+				return { mode: 'system', title: planetary.star.name, items, color: planetary.star.color, ship: ship.setLength( projected ) };
 
 			}
 
@@ -6699,14 +6772,20 @@
 
 				}
 
-				if ( routes?.map !== map || routes?.galaxy !== currentGalaxy || routes?.epoch !== expansion.value || routes?.source !== planetary?.source ) {
+				if ( routes?.map !== map || routes?.galaxy !== currentGalaxy || routes?.source !== planetary?.source ) {
 
-					routes = { map, galaxy: currentGalaxy, epoch: expansion.value, source: planetary?.source };
+					routes = { map, galaxy: currentGalaxy, source: planetary?.source };
 					starChart = galaxyChart = filamentChart = null;
 
 				}
 
-				const systemAvailable = !! planetary;
+				// The flight camera is star-relative after a floating-origin shift.
+				// Recover both frames without losing the local offset to subtraction.
+				const eye = camera.position.clone();
+				if ( planetary?.anchored ) eye.add( planetary.origin );
+				const position = planetary && camera.position.clone().sub( planetary.center.value );
+				const nearSystem = planetary && position.length() < systemDistance() * 18;
+				const forward = new THREE.Vector3( 0, 0, - 1 ).applyQuaternion( expedition.heading() );
 				const observer = planetObserver();
 				const scope = ! observer && ( hologram.scope === 'world' || hologram.scope === 'local' ) ? 'auto' : hologram.scope;
 				let data;
@@ -6714,44 +6793,36 @@
 
 					data = { mode: 'map', title: observer.body.planet.name, observer, ground: observer.body.night ? earthAtlas.ground : null, items: [] };
 
-				} else if ( scope === 'stars' || scope === 'auto' && ! planetary && ! inAtlas && camera.position.length() < 110 ) {
+				} else if ( scope === 'system' && planetary || scope === 'auto' && nearSystem ) {
 
-					// Refresh the local sample as the pilot crosses the galaxy.
-					if ( ! starChart || ( ! planetary && performance.now() - starChart.scanned > 240 &&
-						( camera.position.distanceTo( starChart.eye ) > starChart.radius * 0.15 || Math.abs( seconds - starChart.time ) > 1 ) ) ) {
+					data = systemChart( position );
 
-						starChart = stellarChart();
+				} else if ( scope === 'stars' || scope === 'auto' && ! inAtlas && eye.length() < 110 ) {
 
-					}
-
-					data = starChart;
-
-				} else if ( scope === 'web' || scope === 'auto' && ( inAtlas || camera.position.length() > webScale() * 0.1 ) ) {
-
-					data = filamentChart ??= webChart();
-
-				} else if ( ! planetary || scope === 'galaxies' ) {
-
-					data = galaxyChart ??= nearbyChart();
+					if ( needsScan( starChart, eye ) ) starChart = stellarChart( eye );
+					data = localChart( starChart, eye, 1000 / scaleFactor.value );
 
 				} else {
 
-					const items = planetary.bodies.map( ( body, id ) => {
+					// Invert the transform used to render the galaxy catalogue.
+					discToWorld.copy( worldToDisc.value ).transpose();
+					const at = eye.applyMatrix3( discToWorld ).divideScalar( webScale() ).add( webOrigin.value );
+					forward.applyMatrix3( discToWorld );
+					if ( scope === 'web' || scope === 'auto' && ( inAtlas || at.distanceTo( webOrigin.value ) > 0.1 ) ) {
 
-						const { planet, mesh } = body;
-						const radius = 0.14 + 0.84 * ( id + 1 ) / planetary.bodies.length;
-						const { x, y, z } = mesh.position;
-						const scale = radius / mesh.position.length();
-						return { id, name: planet.name, x: x * scale, y: y * scale, z: z * scale, color: planet.color,
-							size: planet.radius, rings: planet.rings,
-							detail: planet.kind + ' · ' + precision.format( planet.orbit ) + ' AU', selected: id === planetary.selected };
+						data = regionChart( at );
 
-					} );
-					data = { mode: 'system', title: planetary.star.name, items, color: planetary.star.color };
+					} else {
+
+						if ( needsScan( galaxyChart, at ) ) galaxyChart = nearbyChart( at );
+						data = localChart( galaxyChart, at, surveyRadius * expansion.value * 1000 );
+
+					}
 
 				}
 
-				data.systemAvailable = systemAvailable;
+				data.forward = forward;
+				data.systemAvailable = !! planetary;
 				data.mapAvailable = !! observer;
 				hologram.update( data, expedition.cockpit?.projection );
 

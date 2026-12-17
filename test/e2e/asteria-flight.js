@@ -79,6 +79,56 @@ try {
 	} );
 	assert( shape.core > 50 && shape.outer > 100 && shape.reset );
 
+	// The navigator must track free flight in a rotated, non-home galaxy,
+	// even when the pilot keeps the same scale and destination selected.
+	await page.goto( url + '?seed=Adam&abundance=1.25&clouds=1.25&growth=1.25&region=7739&galaxy=56289&benchmark&time=0' );
+	await page.waitForFunction( () => !! window.galaxy );
+	await page.evaluate( () => {
+
+		document.getElementById( 'pilot-space' ).click();
+		window.galaxy.frame( 0 );
+
+	} );
+	await page.keyboard.press( 'n' );
+	const chartAt = async ( scope, radius ) => page.evaluate( async ( scope, radius ) => {
+
+		const g = window.galaxy;
+		const panel = document.getElementById( 'flight-projection' );
+		const control = panel.querySelector( '[data-scope="' + scope + '"]' );
+		if ( control.getAttribute( 'aria-pressed' ) !== 'true' ) control.click();
+		g.camera.position.set( radius, 0, 0 );
+		// Chart refresh is throttled by wall time, independently of the simulation.
+		await new Promise( resolve => setTimeout( resolve, 75 ) );
+		g.frame( 0 );
+		const canvas = panel.querySelector( 'canvas' );
+		const pixels = canvas.getContext( '2d' ).getImageData( 0, 0, canvas.width, canvas.height ).data;
+		let x = 0, y = 0, count = 0;
+		for ( let i = 0; i < pixels.length; i += 4 ) {
+
+			if ( pixels[ i ] !== 101 || pixels[ i + 1 ] !== 255 || pixels[ i + 2 ] !== 235 || pixels[ i + 3 ] !== 255 ) continue;
+			x += ( i / 4 ) % canvas.width;
+			y += Math.floor( i / 4 / canvas.width );
+			count ++;
+
+		}
+
+		if ( count < 10 ) throw Error( 'Missing ship on ' + scope );
+		return { mode: panel.dataset.chart, range: panel.querySelector( 'output' ).textContent, x: x / count, y: y / count };
+
+	}, scope, radius );
+	for ( const [ mode, start, end ] of [ [ 'stars', 36, 38 ], [ 'galaxies', 300, 600 ], [ 'web', 600, 50000 ] ] ) {
+
+		const a = await chartAt( mode, start ), b = await chartAt( mode, end );
+		assert.equal( b.mode, mode );
+		assert.notEqual( a.range, b.range, mode + ' should report live ship range' );
+		const shift = Math.hypot( a.x - b.x, a.y - b.y );
+		assert( mode === 'web' ? shift > 1 : shift < 1, mode + ' ship projection' );
+
+	}
+
+	assert.equal( ( await chartAt( 'auto', 42 ) ).mode, 'stars' );
+	assert.equal( ( await chartAt( 'auto', 300 ) ).mode, 'galaxies' );
+
 	// An off-axis pick must rotate the ship at rest, then travel along
 	// that bearing even when the renderer rebases into the local system.
 	await page.setViewport( { width: 1100, height: 690 } );

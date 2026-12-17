@@ -1706,7 +1706,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, update, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => facing.clone(), get surfaceObserver() {
+	return { launch, update, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get surfaceObserver() {
 
 		return world ? world.observe( position, yaw, height ) : null;
 

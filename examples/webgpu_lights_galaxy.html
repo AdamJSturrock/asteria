@@ -5914,6 +5914,7 @@
 				if ( ! request.body.night ) return true;
 				const grid = earthAtlas.elevation;
 				if ( ! grid.ready ) return false;
+				if ( ! request.body.map.userData.geography.settled && request.body.button.dataset.detail === 'loading' ) return false;
 				if ( ! request.natural || grid.patch?.ready ) return true;
 				entryNormal.subVectors( camera.position, controls.target ).normalize().applyQuaternion( planetInverse.copy( request.body.mesh.quaternion ).invert() );
 				if ( entryNormal.dot( himalaya ) < 0.95 ) return true;
@@ -6556,8 +6557,16 @@
 					oceanMask.needsUpdate = true;
 					map.userData.oceanMask = oceanMask;
 					const reference = { width: w, height: h, surface, pixels, mask };
-					const ground = earthAtlas.ground.pixels ? earthAtlas.ground : { width: w, height: h, pixels };
-					map.userData.geography = { surface, pixels, elevation, ground: earth ? ground : null, reference };
+					const drawn = { width: w, height: h, pixels };
+					map.userData.geography = { surface, pixels, elevation, reference,
+						// False while a drawing stands in for Earth's photographs.
+						settled: ! earth || atlas,
+						get ground() {
+
+							return earth ? earthAtlas.ground.pixels ? earthAtlas.ground : drawn : null;
+
+						}
+					};
 					map.anisotropy = oceanMask.anisotropy = compact ? 2 : earth ? 8 : 4;
 
 					if ( atlas && earthAtlas.night.naturalWidth > 0 ) {
@@ -7343,7 +7352,8 @@
 
 					const previous = body.map;
 					// Keep the same terrain and clear-sky tint samples throughout a flight.
-					next.userData.geography.reference = previous.userData.geography.reference;
+					// A stand-in drawn before the photographs arrived is not worth keeping.
+					if ( previous.userData.geography.settled ) next.userData.geography.reference = previous.userData.geography.reference;
 					body.albedo.value = next;
 					body.mask.value = next.userData.oceanMask;
 					if ( body.night ) body.night.value = next.userData.night || system.nightFallback;

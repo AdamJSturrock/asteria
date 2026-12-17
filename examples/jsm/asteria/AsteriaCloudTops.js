@@ -423,7 +423,7 @@ fn giantSurface(tops: texture_cube<f32>, topsSampler: sampler, folds: texture_2d
 	// east of noon before it has had time to cool.
 	if (ember.a > 0.001) {
 		let noon = vec3f(light.x*0.82+light.z*0.57,light.y,light.z*0.82-light.x*0.57);
-		let warmth = (0.22+0.78*smoothstep(-0.9,0.7,dot(n,noon)))*(1.0-0.88*smoothstep(-0.1,0.45,sun));
+		let warmth = (0.22+0.78*smoothstep(-0.9,0.7,dot(n,noon)))*(1.0-0.94*smoothstep(-0.1,0.45,sun));
 		let gap = 1.0-smoothstep(0.2,0.62,deck[0].w);
 		radiance += ember.rgb*ember.a*warmth*(0.06+2.8*gap*gap*gap)*(0.5+0.5*mu);
 	}
@@ -465,7 +465,8 @@ fn giantRing(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, eye: v
 	let toward = eye-p;
 	let v = normalize(toward);
 	let leave = max(abs(v.y),0.015);
-	let enter = max(abs(light.y),0.012);
+	// Near the equinox real rings go dark. Keep some light on them.
+	let enter = 0.18+0.82*abs(light.y);
 	let cover = 1.0-exp(-depth/leave);
 	var bounce = enter/(enter+leave)*(1.0-exp(-depth*(1.0/enter+1.0/leave)));
 	if (v.y*light.y < 0.0) {
@@ -481,7 +482,7 @@ fn giantRing(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, eye: v
 	let miss = length(p+along*light);
 	let blur = 0.006+0.004*along;
 	let day = smoothstep(1.0-blur,1.0+blur,miss);
-	let color = mix(vec3f(0.93,0.96,1.0),vec3f(0.95,0.72,0.5),here.b)*(0.18+0.82*here.g);
+	let color = mix(vec3f(0.96,0.96,0.95),vec3f(0.95,0.71,0.48),here.b)*(0.18+0.82*here.g);
 	// The edge of the planet's shadow is sunset light bent through its air.
 	let rim = mix(vec3f(1.0,0.45,0.2),vec3f(1.0),smoothstep(0.0,1.0,day));
 	var light1 = color*bounce*(ice*(1.0-here.a)+1.1*dust*here.a)*6.6;
@@ -499,7 +500,10 @@ fn giantRing(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, eye: v
 const giantAir = wgslFn( `
 fn giantAir(point: vec3f, eye: vec3f, light: vec3f, sunlight: vec3f, haze: vec4f, scale: vec3f) -> vec3f {
 	let ray = normalize(eye-point*scale.x);
-	let tangent = (point-dot(ray,point)*ray)*scale.x;
+	// From inside the shell, a ray that climbs never meets thicker air ahead.
+	let ahead = dot(eye,ray);
+	let tangent = select(eye,(point-dot(ray,point)*ray)*scale.x,ahead > 0.0);
+	let reach = select(0.015/(0.03-ahead),0.5+0.5*smoothstep(0.0,0.06,ahead),ahead > 0.0);
 	let altitude = max(0.0,length(tangent)-1.0);
 	let sun = dot(light,tangent);
 	let glow = exp(-altitude*420.0)+0.22*exp(-altitude*130.0);
@@ -507,7 +511,7 @@ fn giantAir(point: vec3f, eye: vec3f, light: vec3f, sunlight: vec3f, haze: vec4f
 	let tint = mix(vec3f(1.0,0.34,0.12),haze.rgb,smoothstep(-0.14,0.2,sun));
 	// The flight sky draws its own air below this height.
 	let outside = smoothstep(scale.y,scale.z,length(eye)-1.0);
-	return tint*sunlight*glow*end*smoothstep(-0.24,0.26,sun)*(0.35+0.9*haze.a)*1.35*outside;
+	return tint*sunlight*glow*end*smoothstep(-0.24,0.26,sun)*(0.35+0.9*haze.a)*1.35*reach*outside;
 }
 ` );
 

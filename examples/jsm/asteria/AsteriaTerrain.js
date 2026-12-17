@@ -287,13 +287,11 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// height. Work that place out once.
 	const site = { x: NaN, z: NaN, height: 0, edge: Infinity, dry: 0 };
 
-	// Dry belts of a living world, as the map from orbit paints them. The
-	// prepared valley keeps its own climate.
+	// Dry belts of a living world, as the map from orbit paints them. A
+	// prepared valley in a desert is dry country too.
 	function dryness( x, z ) {
 
-		if ( ! wet || ! geography ) return 0;
-		const away = natural ? 1 : smooth( Math.sqrt( x * x + z * z ), 3400, 18000 );
-		return away > 0 ? away * geography.drynessAt( x, z ) : 0;
+		return wet && geography ? geography.drynessAt( x, z ) : 0;
 
 	}
 
@@ -699,13 +697,22 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 				bedrock = 0.11 * smooth( h, trees, line );
 				broken = 0.62 * smooth( h + 180 * broad, trees - 200, trees + 500 );
 				snow = smooth( h + m * 120 + broad * 160, line - 250, line + 350 );
-				// Woods keep more of their own colour than open country.
-				if ( natural ) geography.landTint( x, z, tint, 0.14 + ( 0.66 - 0.26 * smooth( m, 0.1, 0.7 ) ) * smooth( h, 0, 12 ) );
-				else if ( geography && d > 3400 ) geography.landTint( x, z, tint, 0.66 * smooth( d, 3400, 20000 ) * smooth( h, 0, 9 ) );
+				// Woods keep more of their own colour than open country. In a dry
+				// belt the map's dust covers nearly all of it.
+				const dry = dryness( x, z ), dust = 0.3 * dry;
+				if ( natural ) geography.landTint( x, z, tint, Math.min( 1, 0.14 + ( 0.66 - 0.26 * smooth( m, 0.1, 0.7 ) + dust ) * smooth( h, 0, 12 ) ) );
+				else if ( geography ) {
+
+					// Beyond the prepared valley the map takes over. Within it, only
+					// a dry belt shows through.
+					const away = smooth( d, 3400, 20000 );
+					geography.landTint( x, z, tint, ( 0.66 + dust ) * ( away + ( 1 - away ) * smooth( dry, 0.1, 0.6 ) ) * smooth( h, 0, 9 ) );
+
+				}
+
 				tint.multiplyScalar( 1 + 0.15 * broad * smooth( h, 1, 18 ) );
-				// In a dry belt the green keeps to the valleys.
-				const dry = edge < 760 && step < 600 ? dryness( x, z ) : 0;
-				if ( dry > 0 ) tint.lerp( verdant, 0.92 * dry * Math.min( 1, 240 / step ) * ( 1 - smooth( edge + 90 * broad, 60, 760 ) ) * ( 1 - smooth( h, trees * 0.5, trees ) ) );
+				// There the green keeps to the valleys.
+				if ( dry > 0 && edge < 760 && step < 600 ) tint.lerp( verdant, 0.92 * dry * Math.min( 1, 240 / step ) * ( 1 - smooth( edge + 90 * broad, 60, 760 ) ) * ( 1 - smooth( h, trees * 0.5, trees ) ) );
 				if ( edge < 110 ) {
 
 					// Damp meadows along the water. A ring too coarse to follow

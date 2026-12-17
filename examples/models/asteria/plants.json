@@ -1,0 +1,386 @@
+[
+	{
+		"id": "kapok",
+		"role": "tree",
+		"climate": "lush",
+		"species": "Kapok",
+		"height": 17.26,
+		"span": 19.31
+	},
+	{
+		"id": "travellers-tree",
+		"role": "tree",
+		"climate": "lush",
+		"species": "Traveller’s Tree",
+		"height": 9.92,
+		"span": 9.69
+	},
+	{
+		"id": "tasmanian-tree-fern",
+		"role": "tree",
+		"climate": "lush",
+		"species": "Tasmanian Tree Fern",
+		"height": 7.05,
+		"span": 7.99
+	},
+	{
+		"id": "indian-banyan",
+		"role": "tree",
+		"climate": "lush",
+		"species": "Indian Banyan",
+		"height": 10.88,
+		"span": 18.56
+	},
+	{
+		"id": "looproot-mangrove",
+		"role": "tree",
+		"climate": "lush",
+		"species": "Loop-root Mangrove",
+		"height": 7.93,
+		"span": 7.34
+	},
+	{
+		"id": "walking-palm",
+		"role": "tree",
+		"climate": "lush",
+		"species": "Walking Palm",
+		"height": 13.47,
+		"span": 6.87
+	},
+	{
+		"id": "quindio-wax-palm",
+		"role": "tree",
+		"climate": "lush",
+		"species": "Quindío Wax Palm",
+		"height": 18.65,
+		"span": 5.74
+	},
+	{
+		"id": "banana",
+		"role": "tree",
+		"climate": "lush",
+		"species": "Banana",
+		"height": 5,
+		"span": 7.86
+	},
+	{
+		"id": "african-baobab",
+		"role": "tree",
+		"climate": "dry",
+		"species": "African Baobab",
+		"height": 14.72,
+		"span": 12.98
+	},
+	{
+		"id": "dragons-blood-tree",
+		"role": "tree",
+		"climate": "dry",
+		"species": "Dragon's Blood Tree",
+		"height": 9.21,
+		"span": 11.37
+	},
+	{
+		"id": "flattop-acacia",
+		"role": "tree",
+		"climate": "dry",
+		"species": "Flat-top Acacia",
+		"height": 9.47,
+		"span": 15.6
+	},
+	{
+		"id": "joshua-tree",
+		"role": "tree",
+		"climate": "dry",
+		"species": "Joshua Tree",
+		"height": 7.08,
+		"span": 8.43
+	},
+	{
+		"id": "quiver-tree",
+		"role": "tree",
+		"climate": "dry",
+		"species": "Quiver Tree",
+		"height": 7.21,
+		"span": 6.53
+	},
+	{
+		"id": "silk-floss-tree",
+		"role": "tree",
+		"climate": "dry",
+		"species": "Silk Floss Tree",
+		"height": 12.96,
+		"span": 16.14
+	},
+	{
+		"id": "saguaro",
+		"role": "tree",
+		"climate": "dry",
+		"species": "Saguaro",
+		"height": 7.98,
+		"span": 3.81
+	},
+	{
+		"id": "alluaudia-ascendens",
+		"role": "tree",
+		"climate": "dry",
+		"species": "Alluaudia ascendens",
+		"height": 9,
+		"span": 4.24
+	},
+	{
+		"id": "weeping-willow",
+		"role": "tree",
+		"climate": "mild",
+		"species": "Weeping Willow",
+		"height": 11.88,
+		"span": 11.01
+	},
+	{
+		"id": "jacaranda",
+		"role": "tree",
+		"climate": "mild",
+		"species": "Jacaranda",
+		"height": 10.98,
+		"span": 12.36
+	},
+	{
+		"id": "golden-trumpet-tree",
+		"role": "tree",
+		"climate": "mild",
+		"species": "Golden Trumpet Tree",
+		"height": 9.2,
+		"span": 8.64
+	},
+	{
+		"id": "giant-sequoia",
+		"role": "tree",
+		"climate": "mild",
+		"species": "Giant Sequoia",
+		"height": 27.47,
+		"span": 17.29
+	},
+	{
+		"id": "italian-cypress",
+		"role": "tree",
+		"climate": "mild",
+		"species": "Italian Cypress",
+		"height": 12.99,
+		"span": 4.58
+	},
+	{
+		"id": "rainbow-eucalyptus",
+		"role": "tree",
+		"climate": "mild",
+		"species": "Rainbow Eucalyptus",
+		"height": 18.56,
+		"span": 12.09
+	},
+	{
+		"id": "japanese-maple",
+		"role": "tree",
+		"climate": "mild",
+		"species": "Japanese Maple",
+		"height": 6.29,
+		"span": 7.45
+	},
+	{
+		"id": "tree-wisteria",
+		"role": "tree",
+		"climate": "mild",
+		"species": "Tree Wisteria",
+		"height": 8.77,
+		"span": 8.5
+	},
+	{
+		"id": "monkey-puzzle",
+		"role": "tree",
+		"climate": "cold",
+		"species": "Monkey Puzzle",
+		"height": 14.2,
+		"span": 11.09
+	},
+	{
+		"id": "blue-spruce",
+		"role": "tree",
+		"climate": "cold",
+		"species": "Blue Spruce",
+		"height": 14.22,
+		"span": 10.55
+	},
+	{
+		"id": "european-larch",
+		"role": "tree",
+		"climate": "cold",
+		"species": "European Larch",
+		"height": 14.13,
+		"span": 9.18
+	},
+	{
+		"id": "great-basin-bristlecone-pine",
+		"role": "tree",
+		"climate": "cold",
+		"species": "Great Basin Bristlecone Pine",
+		"height": 7.68,
+		"span": 6.81
+	},
+	{
+		"id": "scots-pine",
+		"role": "tree",
+		"climate": "cold",
+		"species": "Scots Pine",
+		"height": 14.52,
+		"span": 12.65
+	},
+	{
+		"id": "silver-birch",
+		"role": "tree",
+		"climate": "cold",
+		"species": "Silver Birch",
+		"height": 11.15,
+		"span": 6.17
+	},
+	{
+		"id": "bird-of-paradise",
+		"role": "herb",
+		"climate": "lush",
+		"species": "Bird of Paradise",
+		"height": 1.6,
+		"span": 2.35
+	},
+	{
+		"id": "elephant-ear",
+		"role": "herb",
+		"climate": "lush",
+		"species": "Elephant Ear",
+		"height": 1.7,
+		"span": 2.45
+	},
+	{
+		"id": "giant-arrowhead",
+		"role": "herb",
+		"climate": "lush",
+		"species": "Giant Arrowhead",
+		"height": 1.5,
+		"span": 1.88
+	},
+	{
+		"id": "century-plant",
+		"role": "herb",
+		"climate": "dry",
+		"species": "Century Plant",
+		"height": 1.4,
+		"span": 2.91
+	},
+	{
+		"id": "puya-clavaherculis",
+		"role": "herb",
+		"climate": "dry",
+		"species": "Puya clava-herculis",
+		"height": 2.1,
+		"span": 1.53
+	},
+	{
+		"id": "aloe-vera",
+		"role": "herb",
+		"climate": "dry",
+		"species": "Aloe Vera",
+		"height": 0.9,
+		"span": 1.06
+	},
+	{
+		"id": "golden-spindles",
+		"role": "herb",
+		"climate": "mild",
+		"species": "Golden Spindles",
+		"height": 1,
+		"span": 1.41
+	},
+	{
+		"id": "fly-agaric",
+		"role": "herb",
+		"climate": "mild",
+		"species": "Fly Agaric",
+		"height": 1.47,
+		"span": 2.27
+	},
+	{
+		"id": "giant-bromeliad",
+		"role": "herb",
+		"climate": "mild",
+		"species": "Giant Bromeliad",
+		"height": 1.5,
+		"span": 1.27
+	},
+	{
+		"id": "common-morel",
+		"role": "herb",
+		"climate": "cold",
+		"species": "Common Morel",
+		"height": 1.1,
+		"span": 1.03
+	},
+	{
+		"id": "common-puffball",
+		"role": "herb",
+		"climate": "cold",
+		"species": "Common Puffball",
+		"height": 0.8,
+		"span": 1.56
+	},
+	{
+		"id": "amethyst-deceiver",
+		"role": "herb",
+		"climate": "cold",
+		"species": "Amethyst Deceiver",
+		"height": 0.88,
+		"span": 1.78
+	},
+	{
+		"id": "granite-boulder",
+		"role": "rock",
+		"climate": "any",
+		"species": "Granite Boulder",
+		"height": 2.2,
+		"span": 3.07
+	},
+	{
+		"id": "columnar-basalt",
+		"role": "rock",
+		"climate": "any",
+		"species": "Columnar Basalt",
+		"height": 2.99,
+		"span": 1.69
+	},
+	{
+		"id": "slate-slab",
+		"role": "rock",
+		"climate": "any",
+		"species": "Slate Slab",
+		"height": 1.59,
+		"span": 7.2
+	},
+	{
+		"id": "river-basalt",
+		"role": "rock",
+		"climate": "any",
+		"species": "River Basalt",
+		"height": 1,
+		"span": 1.86
+	},
+	{
+		"id": "limestone-outcrop",
+		"role": "rock",
+		"climate": "any",
+		"species": "Limestone Outcrop",
+		"height": 2.4,
+		"span": 2.96
+	},
+	{
+		"id": "red-sandstone",
+		"role": "rock",
+		"climate": "any",
+		"species": "Red Sandstone",
+		"height": 2.4,
+		"span": 4.28
+	}
+]

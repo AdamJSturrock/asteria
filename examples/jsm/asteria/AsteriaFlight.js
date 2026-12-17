@@ -8,6 +8,7 @@ import { createSky } from './AsteriaSky.js';
 import { createTerrain } from './AsteriaTerrain.js';
 import { createWater } from './AsteriaWater.js';
 import { createFlora } from './AsteriaFlora.js';
+import { createScatter } from './AsteriaScatter.js';
 import { createShip } from './AsteriaShip.js';
 import { createPilot } from './AsteriaPilot.js';
 import { createDrive } from './AsteriaDrive.js';
@@ -83,6 +84,22 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	const fill = new THREE.HemisphereLight( 0xfffafa, 0x887463, 1.45 );
 	const dayTint = fill.color.clone();
 	const nightTint = new THREE.Color( 0x849bce );
+	// The same starlight colours this planet from orbit. Air takes out the
+	// blue first, and a low sun shines through far more of it.
+	const starlight = key.color.clone();
+	if ( body.irradiance ) starlight.multiply( body.irradiance );
+	starlight.multiplyScalar( 1 / Math.max( starlight.r, starlight.g, starlight.b ) );
+	const haze = ( planet.atmosphere ?? 0 ) / 0.58;
+	function redden( color, elevation ) {
+
+		const path = haze * ( 1 / ( Math.max( 0, elevation ) + 0.075 ) - 1 / 1.075 );
+		color.copy( starlight );
+		color.r *= Math.exp( - 0.026 * path );
+		color.g *= Math.exp( - 0.073 * path );
+		color.b *= Math.exp( - 0.165 * path );
+
+	}
+
 	key.position.copy( sun ).multiplyScalar( 100 );
 	scene.add( fill, key );
 	key.castShadow = true;
@@ -121,6 +138,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	}
 
 	const flora = solid ? createFlora( options ) : null;
+	const scatter = solid ? createScatter( options ) : null;
 	const outpost = solid ? createOutpost( options ) : null;
 	const { ship, jets } = rig;
 	// Ground layers use transparent materials during the terrain crossfade.
@@ -207,10 +225,23 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	}
 
 
+	// The ground keeps turning with the planet. Read its spin, its place in
+	// orbit and its starlight from the host every frame, so the sky, the sun
+	// and the shadows below are the ones a pilot sees from space.
+	function turn() {
+
+		inverseNorth.copy( body.mesh.quaternion ).multiply( inv );
+		north.copy( inverseNorth ).invert();
+		centre.copy( body.worldCenter );
+		sun.copy( body.localLight.value ).applyQuaternion( globe.quaternion ).normalize();
+
+	}
+
 	// Convert this tangent frame back into the host scene before drawing the
 	// sky behind it. Only one copy of the planet may contribute to the limb.
 	function align() {
 
+		turn();
 		orbitCamera.position.copy( camera.position ).sub( globe.position ).multiplyScalar( body.worldSize / radius ).applyQuaternion( inverseNorth ).add( centre );
 		orbitCamera.quaternion.copy( inverseNorth ).multiply( camera.quaternion );
 		orbitCamera.fov = camera.fov;
@@ -283,12 +314,16 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		sky.update( x, z, altitude, time );
 		key.shadow.autoUpdate = altitude < 430 && elevation > - 0.015;
-		fill.color.copy( nightTint ).lerp( dayTint, daylight );
-		fill.intensity = lerp( 0.12, 1.45, daylight );
+		// The open sky dims well before sunset, while its last light lingers.
+		const skylight = lerp( daylight, smoothstep( elevation, - 0.16, 0.34 ), Math.min( 1, haze ) );
+		fill.color.copy( nightTint ).lerp( dayTint, skylight );
+		fill.intensity = lerp( 0.52, 1.45, skylight );
+		redden( key.color, elevation );
 		key.target.position.set( x, ground( x, z ), z );
 		key.position.copy( key.target.position ).addScaledVector( sun, 220 );
 		key.intensity = smoothstep( elevation, - 0.015, 0.045 ) * ( scene.fog.density > 0.00019 ? 0.44 : 2.2 );
 		const cover = 1 - smoothstep( altitude, 17000, 88000 );
+		terrain?.survey( craft.position.x, craft.position.z, height, dt, landed );
 		globe.visible = ! solid || altitude > 2000;
 		globe.scale.setScalar( radius - ( solid ? 2300 * cover : 0 ) );
 		body.localEye.value.subVectors( camera.position, globe.position ).applyQuaternion( inv ).divideScalar( radius );
@@ -300,6 +335,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 			reef?.update( x, z, cameraDepth, time, craft.position );
 			shoals?.update( x, z, cameraDepth, time, craft.position );
 			flora.update( x, z, height, time );
+			scatter.update( x, z, height, time );
 			outpost.update( x, z, height, time );
 
 		}
@@ -323,7 +359,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	function dispose() {
 
-		for ( const layer of [ terrain, water, reef, shoals, flora, outpost, sky ] ) layer?.dispose();
+		for ( const layer of [ terrain, water, reef, shoals, flora, scatter, outpost, sky ] ) layer?.dispose();
 		key.shadow.dispose();
 		shadowMap.dispose();
 		shadow.material.dispose();
@@ -334,7 +370,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	return { align, background, observe, inverseNorth, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
+	return { align, background, observe, inverseNorth, sun, spin: body.spin, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
 
 }
 
@@ -482,6 +518,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const chase = new THREE.Vector3();
 	let world, mode = 'idle', time = 0, phase = 0, heat = 0, thrust = 0, weather = 'auto';
 	let yaw = 0, pitch = 0, bank = 0, transition = 0, duration = 0;
+	let dayMode = 0;
 	let speed = 0, height = 0, cockpit = false, jump = false, wheel = 0, touchLift = 0;
 	let homeSite = false, lift = false, startHeight = 0, startYaw = 0, startPitch = 0;
 	let exposure, shadows, rig;
@@ -699,6 +736,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		const entry = mode === 'entry', walk = mode === 'walk', flight = mode === 'flight', parked = mode === 'landed';
 		element( 'flight-weather' ).hidden = ! world.planet.atmosphere || ! world.wet && world.planet.surface !== 'cloud';
 		element( 'takeoff' ).hidden = ! parked;
+		element( 'flight-day' ).hidden = ! parked && ! walk && ! flight;
 		element( 'disembark' ).hidden = ! parked;
 		element( 'board' ).hidden = ! walk;
 		element( 'orbit' ).hidden = mode === 'ascent';
@@ -863,6 +901,23 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		weather = weather === 'auto' ? 'storm' : weather === 'storm' ? 'clear' : 'auto';
 		world.sky.setWeather( weather );
 		element( 'flight-weather' ).textContent = 'Weather · ' + weather[ 0 ].toUpperCase() + weather.slice( 1 );
+
+	}
+
+	// The surface shares the orbital clock. One minute on the ground is an
+	// hour of the planet's own day, so a slow world keeps its long noon.
+	const dayModes = [ 'Auto', 'Fast', 'Paused' ];
+	element( 'flight-day' ).onclick = () => {
+
+		dayMode = ( dayMode + 1 ) % dayModes.length;
+		element( 'flight-day' ).textContent = 'Day · ' + dayModes[ dayMode ];
+
+	};
+
+	function dayRate( still ) {
+
+		if ( ! world || dayMode === 2 || still && dayMode === 0 ) return 0;
+		return dayMode === 1 ? Math.abs( world.spin ) / 48 : 1 / 1440;
 
 	}
 
@@ -1369,7 +1424,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		document.body.classList.add( 'piloting' );
 		hud.dataset.mode = 'space';
 		hud.classList.toggle( 'cockpit', cockpit );
-		for ( const key of [ 'takeoff', 'disembark', 'board', 'manual', 'touchdown', 'flight-weather', 'flight-map', 'flight-heat' ] ) element( key ).hidden = true;
+		for ( const key of [ 'takeoff', 'disembark', 'board', 'manual', 'touchdown', 'flight-weather', 'flight-day', 'flight-map', 'flight-heat' ] ) element( key ).hidden = true;
 		for ( const key of [ 'flight-lift', 'flight-camera', 'orbit', 'cruise', 'flight-look' ] ) element( key ).hidden = false;
 		element( 'height-label' ).textContent = 'Distance';
 		element( 'orbit' ).textContent = 'Exit flight';
@@ -1706,9 +1761,19 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, update, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get surfaceObserver() {
+	return { launch, update, dayRate, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get surfaceObserver() {
 
 		return world ? world.observe( position, yaw, height ) : null;
+
+	}, get site() {
+
+		// For regression tests and captures. The pilot may be moved through it.
+		return world ? { position, velocity, terrain: world.terrain, sun: world.sun, sea: world.sea, aim( heading, tilt ) {
+
+			yaw = heading;
+			pitch = tilt;
+
+		} } : null;
 
 	}, get cockpit() {
 

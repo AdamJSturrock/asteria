@@ -1,0 +1,615 @@
+// Where water runs on one square of a planet. Pure functions on typed arrays,
+// with no Three.js dependency, so the whole survey can be tested on the CPU.
+//
+// Original implementation of published methods: depressions are filled by
+// priority flood (Barnes et al. 2014), then valleys are cut with the implicit
+// stream-power step (Braun and Willett 2013). Every function is a generator,
+// so the caller can spread one survey over as many frames as it needs.
+
+const clamp = ( v, a, b ) => Math.max( a, Math.min( b, v ) );
+const smooth = ( v, a, b ) => {
+
+	const t = clamp( ( v - a ) / ( b - a ), 0, 1 );
+	return t * t * ( 3 - 2 * t );
+
+};
+
+export function finish( survey ) {
+
+	let step;
+	do step = survey.next(); while ( ! step.done );
+	return step.value;
+
+}
+
+// Water keeps a fall of a centimetre a cell, even over a filled basin.
+const FALL = 0.01;
+// Upstream area, in square kilometres, that keeps a channel wet all year.
+export const SPRING = 0.85;
+// Banks ease into the surrounding land over this many metres.
+const REACH = 92;
+// Room for the network on the GPU. The smallest headwaters go first.
+export const MAX_NODES = 16384, MAX_LINKS = 1 << 18;
+
+// Full width in metres. Wider than nature at the small end, so a brook is
+// still legible from the air, and close to bankfull width for a large river.
+export const widthOf = area => 5.2 * Math.max( area, SPRING ) ** 0.46;
+export const depthOf = width => 0.5 + 0.052 * width;
+
+// Cells leave the queue in order of filled height. Each one drains to the
+// lowest neighbour already visited, so every receiver precedes its sources.
+function* flood( grid, heights, filled, receiver, order ) {
+
+	const { n, outlet } = grid;
+	const total = n * n;
+	const done = new Uint8Array( total );
+	const keys = new Float32Array( total + 1 ), heap = new Int32Array( total + 1 );
+	let size = 0;
+
+	function push( i, key ) {
+
+		let at = ++ size;
+		while ( at > 1 ) {
+
+			const up = at >> 1;
+			if ( keys[ up ] <= key ) break;
+			keys[ at ] = keys[ up ];
+			heap[ at ] = heap[ up ];
+			at = up;
+
+		}
+
+		keys[ at ] = key;
+		heap[ at ] = i;
+
+	}
+
+	function pop() {
+
+		const top = heap[ 1 ], key = keys[ size ], last = heap[ size -- ];
+		let at = 1;
+		for ( let next = 2; next <= size; next = at * 2 ) {
+
+			if ( next < size && keys[ next + 1 ] < keys[ next ] ) next ++;
+			if ( keys[ next ] >= key ) break;
+			keys[ at ] = keys[ next ];
+			heap[ at ] = heap[ next ];
+			at = next;
+
+		}
+
+		keys[ at ] = key;
+		heap[ at ] = last;
+		return top;
+
+	}
+
+	for ( let i = 0; i < total; i ++ ) {
+
+		receiver[ i ] = - 1;
+		if ( ! outlet[ i ] ) continue;
+		filled[ i ] = heights[ i ];
+		done[ i ] = 1;
+		push( i, heights[ i ] );
+
+	}
+
+	let count = 0;
+	while ( size > 0 ) {
+
+		if ( ( count & 8191 ) === 8191 ) yield;
+		const i = pop();
+		order[ count ++ ] = i;
+		const x = i % n, y = ( i - x ) / n;
+		let steepest = 0;
+		for ( let dy = - 1; dy <= 1; dy ++ ) {
+
+			for ( let dx = - 1; dx <= 1; dx ++ ) {
+
+				if ( ! dx && ! dy ) continue;
+				const u = x + dx, v = y + dy;
+				if ( u < 0 || v < 0 || u >= n || v >= n ) continue;
+				const j = v * n + u;
+				if ( ! done[ j ] ) {
+
+					done[ j ] = 1;
+					receiver[ j ] = i;
+					filled[ j ] = Math.max( heights[ j ], filled[ i ] + FALL );
+					push( j, filled[ j ] );
+
+				} else if ( ! outlet[ i ] ) {
+
+					const slope = ( filled[ i ] - filled[ j ] ) * ( dx && dy ? Math.SQRT1_2 : 1 );
+					if ( slope > steepest ) {
+
+						steepest = slope;
+						receiver[ i ] = j;
+
+					}
+
+				}
+
+			}
+
+		}
+
+	}
+
+	return count;
+
+}
+
+function accumulate( grid, receiver, order, area ) {
+
+	area.fill( ( grid.spacing / 1000 ) ** 2 );
+	for ( let k = order.length - 1; k >= 0; k -- ) {
+
+		const i = order[ k ];
+		if ( receiver[ i ] >= 0 ) area[ receiver[ i ] ] += area[ i ];
+
+	}
+
+}
+
+function hash( i, j, seed ) {
+
+	let h = Math.imul( i, 374761393 ) ^ Math.imul( j, 668265263 ) ^ seed;
+	h = Math.imul( h ^ h >>> 13, 1274126177 );
+	return ( ( h ^ h >>> 16 ) >>> 0 ) / 4294967296;
+
+}
+
+// Gradient noise, in -1..1. Water needs slopes without a preferred axis.
+function noise( x, y, seed ) {
+
+	const i = Math.floor( x ), j = Math.floor( y );
+	const u = x - i, v = y - j;
+	const corner = ( a, b ) => {
+
+		const turn = hash( i + a, j + b, seed ) * Math.PI * 2;
+		return Math.cos( turn ) * ( u - a ) + Math.sin( turn ) * ( v - b );
+
+	};
+
+	const s = u * u * u * ( u * ( u * 6 - 15 ) + 10 ), t = v * v * v * ( v * ( v * 6 - 15 ) + 10 );
+	const top = corner( 0, 0 ) * ( 1 - s ) + corner( 1, 0 ) * s;
+	return 1.5 * ( top * ( 1 - t ) + ( corner( 0, 1 ) * ( 1 - s ) + corner( 1, 1 ) * s ) * t );
+
+}
+
+const rimOf = ( i, n ) => {
+
+	const x = i % n, y = ( i - x ) / n;
+	return Math.min( x, y, n - 1 - x, n - 1 - y );
+
+};
+
+// Running means along rows, then columns. Three passes approach a Gaussian.
+function* blur( values, n, radius ) {
+
+	const line = new Float32Array( n );
+	for ( let pass = 0; pass < 3; pass ++ ) {
+
+		for ( const [ step, stride ] of [ [ 1, n ], [ n, 1 ] ] ) {
+
+			for ( let k = 0; k < n; k ++ ) {
+
+				const start = k * stride;
+				let sum = 0;
+				for ( let i = 0; i < n; i ++ ) line[ i ] = values[ start + i * step ];
+				for ( let i = - radius; i <= radius; i ++ ) sum += line[ clamp( i, 0, n - 1 ) ];
+				for ( let i = 0; i < n; i ++ ) {
+
+					values[ start + i * step ] = sum / ( 2 * radius + 1 );
+					sum += line[ Math.min( n - 1, i + radius + 1 ) ] - line[ Math.max( 0, i - radius ) ];
+
+				}
+
+			}
+
+			yield;
+
+		}
+
+	}
+
+}
+
+// Let rivers work on a landscape while it rises towards its first height.
+function* evolve( grid, ground, rise, passes, guard, work ) {
+
+	const { n, spacing, outlet } = grid;
+	const total = n * n;
+	const { filled, area, receiver, order } = work;
+	for ( let pass = 0; pass < passes; pass ++ ) {
+
+		const count = yield* flood( grid, ground, filled, receiver, order );
+		accumulate( grid, receiver, order, area );
+		yield;
+		for ( let k = 0; k < count; k ++ ) {
+
+			const i = order[ k ];
+			if ( outlet[ i ] ) continue;
+			const down = receiver[ i ];
+			const step = Math.abs( i - down ) === 1 || Math.abs( i - down ) === n ? spacing : spacing * Math.SQRT2;
+			const power = 92 * area[ i ] ** 0.48 / step;
+			// Silt settles in closed basins, leaving a level valley floor.
+			const h = filled[ i ] + rise[ i ] * ( guard && guard[ i ] > 0 ? 0 : 1 );
+			ground[ i ] = Math.max( ( h + power * ground[ down ] ) / ( 1 + power ), ground[ down ] + FALL, 1 );
+
+		}
+
+		yield;
+		// Loose slopes slide once they are steeper than about 38 degrees,
+		// and creep gently below that, which rounds off the divides.
+		const talus = 0.78 * spacing;
+		for ( let j = 1; j < n - 1; j ++ ) {
+
+			for ( let i = j * n + 1; i < j * n + n - 1; i ++ ) {
+
+				if ( outlet[ i ] ) continue;
+				const h = ground[ i ];
+				const a = ground[ i - 1 ], b = ground[ i + 1 ], c = ground[ i - n ], d = ground[ i + n ];
+				const low = Math.min( a, b, c, d );
+				const creep = ( ( a + b + c + d ) / 4 - h ) * 0.11;
+				filled[ i ] = Math.max( 1, Math.min( h + creep, low + talus * 1.15 ) );
+
+			}
+
+		}
+
+		for ( let i = 0; i < total; i ++ ) if ( ! outlet[ i ] ) ground[ i ] = filled[ i ];
+		yield;
+
+	}
+
+}
+
+/**
+ * Wear valleys into a square of land and trace its rivers.
+ *
+ * heights: metres above the sea at the centre of each cell, row by row.
+ * guard: optional 0..1 per cell. 1 keeps the ground exactly as it was.
+ * Returns the new ground for each cell and the river network.
+ */
+export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1 } ) {
+
+	const total = n * n;
+	const outlet = new Uint8Array( total );
+	const base = Float32Array.from( heights, h => Math.max( 0, h ) );
+	yield* blur( base, n, 4 );
+
+	// The planet's own hills are kept above half a kilometre across. Finer
+	// slopes start as plain noise and take their shape from running water.
+	const ground = new Float32Array( total );
+	const rise = new Float32Array( total );
+	for ( let i = 0; i < total; i ++ ) {
+
+		const x = i % n, y = ( i - x ) / n;
+		const protect = guard ? guard[ i ] : 0;
+		outlet[ i ] = heights[ i ] <= 0 || rimOf( i, n ) === 0 ? 1 : 0;
+		let rough = 0;
+		for ( let o = 0, scale = 46, gain = 1; o < 4; o ++, scale /= 2.1, gain *= 0.52 ) rough += gain * noise( x / scale, y / scale, seed + o * 7919 );
+		const relief = 26 + 0.24 * Math.min( base[ i ], 700 );
+		const h = base[ i ] + rough * relief;
+		// Water goes around protected ground instead of through it.
+		ground[ i ] = outlet[ i ] ? heights[ i ] : Math.max( 1, h + 180 * protect );
+		rise[ i ] = 0.034 * relief * ( 1 + 0.7 * rough );
+		if ( ( i & 32767 ) === 32767 ) yield;
+
+	}
+
+	// Settle the main valleys on every second cell, where a pass costs a
+	// quarter as much, then let the side valleys find them at full detail.
+	const half = n >> 1, quarter = half * half;
+	const coarse = { n: half, spacing: spacing * 2, outlet: new Uint8Array( quarter ) };
+	const low = new Float32Array( quarter ), lift = new Float32Array( quarter );
+	const shield = guard ? new Float32Array( quarter ) : null;
+	for ( let j = 0; j < half; j ++ ) {
+
+		for ( let i = 0; i < half; i ++ ) {
+
+			const k = j * half + i, a = 2 * ( j * n + i ), b = a + n;
+			low[ k ] = ( ground[ a ] + ground[ a + 1 ] + ground[ b ] + ground[ b + 1 ] ) / 4;
+			lift[ k ] = 2.2 * rise[ a ];
+			if ( shield ) shield[ k ] = Math.max( guard[ a ], guard[ a + 1 ], guard[ b ], guard[ b + 1 ] );
+			const sea = outlet[ a ] + outlet[ a + 1 ] + outlet[ b ] + outlet[ b + 1 ];
+			coarse.outlet[ k ] = sea > 1 || rimOf( k, half ) === 0 ? 1 : 0;
+
+		}
+
+	}
+
+	yield;
+	const work = size => ( { filled: new Float32Array( size ), area: new Float32Array( size ), receiver: new Int32Array( size ), order: new Int32Array( size ) } );
+	const before = low.slice();
+	yield* evolve( coarse, low, lift, 14, shield, work( quarter ) );
+	for ( let k = 0; k < quarter; k ++ ) low[ k ] -= before[ k ];
+	for ( let i = 0; i < total; i ++ ) {
+
+		if ( outlet[ i ] ) continue;
+		const x = i % n, y = ( i - x ) / n;
+		ground[ i ] = Math.max( 1, ground[ i ] + sampleGrid( low, half, ( x - 0.5 ) / 2, ( y - 0.5 ) / 2 ) );
+
+	}
+
+	yield;
+	const fine = work( total );
+	const grid = { n, spacing, outlet };
+	yield* evolve( grid, ground, rise, 5, guard, fine );
+	// One more pass settles the channels on the finished ground.
+	yield* flood( grid, ground, fine.filled, fine.receiver, fine.order );
+	accumulate( grid, fine.receiver, fine.order, fine.area );
+
+	// Return to the untouched planet around the rim and on protected ground.
+	const blend = new Float32Array( total ), surface = new Float32Array( total );
+	for ( let i = 0; i < total; i ++ ) {
+
+		const worn = outlet[ i ] ? 0 : smooth( rimOf( i, n ), 1, 34 ) * ( 1 - ( guard ? guard[ i ] : 0 ) );
+		blend[ i ] = worn;
+		surface[ i ] = heights[ i ] + ( Math.max( 1, fine.filled[ i ] ) - heights[ i ] ) * worn;
+
+	}
+
+	// Bare rock wherever the finished slopes are steep. Keep it on the grid
+	// so crags fade in smoothly instead of starting at the edge of a cell.
+	const rock = new Float32Array( total );
+	for ( let j = 1; j < n - 1; j ++ ) {
+
+		for ( let i = j * n + 1; i < j * n + n - 1; i ++ ) {
+
+			const dx = surface[ i + 1 ] - surface[ i - 1 ], dy = surface[ i + n ] - surface[ i - n ];
+			rock[ i ] = blend[ i ] * smooth( Math.sqrt( dx * dx + dy * dy ) / ( 2 * spacing ), 0.3, 0.85 );
+
+		}
+
+	}
+
+	yield;
+	const survey = { n, spacing, heights: Float32Array.from( heights ), surface, blend, rock, rivers: null };
+	survey.rivers = yield* traceRivers( survey, outlet, fine, guard, seed );
+	return survey;
+
+}
+
+// Quadratic B-spline. The eye reads the creases of bilinear ground as facets.
+export function sampleGrid( values, n, x, y ) {
+
+	const i = clamp( Math.round( x ), 1, n - 2 ), j = clamp( Math.round( y ), 1, n - 2 );
+	const u = clamp( x - i, - 0.5, 0.5 ), v = clamp( y - j, - 0.5, 0.5 );
+	const a = 0.5 * ( 0.5 - u ) ** 2, b = 0.75 - u * u, c = 0.5 * ( 0.5 + u ) ** 2;
+	const k = j * n + i;
+	const top = a * values[ k - n - 1 ] + b * values[ k - n ] + c * values[ k - n + 1 ];
+	const mid = a * values[ k - 1 ] + b * values[ k ] + c * values[ k + 1 ];
+	const low = a * values[ k + n - 1 ] + b * values[ k + n ] + c * values[ k + n + 1 ];
+	return top * 0.5 * ( 0.5 - v ) ** 2 + mid * ( 0.75 - v * v ) + low * 0.5 * ( 0.5 + v ) ** 2;
+
+}
+
+// Each wet cell owns one link to the cell it drains into. Positions are in
+// cells, levels in metres above the sea.
+function* traceRivers( { n, spacing, heights, surface }, outlet, { receiver, order, area }, guard, seed ) {
+
+	const total = n * n;
+	const node = new Int32Array( total ).fill( - 1 );
+	const cells = [];
+	for ( let k = 0; k < total && cells.length < MAX_NODES - 1; k ++ ) {
+
+		const i = order[ k ];
+		if ( outlet[ i ] || area[ i ] < SPRING || rimOf( i, n ) < 34 || guard && guard[ i ] > 0.02 ) continue;
+		const down = receiver[ i ];
+		if ( node[ down ] < 0 ) {
+
+			// A river ends in the sea or where it leaves the survey.
+			if ( guard && guard[ down ] > 0.02 || heights[ down ] > 0 && rimOf( down, n ) >= 34 ) continue;
+			node[ down ] = cells.length;
+			cells.push( down );
+
+		}
+
+		node[ i ] = cells.length;
+		cells.push( i );
+
+	}
+
+	yield;
+	const count = cells.length;
+	const px = new Float32Array( count ), py = new Float32Array( count );
+	const level = new Float32Array( count ), width = new Float32Array( count );
+	const next = new Int32Array( count ).fill( - 1 ), trunk = new Int32Array( count ).fill( - 1 );
+	for ( let k = 0; k < count; k ++ ) {
+
+		const i = cells[ k ], x = i % n, y = ( i - x ) / n;
+		const sea = heights[ i ] <= 0, end = sea || rimOf( i, n ) < 34;
+		px[ k ] = x + ( hash( x, y, seed ) - 0.5 ) * ( sea ? 0 : 0.78 );
+		py[ k ] = y + ( hash( x, y, seed ^ 0x5bd1e995 ) - 0.5 ) * ( sea ? 0 : 0.78 );
+		width[ k ] = widthOf( area[ i ] );
+		if ( end ) continue;
+		const j = next[ k ] = node[ receiver[ i ] ];
+		if ( trunk[ j ] < 0 || area[ i ] > area[ cells[ trunk[ j ] ] ] ) trunk[ j ] = k;
+
+	}
+
+	// Round off the compass directions of the grid. Every link shares its
+	// two ends, so tributaries stay joined while the bends relax.
+	for ( let pass = 0; pass < 5; pass ++ ) {
+
+		for ( let k = 0; k < count; k ++ ) {
+
+			const a = trunk[ k ], b = next[ k ];
+			if ( a < 0 || b < 0 ) continue;
+			px[ k ] += 0.42 * ( ( px[ a ] + px[ b ] ) / 2 - px[ k ] );
+			py[ k ] += 0.42 * ( ( py[ a ] + py[ b ] ) / 2 - py[ k ] );
+
+		}
+
+	}
+
+	yield;
+	// Nodes were listed from the mouth upwards. Levels can only rise.
+	for ( let k = 0; k < count; k ++ ) {
+
+		const land = sampleGrid( surface, n, px[ k ], py[ k ] ) - 0.7 - 0.6 * depthOf( width[ k ] );
+		const j = next[ k ];
+		level[ k ] = j < 0 ? heights[ cells[ k ] ] <= 0 ? 0 : land : Math.max( level[ j ] + 0.02, land );
+
+	}
+
+	// A cell lists every link whose banks can reach it.
+	const starts = new Int32Array( total + 1 );
+	const bounds = new Int32Array( count * 4 );
+	const bend = new Float32Array( count * 2 );
+	for ( let k = 0; k < count; k ++ ) {
+
+		const j = next[ k ];
+		if ( j < 0 ) continue;
+		// Pull the middle of the link along the tangents at both ends.
+		const a = trunk[ k ] < 0 ? k : trunk[ k ], b = next[ j ] < 0 ? j : next[ j ];
+		const tangent = trunk[ j ] === k ? 1 : 0.35;
+		bend[ k * 2 ] = ( px[ k ] + px[ j ] ) / 2 + ( ( px[ j ] - px[ a ] ) - ( px[ b ] - px[ k ] ) * tangent ) / 16;
+		bend[ k * 2 + 1 ] = ( py[ k ] + py[ j ] ) / 2 + ( ( py[ j ] - py[ a ] ) - ( py[ b ] - py[ k ] ) * tangent ) / 16;
+		const r = ( Math.max( width[ k ], width[ j ] ) / 2 + REACH ) / spacing;
+		const x0 = Math.min( px[ k ], px[ j ], bend[ k * 2 ] ) - r, x1 = Math.max( px[ k ], px[ j ], bend[ k * 2 ] ) + r;
+		const y0 = Math.min( py[ k ], py[ j ], bend[ k * 2 + 1 ] ) - r, y1 = Math.max( py[ k ], py[ j ], bend[ k * 2 + 1 ] ) + r;
+		const box = [ Math.round( x0 ), Math.round( x1 ), Math.round( y0 ), Math.round( y1 ) ].map( v => clamp( v, 0, n - 1 ) );
+		bounds.set( box, k * 4 );
+		for ( let y = box[ 2 ]; y <= box[ 3 ]; y ++ ) for ( let x = box[ 0 ]; x <= box[ 1 ]; x ++ ) starts[ y * n + x + 1 ] ++;
+
+	}
+
+	for ( let i = 0; i < total; i ++ ) starts[ i + 1 ] += starts[ i ];
+	yield;
+	const links = new Int32Array( starts[ total ] ), cursor = starts.slice( 0, total );
+	for ( let k = 0; k < count; k ++ ) {
+
+		if ( next[ k ] < 0 ) continue;
+		for ( let y = bounds[ k * 4 + 2 ]; y <= bounds[ k * 4 + 3 ]; y ++ ) {
+
+			for ( let x = bounds[ k * 4 ]; x <= bounds[ k * 4 + 1 ]; x ++ ) links[ cursor[ y * n + x ] ++ ] = k;
+
+		}
+
+	}
+
+	return { count, px, py, bend, level, width, next, trunk, starts, links };
+
+}
+
+// Points along one link, as a quadratic curve split into short chords.
+export const CHORDS = 5;
+export function chord( rivers, k, t, out ) {
+
+	const { px, py, bend, next } = rivers, j = next[ k ];
+	const a = ( 1 - t ) ** 2, b = 2 * t * ( 1 - t ), c = t * t;
+	// Pass through the middle point, instead of only leaning towards it.
+	const mx = 2 * bend[ k * 2 ] - ( px[ k ] + px[ j ] ) / 2, my = 2 * bend[ k * 2 + 1 ] - ( py[ k ] + py[ j ] ) / 2;
+	out.x = a * px[ k ] + b * mx + c * px[ j ];
+	out.y = a * py[ k ] + b * my + c * py[ j ];
+	return out;
+
+}
+
+const from = { x: 0, y: 0 }, to = { x: 0, y: 0 };
+
+// Distance in metres outside the water's edge of one link, with the level,
+// width and fall at the nearest point. Negative inside the channel.
+export function measure( survey, k, x, y, out ) {
+
+	const { rivers, spacing } = survey;
+	const { level, width, next } = rivers, j = next[ k ];
+	let best = Infinity, along = 0;
+	chord( rivers, k, 0, from );
+	for ( let s = 1; s <= CHORDS; s ++ ) {
+
+		chord( rivers, k, s / CHORDS, to );
+		const dx = to.x - from.x, dy = to.y - from.y;
+		const t = clamp( ( ( x - from.x ) * dx + ( y - from.y ) * dy ) / Math.max( 1e-9, dx * dx + dy * dy ), 0, 1 );
+		const u = x - from.x - dx * t, v = y - from.y - dy * t;
+		const d = u * u + v * v;
+		if ( d < best ) {
+
+			best = d;
+			along = ( s - 1 + t ) / CHORDS;
+
+		}
+
+		from.x = to.x;
+		from.y = to.y;
+
+	}
+
+	out.width = width[ k ] + ( width[ j ] - width[ k ] ) * along;
+	out.level = level[ k ] + ( level[ j ] - level[ k ] ) * along;
+	out.edge = Math.sqrt( best ) * spacing - out.width / 2;
+	return out;
+
+}
+
+const hit = { edge: 0, level: 0, width: 0 };
+
+// Apply one survey to a height of the original planet. X and Y are in cells.
+// The planet's finer relief rides on top, strongest on steep rock, so the
+// two grounds share every boulder where they meet at the rim.
+export function carve( survey, x, y, h, water = null ) {
+
+	const { n, spacing, heights, surface, blend, rock, rivers } = survey;
+	if ( water ) water.edge = Infinity;
+	if ( x < 1 || y < 1 || x > n - 2 || y > n - 2 ) return h;
+	if ( h <= 0 ) return h;
+	const cell = Math.round( y ) * n + Math.round( x );
+	const worn = sampleGrid( blend, n, x, y );
+	if ( worn <= 0 ) return h;
+	const detail = h - sampleGrid( heights, n, x, y );
+	let ground = sampleGrid( surface, n, x, y ) + detail * ( 1 - 0.92 * worn );
+	const steep = sampleGrid( rock, n, x, y );
+	if ( steep > 0.004 ) {
+
+		// Broken rock on the steeper faces, with sharp crests.
+		const u = x * spacing, v = y * spacing;
+		const a = noise( u / 71, v / 71, 91 ), b = noise( u / 27 + a, v / 27, 47 ), c = noise( u / 9, v / 9 + b, 13 );
+		ground += steep * ( 13 * ( 0.35 - Math.abs( a ) ) + 5.5 * ( 0.35 - Math.abs( b ) ) + 1.4 * c );
+
+	}
+
+	ground = Math.max( Math.min( h, 1 ), ground );
+	const first = rivers.starts[ cell ], last = rivers.starts[ cell + 1 ];
+	if ( first === last ) return ground;
+
+	// Raise hollows beside a river first, or its water would hang in the air.
+	let lift = - Infinity;
+	for ( let i = first; i < last; i ++ ) {
+
+		const { edge, level } = measure( survey, rivers.links[ i ], x, y, hit );
+		if ( edge < REACH ) lift = Math.max( lift, level + 0.3 - 0.14 * Math.max( 0, edge - 12 ) - 40 * Math.max( 0, edge / REACH ) ** 4 );
+
+	}
+
+	const dry = ground = Math.max( ground, lift );
+	for ( let i = first; i < last; i ++ ) {
+
+		const { edge, level, width } = measure( survey, rivers.links[ i ], x, y, hit );
+		if ( edge >= REACH ) continue;
+		let bed;
+		if ( edge < 0 ) {
+
+			// A rounded channel, deepest along the middle.
+			const across = 1 + 2 * edge / width;
+			// Inland the bed sits just under the surface, where a walker can
+			// wade. At the mouth it drops below the tide and the sea comes in.
+			bed = level - depthOf( width ) * ( 1 - across * across ) * ( 0.24 + 0.76 * ( 1 - smooth( level, 0.4, 1.8 ) ) );
+
+		} else bed = level + 0.16 * edge / ( 1 + 0.06 * edge );
+		ground = Math.min( ground, bed + ( dry - bed ) * smooth( edge, 1.5, 24 + 0.8 * width ) );
+		if ( water && edge < water.edge ) {
+
+			water.edge = edge;
+			water.level = level;
+			water.width = width;
+
+		}
+
+	}
+
+	return ground;
+
+}

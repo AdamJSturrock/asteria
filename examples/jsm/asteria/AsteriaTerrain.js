@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import * as TSL from 'three/tsl';
 import { applyDistantWater } from './AsteriaWater.js';
+import { applyRivers, createBasin } from './AsteriaRivers.js';
 
 // X and Z are tangent-plane metres. Keep one absolute height function for
 // contact, vegetation, shoreline depth and all levels of the terrain mesh.
@@ -196,7 +197,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
-	function elevation( x, z ) {
+	function original( x, z ) {
 
 		if ( natural ) return mappedElevation( x, z );
 
@@ -227,6 +228,37 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
+	// Rivers wear their valleys into that ground once a survey is ready.
+	// Every caller reads the worn height: mesh, hull, plants and walker.
+	const basin = wet ? createBasin( { planet, radius, seed, natural, axes, base: original, margin: landingMargin } ) : null;
+	const river = { edge: Infinity, level: 0, width: 0 };
+	let revision = 0, refresh = 0;
+
+	function elevation( x, z ) {
+
+		const h = original( x, z );
+		return basin ? basin.shape( x, z, h, river ) : h;
+
+	}
+
+	function survey( x, z, height, dt, parked ) {
+
+		if ( ! basin?.advance( x, z, height, dt, parked ) ) return;
+		revision ++;
+		// Nothing has been drawn yet, or the ground is close. Replace every
+		// ring at once. Otherwise spread the work over the next few frames.
+		refresh = height < 6000 && parked ? Infinity : 0;
+
+	}
+
+	// Metres outside the nearest river, negative in the water.
+	function riverAt( x, z ) {
+
+		elevation( x, z );
+		return river.edge;
+
+	}
+
 	function heightAt( x, z ) {
 
 		const r2 = x * x + z * z;
@@ -243,10 +275,12 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		if ( desert ) return 'Desert';
 		if ( ! wet ) return 'Rock';
 		if ( h < 0 ) return 'Ocean';
+		if ( river.edge < 2.5 ) return 'River';
 		if ( h < 3.6 ) return 'Beach';
 		if ( h > ( natural ? 3500 : 660 ) ) return 'Snow';
 		if ( h > ( natural ? 2100 : 285 ) ) return 'Rock';
-		return climate( x, z ) > 0.23 ? 'Forest' : 'Grassland';
+		// Trees follow the water across open country.
+		return river.edge < 46 || climate( x, z ) > 0.23 ? 'Forest' : 'Grassland';
 
 	}
 
@@ -331,6 +365,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	}
 
 	const water = wet ? applyDistantWater( material, radius, seed, clock ) : null;
+	if ( basin ) applyRivers( material, basin, radius, water, clock );
 	// Dissolve the tangent patch into the parent globe well before even
 	// the nearest snapped grid edge. Keep the footprint circular and smooth
 	// when a power-of-two level is added or retired during ascent.
@@ -341,13 +376,15 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	material.opacityNode = TSL.materialOpacity.mul( edge.mul( rim ).oneMinus() );
 	material.alphaTest = 0.0001;
 
-	const base = new THREE.Color( wet ? 0x879346 : icy ? 0xc6e5f3 : lava ? 0x403532 : planet.color || 0xa28470 );
-	const moss = new THREE.Color( wet ? 0x374e24 : icy ? 0x6ea6c6 : lava ? 0x251c24 : desert ? 0x964629 : 0x5f595a );
+	const { foliage } = planet;
+	const base = new THREE.Color( wet ? foliage?.meadow ?? 0x879346 : icy ? 0xc6e5f3 : lava ? 0x403532 : planet.color || 0xa28470 );
+	const moss = new THREE.Color( wet ? foliage?.shade ?? 0x374e24 : icy ? 0x6ea6c6 : lava ? 0x251c24 : desert ? 0x964629 : 0x5f595a );
 	const stone = new THREE.Color( wet ? 0x776d62 : icy ? 0x607c96 : lava ? 0x221b20 : desert ? 0x844529 : 0x655a51 );
 	const beach = new THREE.Color( 0xd6b984 ), ice = new THREE.Color( 0xf4f6fa );
 	const silt = new THREE.Color( 0x73918b ), basalt = new THREE.Color( 0x33464c );
 	const shade = new THREE.Color(), granite = new THREE.Color( 0x454550 );
 	const powder = new THREE.Color( 0xe1edfb );
+	const shingle = new THREE.Color( 0x7d766a ), lush = new THREE.Color( foliage?.lush ?? 0x3c5a22 );
 
 	const cells = 80, row = cells + 1, count = row * row;
 	// Subtract whole tile cycles before conversion to float32 to keep
@@ -378,11 +415,12 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		const samples = new Float32Array( count * 8 );
 		const projected = natural ? new Float32Array( count * 2 ) : null;
 		const weights = new Float32Array( count );
+		const banks = basin ? new Float32Array( count ) : null;
 		geometry.setIndex( new THREE.BufferAttribute( new Uint16Array( cells * cells * 6 ), 1 ) );
 		const mesh = new THREE.Mesh( geometry, material );
 		mesh.receiveShadow = true;
 		group.add( mesh );
-		return { mesh, samples, projected, weights, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
+		return { mesh, samples, projected, weights, banks, revision: 0, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
 
 	}
 
@@ -396,15 +434,25 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
+	let changed = false;
 	function updateLevel( level, x, z, step, inner ) {
 
 		const geometry = level.mesh.geometry;
 		const { position } = geometry.attributes;
 		const holeX = inner ? ( inner.x - x ) / step + cells / 4 : - cells;
 		const holeZ = inner ? ( inner.z - z ) / step + cells / 4 : - cells;
-		const moved = level.x !== x || level.z !== z || step !== level.step;
+		const worn = level.revision !== revision && refresh > 0;
+		const moved = worn || level.x !== x || level.z !== z || step !== level.step;
 		if ( ! moved && holeX === level.holeX && holeZ === level.holeZ ) return;
 		if ( moved ) {
+
+			if ( level.revision !== revision ) {
+
+				level.revision = revision;
+				refresh --;
+				changed = true;
+
+			}
 
 			const raw = level.samples;
 			let lift = 0;
@@ -417,6 +465,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 					const wx = x + ( i - cells / 2 ) * step;
 					const r2 = wx * wx + wz * wz;
 					const h = elevation( wx, wz );
+					if ( basin ) level.banks[ k ] = river.edge;
 					if ( wet && - h > lift ) lift = - h;
 					const y = h - r2 / ( radius + Math.sqrt( Math.max( 0, radius * radius - r2 ) ) );
 					raw[ k * 8 ] = y;
@@ -550,6 +599,15 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 			}
 
+			if ( basin && level.banks[ k ] < 110 && h > 0 ) {
+
+				// Damp meadows along the water, then washed stone at its edge.
+				const edge = level.banks[ k ];
+				shade.lerp( lush, 0.5 * ( 1 - smooth( edge, 10, 110 ) ) * ( 1 - smooth( h, 900, 2300 ) ) );
+				shade.lerp( shingle, 0.85 * ( 1 - smooth( edge + m * 1.6, 1, 5.5 ) ) );
+
+			}
+
 			raw[ n + 5 ] = shade.r;
 			raw[ n + 6 ] = shade.g;
 			raw[ n + 7 ] = shade.b;
@@ -641,6 +699,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		const clearance = Math.max( 0, altitude - Math.max( 0, elevation( x, z ) ) );
 		const first = Math.floor( Math.log2( Math.max( 1, clearance / 32 ) ) );
 		let step = 0.5 * 2 ** first;
+		refresh = Math.max( refresh, 1 );
+		changed = false;
 		let index = first, inner = null;
 		for ( let i = 0; i < first; i ++ ) if ( levels[ i ] ) levels[ i ].mesh.visible = false;
 		const far = Math.min( reach, Math.max( 110000, 6 * altitude ) );
@@ -660,6 +720,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 		} while ( step * 18 < far );
 
+		// A ring blends into the next one out, so both need the new ground.
+		if ( changed ) for ( const level of levels ) level?.weights.fill( - 1 );
+
 		for ( let i = first; i < index; i ++ ) {
 
 			morph( levels[ i ], i + 1 < index ? levels[ i + 1 ] : null, x, z, clearance );
@@ -677,9 +740,18 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		material.dispose();
 		tile.dispose();
 		water?.ripples.dispose();
+		basin?.dispose();
 
 	}
 
-	return { setFade, update, heightAt, biomeAt, landingMargin, water, dispose };
+	return { setFade, update, survey, heightAt, riverAt, biomeAt, landingMargin, water, dispose, get revision() {
+
+		return revision;
+
+	}, get rivers() {
+
+		return basin?.survey?.rivers ?? null;
+
+	} };
 
 }

@@ -486,6 +486,7 @@
 						<button id="cruise" aria-pressed="false">Cruise out</button>
 						<button id="submerge" aria-keyshortcuts="B" title="Dive or surface (B)">Dive</button>
 						<button id="flight-weather">Weather · Auto</button>
+						<button id="flight-day" title="Let the sun move, speed it up or hold it still">Day · Auto</button>
 						<button id="orbit">Return to orbit</button>
 					</div>
 				</div>
@@ -777,6 +778,7 @@
 			import { createPlanetScanner } from 'three/addons/asteria/AsteriaScanner.js';
 			import { createOrbitMap } from 'three/addons/asteria/AsteriaOrbitMap.js';
 			import { createFlight, canLand } from 'three/addons/asteria/AsteriaFlight.js';
+			import { foliageOf } from 'three/addons/asteria/AsteriaPlants.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
 			import {
 				context, highpModelViewMatrix, highpModelNormalViewMatrix,
@@ -5939,7 +5941,8 @@
 					const name = star.name + ' ' + String.fromCharCode( 98 + i );
 					planets.push( {
 						name, kind, radius, orbit, period, color, seed, rings,
-						surface, mass: planetMass, gravity: planetMass / radius ** 2, albedo, temperature, tilt, atmosphere, ringOpacity
+						surface, mass: planetMass, gravity: planetMass / radius ** 2, albedo, temperature, tilt, atmosphere, ringOpacity,
+						foliage: surface === 'earth' || surface === 'ocean' ? foliageOf( seed, star.temperature ) : null
 					} );
 					lastLarge = large;
 
@@ -6001,7 +6004,9 @@
 				const cap = clamp01( 0.89 + ( ( planet.temperature || 255 ) - 255 ) * 0.0013 );
 				const deepSea = rng() > 0.5 ? 0x062952 : 0x082543;
 				const shelf = rng() > 0.5 ? 0x22998c : 0x2d839e;
-				const plants = rng() > 0.5 ? 0x416b42 : 0x4c7453;
+				const grove = rng() > 0.5 ? 0x416b42 : 0x4c7453;
+				// The same leaf colour covers the continents and the trees.
+				const plants = planet.foliage?.orbit ?? grove;
 
 				function blend( a, b, amount ) {
 
@@ -7465,7 +7470,7 @@
 					const body = {
 						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
 						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296,
-						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns
+						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance
 					};
 					addMoons( group, body, starlight );
 					return body;
@@ -7845,6 +7850,27 @@
 					describePlanet();
 
 				}
+
+			}
+
+			// Keep the orbital clock running while the ship is on a planet. The
+			// host camera follows the planet, ready for the flight back out.
+			// A shared link stops the galaxy for its picture, but not the day on
+			// the ground. Only a fixed time or a reduced motion setting does.
+			const holdDay = query.has( 'time' ) || matchMedia( '(prefers-reduced-motion: reduce)' ).matches;
+			const planetShift = new THREE.Vector3();
+			function turnPlanet( dt ) {
+
+				const days = dt * expedition.dayRate( holdDay );
+				const body = planetary?.bodies[ planetary.selected ];
+				if ( days === 0 || ! body ) return;
+				planetShift.copy( body.worldCenter );
+				planetary.days = orbitalDays += days;
+				updateBodies();
+				planetShift.subVectors( body.worldCenter, planetShift );
+				camera.position.add( planetShift );
+				controls.target.add( planetShift );
+				planetary.focus.copy( body.mesh.position ).multiplyScalar( planetary.au );
 
 			}
 
@@ -8727,6 +8753,7 @@
 
 				}
 
+				turnPlanet( dt );
 				const piloting = expedition.active;
 				const inTransit = !! ( systemFlight || journey || approach || nucleusFlight );
 				const route = journey || ( systemFlight && ( systemFlight.distance > 1 || launchRequest ) ? systemFlight : null );
@@ -9894,7 +9921,12 @@
 							return planetary;
 
 						},
-						orbitalCamera,
+						orbitalCamera, scanWorlds,
+						get site() {
+
+							return expedition.site;
+
+						},
 						get planets() {
 
 							return planetary?.bodies;

@@ -1,0 +1,181 @@
+// Undergrowth and loose stone around the pilot, on every world with ground.
+import * as THREE from 'three/webgpu';
+import { positionGeometry, positionLocal, sin, smoothstep, uniform, vec3 } from 'three/tsl';
+import { hash } from './AsteriaCanopy.js';
+import { loadPlant, plantsOf, stonesOf, unpackPlant } from './AsteriaPlants.js';
+
+const tau = Math.PI * 2;
+
+export function createScatter( { scene, planet, seed, terrain } ) {
+
+	const wet = planet.surface === 'earth' || planet.surface === 'ocean';
+	const group = new THREE.Group();
+	group.name = 'Undergrowth and stones';
+	scene.add( group );
+	const observer = uniform( new THREE.Vector3() ), breeze = uniform( 0 );
+	const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), tip = new THREE.Euler();
+	const place = new THREE.Vector3(), scale = new THREE.Vector3(), color = new THREE.Color();
+	const ground = new THREE.Color( planet.color || 0xa09080 ).lerp( new THREE.Color( 0xffffff ), 0.45 );
+	let disposed = false;
+
+	// Stones thin out with distance, so their cells can be wider apart.
+	const layers = [ { step: 7.5, reach: 210, limit: 620, stone: true, salt: 31, models: [], ids: stonesOf( planet ) } ];
+	if ( wet && planet.foliage ) layers.push( { step: 3.4, reach: 88, limit: 460, stone: false, salt: 57, models: [], ids: plantsOf( planet ).herbs } );
+
+	function addModel( layer, buffer ) {
+
+		const meshes = unpackPlant( buffer, layer.stone ? null : planet.foliage ).map( ( { geometry, map, leaf } ) => {
+
+			const material = new THREE.MeshLambertNodeMaterial( { map, vertexColors: true, side: layer.stone ? THREE.FrontSide : THREE.DoubleSide, alphaTest: leaf && map.image.width > 1 ? 0.31 : 0 } );
+			const height = positionGeometry.y.max( 0 );
+			// Sink into the ground at the edge of the layer instead of popping.
+			const sunk = smoothstep( layer.reach * 0.72, layer.reach * 0.97, positionLocal.sub( observer ).length() ).mul( height.add( 0.8 ) ).mul( 2 );
+			const sway = layer.stone ? 0 : sin( positionLocal.x.mul( 0.5 ).add( positionLocal.z.mul( 0.3 ) ).add( breeze ) ).mul( height ).mul( 0.035 );
+			material.positionNode = positionLocal.add( vec3( sway, sunk.negate(), 0 ) );
+			const mesh = new THREE.InstancedMesh( geometry, material, layer.limit );
+			mesh.name = layer.stone ? 'Stones' : 'Undergrowth';
+			mesh.count = 0;
+			mesh.frustumCulled = false;
+			mesh.castShadow = mesh.receiveShadow = true;
+			mesh.instanceMatrix.setUsage( THREE.DynamicDrawUsage );
+			mesh.setColorAt( 0, color.setRGB( 1, 1, 1 ) );
+			group.add( mesh );
+			return mesh;
+
+		} );
+		layer.models.push( meshes );
+		layer.x = Infinity;
+
+	}
+
+	const queue = [];
+	for ( const layer of layers ) {
+
+		layer.x = layer.z = Infinity;
+		for ( const id of layer.ids ) {
+
+			loadPlant( id ).then( buffer => {
+
+				if ( ! disposed ) queue.push( [ layer, buffer ] );
+
+			}, error => console.warn( 'Scatter model unavailable', error.message ) );
+
+		}
+
+	}
+
+	function rebuild( layer, x, z ) {
+
+		const { step, reach, models, stone, salt, limit } = layer;
+		const n = Math.ceil( reach / step ), cx = Math.round( x / step ), cz = Math.round( z / step );
+		for ( const meshes of models ) for ( const mesh of meshes ) mesh.count = 0;
+		for ( let j = cz - n; j <= cz + n; j ++ ) {
+
+			for ( let i = cx - n; i <= cx + n; i ++ ) {
+
+				const px = ( i + 0.9 * ( hash( seed, i, j, salt ) - 0.5 ) ) * step, pz = ( j + 0.9 * ( hash( seed, i, j, salt + 1 ) - 0.5 ) ) * step;
+				if ( ( px - x ) ** 2 + ( pz - z ) ** 2 > reach * reach || terrain.landingMargin( px, pz ) < 5 ) continue;
+				const chance = hash( seed, i, j, salt + 2 );
+				// Cheap rules first. Most cells stay empty.
+				if ( chance > ( stone ? 0.62 : 0.42 ) ) continue;
+				const biome = terrain.biomeAt( px, pz );
+				const river = wet ? terrain.riverAt( px, pz ) : Infinity;
+				// Plants share a species across a patch a few strides wide.
+				const patch = hash( seed, i >> 2, j >> 2, salt + 3 );
+				let keep, size;
+				if ( stone ) {
+
+					if ( biome === 'Ocean' || river < - 4 ) continue;
+					// Floods leave cobbles along a river, and frost breaks rock
+					// from bare slopes. Meadows keep only a few.
+					keep = river < 9 ? 0.6 : biome === 'Forest' || biome === 'Grassland' ? 0.035 + 0.1 * Number( patch > 0.82 ) : biome === 'Beach' ? 0.05 : 0.3;
+					size = 0.13 + 0.95 * hash( seed, i, j, salt + 4 ) ** 5 + 0.2 * patch;
+					if ( river < 9 ) size *= 0.5;
+
+				} else {
+
+					if ( biome !== 'Forest' && biome !== 'Grassland' ) continue;
+					if ( patch > 0.62 ) continue;
+					keep = biome === 'Forest' ? 0.42 : 0.17;
+					size = 0.6 + 0.75 * hash( seed, i, j, salt + 4 );
+
+				}
+
+				if ( chance > keep ) continue;
+				const kind = models[ Math.floor( ( stone ? hash( seed, i, j, salt + 5 ) : patch / 0.62 ) * layer.ids.length * 0.9999 ) ];
+				if ( ! kind || kind[ 0 ].count >= limit ) continue;
+				const y = terrain.heightAt( px, pz );
+				tip.set( stone ? 0.5 * ( hash( seed, i, j, salt + 6 ) - 0.5 ) : 0, hash( seed, i, j, salt + 7 ) * tau, stone ? 0.5 * ( hash( seed, i, j, salt + 8 ) - 0.5 ) : 0 );
+				place.set( px, y - ( stone ? 0.34 * size : 0.04 ), pz );
+				matrix.compose( place, turn.setFromEuler( tip ), scale.setScalar( size ) );
+				const light = 0.78 + 0.4 * hash( seed, i, j, salt + 9 );
+				if ( stone ) color.copy( ground ).multiplyScalar( light );
+				else color.setScalar( light );
+				for ( const mesh of kind ) {
+
+					mesh.setMatrixAt( mesh.count, matrix );
+					mesh.setColorAt( mesh.count ++, color );
+
+				}
+
+			}
+
+		}
+
+		for ( const meshes of models ) for ( const mesh of meshes ) {
+
+			mesh.visible = mesh.count > 0;
+			mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true;
+
+		}
+
+		layer.x = x;
+		layer.z = z;
+
+	}
+
+	let revision = terrain.revision;
+	function update( x, z, altitude, time ) {
+
+		// Unpacking takes a few milliseconds. One model per frame is enough.
+		if ( queue.length ) addModel( ...queue.shift() );
+		group.visible = altitude < 320;
+		if ( ! group.visible ) return;
+		if ( revision !== terrain.revision ) {
+
+			revision = terrain.revision;
+			for ( const layer of layers ) layer.x = Infinity;
+
+		}
+
+		breeze.value = time * 1.3;
+		observer.value.set( x, terrain.heightAt( x, z ) + altitude, z );
+		// At most one layer is planted again in a frame.
+		for ( const layer of layers ) {
+
+			if ( ! layer.models.length || ( layer.x - x ) ** 2 + ( layer.z - z ) ** 2 < ( layer.reach * 0.06 ) ** 2 ) continue;
+			rebuild( layer, x, z );
+			break;
+
+		}
+
+	}
+
+	function dispose() {
+
+		disposed = true;
+		group.removeFromParent();
+		for ( const { models } of layers ) for ( const meshes of models ) for ( const mesh of meshes ) {
+
+			mesh.geometry.dispose();
+			mesh.material.map.dispose();
+			mesh.material.dispose();
+			mesh.dispose();
+
+		}
+
+	}
+
+	return { update, dispose };
+
+}

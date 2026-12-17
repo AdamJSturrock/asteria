@@ -159,7 +159,8 @@ export function columnCenter( y, options = {}, windOverride ) {
 	const u = clamp( y / opts.height, 0, 1 );
 	const bend = plumeBend( opts, windOverride );
 	const f = windCurve( u );
-	return { x: bend.x * f, y: clamp( y, 0, opts.height ), z: bend.z * f };
+	// `|| 0` turns the -0 of a westward or southward wind at the vent into 0.
+	return { x: ( bend.x * f ) || 0, y: clamp( y, 0, opts.height ), z: ( bend.z * f ) || 0 };
 
 }
 
@@ -167,7 +168,7 @@ export function columnCenter( y, options = {}, windOverride ) {
 export function columnRadius( y, options = {} ) {
 
 	const opts = readOptions( options );
-	if ( y < 0 || y > opts.height ) return 0;
+	if ( y < 0 || y >= opts.height ) return 0;
 	const u = y / opts.height;
 	const r0 = opts.ventWidth * 0.5;
 	const spread = plumeSpread( opts );

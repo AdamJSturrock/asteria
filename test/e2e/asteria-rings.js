@@ -81,7 +81,8 @@ assert( blocks( saturn, tile( 2, 2.5 ), table ).every( b => b === null ) );
 				shadow += Math.PI / 4 * b.size ** 2;
 
 			} );
-			expected += ( 1 - DUST ) * Math.min( CAP, depthOf( sampleRing( table, t.radius / metres )[ 0 ] ) ) / OCTAVES * ( TILE * cell ) * t.arc;
+			const [ blocked, , , dust ] = sampleRing( table, t.radius / metres );
+			expected += ( 1 - DUST ) * ( 1 - dust ) * Math.min( CAP, depthOf( blocked ) ) / OCTAVES * ( TILE * cell ) * t.arc;
 
 		}
 
@@ -140,6 +141,16 @@ assert( blocks( saturn, tile( 2, 2.5 ), table ).every( b => b === null ) );
 		assert( turned < 0.12 && Math.hypot( b.u - l.u, b.v - l.v, b.y - l.y ) < 0.02 * octave( 3 ).cell );
 
 	} );
+
+}
+
+// Rings of fine dust hold few blocks: Jupiter's are nearly all dust.
+{
+
+	const jupiter = giant( 9, { name: 'Jupiter', radius: 11.2 } ), list = ringProfile( jupiter );
+	let most = 0;
+	for ( let r = 1.25; r < 1.85; r += 0.002 ) most = Math.max( most, fill( list, r ) );
+	assert( most < 0.01, 'Dust is drawn as blocks' );
 
 }
 

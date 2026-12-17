@@ -762,6 +762,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const diveFrom = new THREE.Vector3();
 	let waterCourse = null, submergence = 0, depth = 0, aboveBed = 0;
 	let cruising = false, cruise = false, freeLook = false, held = false;
+	// Drawn around the ship in space from its camera, before the hull: ice inside a ring.
+	let aroundHull = null;
 	let lookYaw = 0, lookPitch = 0, zoom = 1, hover = 0, throttle = 0;
 	const facing = new THREE.Quaternion(), look = new THREE.Quaternion(), delta = new THREE.Quaternion();
 	const motion = new THREE.Vector3(), radial = new THREE.Vector3(), shift = new THREE.Vector3();
@@ -952,6 +954,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		renderer.autoClear = false;
 		try {
 
+			if ( cruising ) aroundHull?.( camera );
 			renderer.clearDepth();
 			renderer.render( scene, camera );
 
@@ -2794,6 +2797,10 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	}, get orbiting() {
 
 		return requested;
+
+	}, set aroundHull( draw ) {
+
+		aroundHull = draw;
 
 	}, get cruising() {
 

@@ -864,6 +864,7 @@
 			import { createScaleRuler } from 'three/addons/asteria/AsteriaScaleRuler.js';
 			import { foliageOf } from 'three/addons/asteria/AsteriaPlants.js';
 			import { createGiant, createRings, isGiant } from 'three/addons/asteria/AsteriaCloudTops.js';
+			import { createRingField } from 'three/addons/asteria/AsteriaRingField.js';
 			import { bakeWind, dressGiant, giantProfile, pigment, trace } from 'three/addons/asteria/AsteriaGasGiant.js';
 			import { composePlanet, groundOf, inferPlanet, stellarChemistry, waterShare } from 'three/addons/asteria/AsteriaElements.js';
 			import { createAssay } from 'three/addons/asteria/AsteriaAssay.js';
@@ -6761,6 +6762,8 @@
 			} );
 			const shrinkParam = query.has( 'shrink' ) ? Number( query.get( 'shrink' ) ) : NaN;
 			let pendingShrink = Number.isFinite( shrinkParam ) ? shrinkParam : null;
+			// Blocks of ice around the ship inside a ring, drawn from its camera.
+			expedition.aroundHull = view => planetary?.bodies.forEach( body => body.field?.draw( renderer, view ) );
 			let launchRequest = null, descentArmed = true, transferPlanet = - 1, transferMoon = - 1;
 			const travelMenu = el( 'flight-route' );
 			let menuSource = null, menuIndex = - 2, menuMoon = - 1;
@@ -7689,7 +7692,8 @@
 					const haze = new THREE.Color( planet.sky ? planet.sky.rim : planet.surface === 'desert' ? 0xffa776 :
 						planet.surface === 'cloud' ? 0xffdfad : 0x66b8ff );
 					const air = uniform( new THREE.Vector4( haze.r, haze.g, haze.b, atmosphere ) );
-					const rings = planet.rings ? createRings( { planet, light: localLight, eye: localEye, sunlight: starlight } ) : null;
+					const field = planet.rings ? createRingField( { planet, eye: localEye, light: localLight, sunlight: starlight } ) : null;
+					const rings = planet.rings ? createRings( { planet, light: localLight, eye: localEye, sunlight: starlight, fade: field?.fade } ) : null;
 					const giant = isGiant( planet ) ? createGiant( { planet, renderer, light: localLight, eye: localEye, sunlight: starlight, rings } ) : null;
 					let pigment = albedo.rgb, detail = mask, grain = giant ? null : orbitalDetail( planet, mask, localLight ), cities = float( 0 );
 
@@ -7748,7 +7752,7 @@
 					button.onclick = () => moveToPlanet( i );
 					strip.append( button );
 					const body = {
-						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
+						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye, field,
 						brightness: giant?.brightness ?? brightness,
 						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296, axial: mesh.rotation.z, plane: new THREE.Vector3(),
 						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance, giant
@@ -7941,6 +7945,7 @@
 
 					body.map.dispose();
 					body.giant?.dispose();
+					body.field?.dispose();
 
 				}
 
@@ -8313,11 +8318,12 @@
 				orbitalCamera.zoom = camera.zoom;
 				let clearance = Math.max( 0, eye.distanceTo( planetary.sunMesh.position ) - planetary.radius );
 				if ( planetary.binary ) clearance = Math.min( clearance, eye.distanceTo( planetary.binary.mesh.position ) - planetary.binary.size );
-				for ( const { mesh, localEye, size, moons } of bodies ) {
+				for ( const { mesh, localEye, size, moons, field } of bodies ) {
 
 					planetInverse.copy( mesh.quaternion ).invert();
 					localEye.value.subVectors( eye, mesh.position ).applyQuaternion( planetInverse ).divideScalar( size );
 					clearance = Math.min( clearance, eye.distanceTo( mesh.position ) - size );
+					if ( field ) clearance = Math.min( clearance, field.prepare( mesh, expedition.cruising, quality, planetary.days * 86400 ) * size );
 					for ( const moon of moons ) clearance = Math.min( clearance, eye.distanceTo( moon.mesh.position ) - moon.mesh.scale.x );
 
 				}
@@ -10656,7 +10662,7 @@
 							return planetary?.bodies;
 
 						},
-						renderer, timer, frame, countBins, orbitPoint, camera, regionCentre, regionCount, universeRadius, diameterOf, worldToDisc, scaleFactor, webOrigin, bins, localBins, localOrigin, fineCage, positions, colorData, count, smoothing,
+						renderer, timer, frame, expedition, countBins, orbitPoint, camera, regionCentre, regionCount, universeRadius, diameterOf, worldToDisc, scaleFactor, webOrigin, bins, localBins, localOrigin, fineCage, positions, colorData, count, smoothing,
 						get regionId() {
 
 							return regionId;

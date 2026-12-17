@@ -74,8 +74,13 @@ export function sampleRing( table, r ) {
 /** Optical depth straight through, from the share of light blocked. */
 export const depthOf = blocked => max( 0, - log( max( 1e-4, 1 - blocked ) ) );
 
-/** Chance that a cell at this radius, in planet radii, holds a block. */
-export const fill = ( table, r ) => min( depthOf( sampleRing( table, r )[ 0 ] ), CAP ) / CAP;
+/** Chance that a cell at this radius, in planet radii, holds a block. Fine dust is never a block. */
+export function fill( table, r ) {
+
+	const [ blocked, , , dust ] = sampleRing( table, r );
+	return min( depthOf( blocked ), CAP ) / CAP * ( 1 - dust );
+
+}
 
 /**
  * The tile of octave k around a point in the ring plane: r in metres from the
@@ -153,10 +158,11 @@ export function turnOf( key, size, phase ) {
 export const column = y => y < 0 ? 0.5 * exp( y / LAYER ) : 1 - 0.5 * exp( - y / LAYER );
 
 /**
- * Share of the ring's optical depth the blocks of each octave stand for, as
- * seen from distance d with the octave reaching out to reach * 2^k.
+ * Share of the ring's optical depth the blocks stand for, as seen from
+ * distance d with octave k reaching out to reach * 2^k, where dust is the
+ * table's share of fine dust.
  */
-export function resolved( d, reach ) {
+export function resolved( d, reach, dust = 0 ) {
 
 	let sum = 0;
 	for ( let k = 0; k < OCTAVES; k ++ ) {
@@ -166,7 +172,35 @@ export function resolved( d, reach ) {
 
 	}
 
-	return sum * ( 1 - DUST ) / OCTAVES;
+	return sum * ( 1 - DUST ) * ( 1 - dust ) / OCTAVES;
+
+}
+
+/**
+ * Smooth noise that tiles, four channels of it, for the grain of the ice: a
+ * volume of size³ texels in RGBA bytes with cells lattice cells along a side.
+ */
+export function iceNoise( size = 64, cells = 8 ) {
+
+	const data = new Uint8Array( size ** 3 * 4 ), step = size / cells;
+	const corner = ( x, y, z, c ) => ( hash( ( imul( x % cells, 73856093 ) ^ imul( y % cells, 19349663 ) ^ imul( z % cells, 83492791 ) ^ imul( c + 1, 0x5bd1e995 ) ) >>> 0 ) >>> 8 ) / 16777216;
+	const ease = f => f * f * f * ( f * ( f * 6 - 15 ) + 10 );
+	for ( let k = 0, o = 0; k < size; k ++ ) for ( let j = 0; j < size; j ++ ) for ( let i = 0; i < size; i ++, o += 4 ) {
+
+		const x = floor( i / step ), y = floor( j / step ), z = floor( k / step );
+		const u = ease( i % step / step ), v = ease( j % step / step ), w = ease( k % step / step );
+		for ( let c = 0; c < 4; c ++ ) {
+
+			const at = ( a, b, d ) => corner( x + a, y + b, z + d, c );
+			const lerp = ( a, b, t ) => a + ( b - a ) * t;
+			const value = lerp( lerp( lerp( at( 0, 0, 0 ), at( 1, 0, 0 ), u ), lerp( at( 0, 1, 0 ), at( 1, 1, 0 ), u ), v ), lerp( lerp( at( 0, 0, 1 ), at( 1, 0, 1 ), u ), lerp( at( 0, 1, 1 ), at( 1, 1, 1 ), u ), v ), w );
+			data[ o + c ] = round( 255 * value );
+
+		}
+
+	}
+
+	return data;
 
 }
 

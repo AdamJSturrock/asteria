@@ -723,8 +723,11 @@ const release = maps => {
 // Only the giant being looked at holds the large maps.
 let held = null;
 
-/** Rings for any planet that has them, with the shade they cast. */
-export function createRings( { planet, light, eye, sunlight } ) {
+/**
+ * Rings for any planet that has them, with the shade they cast. fade, if
+ * given, thins the sheet where blocks of ice are drawn in its place.
+ */
+export function createRings( { planet, light, eye, sunlight, fade = null } ) {
 
 	const data = Uint16Array.from( ringProfile( planet ), THREE.DataUtils.toHalfFloat );
 	const map = new THREE.DataTexture( data, RING_SAMPLES, 1, THREE.RGBAFormat, THREE.HalfFloatType );
@@ -737,10 +740,11 @@ export function createRings( { planet, light, eye, sunlight } ) {
 	const material = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, side: THREE.DoubleSide } );
 	const colour = giantRing( { rings, ringsSampler: sampler( rings ), point: positionGeometry, eye, light, sunlight, body: uniform( new THREE.Color( planet.color ) ) } );
 	material.colorNode = colour.rgb;
-	// Up close the painted sheet gives way to the ice it is made of. The ring
+	// Up close the painted sheet gives way to the ice it is made of: by the
+	// share the ring's field draws, or else within 2 km of the eye. The ring
 	// lies in its own XY plane, turned a quarter onto the equator.
 	const fromEye = positionGeometry.sub( vec3( eye.x, eye.z, eye.y.negate() ) ).length().mul( planet.radius * 6371000 );
-	material.opacityNode = colour.a.mul( smoothstep( 500, 1900, fromEye ) );
+	material.opacityNode = fade ? fade( colour.a ) : colour.a.mul( smoothstep( 500, 1900, fromEye ) );
 	material.vertexNode = reachable();
 	const mesh = new THREE.Mesh( new THREE.RingGeometry( RING_INNER, RING_OUTER, 256, 6 ), material );
 	mesh.name = 'Rings';

@@ -1,0 +1,684 @@
+// Blocks of ice around a pilot inside a ring.
+//
+// AsteriaRingBlocks fixes every block to the ring. Each frame the CPU lists
+// the tiles of ring near the eye, in float64 and relative to it, so that a ring
+// a hundred thousand kilometres across keeps millimetres here. A compute pass
+// opens every cell of those tiles, drops the empty, hidden and too small, and
+// sorts the rest by size on screen into six levels of detail. Blocks grow in
+// from nothing while they are still a pixel or two across, and the sheet in
+// AsteriaCloudTops lets go of the same share of its depth at the same
+// distance, so the hand-over cannot be seen.
+//
+// All GPU memory is shared by every ring, since the pilot is only ever inside one.
+import * as THREE from 'three/webgpu';
+import {
+	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, positionGeometry,
+	sampler, storage, texture, texture3D, uint, uintBitsToFloat, uniform, uniformArray, unpackHalf2x16, unpackUnorm4x8, varying, vec2, vec3, vec4, vertexIndex, wgslFn
+} from 'three/tsl';
+import { RING_INNER, RING_OUTER, RING_SAMPLES, ringProfile } from './AsteriaGasGiant.js';
+import { CAP, DUST, LAYER, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, blockShapes, iceNoise, octave, tileOf } from './AsteriaRingBlocks.js';
+
+const TAU = Math.PI * 2;
+// Coarsest first: an octahedron, then an icosahedron split up to four times.
+// A block takes the next level once it is this many pixels across.
+const SWITCH = [ 3.5, 8, 20, 64, 200 ], LEVELS = 6;
+const LIMIT = [ 360000, 140000, 40000, 10000, 2400, 640 ];
+const BASE = LIMIT.map( ( _, l ) => LIMIT.slice( 0, l ).reduce( ( a, b ) => a + b, 0 ) );
+const TOTAL = LIMIT.reduce( ( a, b ) => a + b, 0 ), MAX_TILES = 8192;
+// Blocks clear out of the way of the eye, and in chase view of the hull and the line to it. Metres.
+const COCKPIT = [ 5, 0, 0 ], CHASE = [ 14, 88, 34 ];
+// Grains too fine to draw stay in the sheet, except right around an eye down in the layer.
+const HAZE = 2000;
+
+const ringHash = wgslFn( `
+fn ringHash(v: u32) -> u32 {
+	let s = v*747796405u+2891336453u;
+	let w = ((s >> ((s >> 28u)+4u)) ^ s)*277803737u;
+	return (w >> 22u) ^ w;
+}
+` );
+
+const ringRandom = wgslFn( `
+fn ringRandom(key: u32, n: u32) -> f32 {
+	return f32(ringHash(key+n) >> 8u)/16777216.0;
+}
+`, [ ringHash ] );
+
+const ringKey = wgslFn( `
+fn ringKey(seed: u32, k: u32, band: u32, index: u32, cell: u32) -> u32 {
+	return ringHash(seed ^ ringHash(k ^ ringHash(band ^ ringHash(index ^ ringHash(cell)))));
+}
+`, [ ringHash ] );
+
+const ringDepth = wgslFn( `
+fn ringDepth(blocked: f32) -> f32 {
+	return max(0.0,-log(max(1e-4,1.0-blocked)));
+}
+` );
+
+// Where the block of one cell is, from the eye, and how big. Same steps as blockAt.
+const ringPlace = wgslFn( `
+fn ringPlace(key: u32, cell: u32, k: f32, centre: vec3f, axis: vec4f, phase: f32) -> vec4f {
+	let smallest = ${ SMALLEST }*exp2(k);
+	let side = smallest*${ SPACING.toFixed( 9 ) };
+	let height = 9.0*exp2(0.3*(${ OCTAVES - 1 }.0-k));
+	let drift = 0.22*side;
+	let rise = 0.06*min(side,height);
+	let m = 8.0+floor(24.0*ringRandom(key,14u));
+	let u = (f32(cell & 15u)+ringRandom(key,2u)-${ TILE / 2 }.0)*side+drift*sin(6.28318531*(m*phase+ringRandom(key,11u)));
+	let v = (f32(cell >> 4u)+ringRandom(key,3u)-${ TILE / 2 }.0)*axis.z+drift*sin(6.28318531*((m+5.0)*phase+ringRandom(key,12u)));
+	let lift = ringRandom(key,5u);
+	let y = select(-1.0,1.0,lift >= 0.5)*height*(-log(1.0-0.9975*fract(lift*2.0)))+rise*sin(6.28318531*((m+2.0)*phase+ringRandom(key,13u)));
+	let size = smallest/sqrt(1.0-0.75*ringRandom(key,4u));
+	return vec4f(centre+vec3f(axis.x,0.0,axis.y)*u+vec3f(-axis.y,0.0,axis.x)*v+vec3f(0.0,y,0.0),size);
+}
+`, [ ringRandom ] );
+
+// Slow tumbling about a fixed axis, in whole turns per period.
+const ringSpin = wgslFn( `
+fn ringSpin(key: u32, size: f32, phase: f32) -> vec4f {
+	let z = 2.0*ringRandom(key,7u)-1.0;
+	let around = 6.28318531*ringRandom(key,8u);
+	let ring = sqrt(max(0.0,1.0-z*z));
+	let turns = max(1.0,round((0.012+0.05*ringRandom(key,10u))/sqrt(max(size,0.2))*${ ( PERIOD / TAU ).toFixed( 6 ) }));
+	let half = 3.14159265*(ringRandom(key,9u)+fract(turns*phase));
+	let s = sin(half);
+	return vec4f(ring*cos(around)*s,z*s,ring*sin(around)*s,cos(half));
+}
+`, [ ringRandom ] );
+
+const ringAway = wgslFn( `
+fn ringAway(p: vec3f, centre: vec3f, need: f32) -> vec3f {
+	let off = p-centre;
+	let d = length(off);
+	if (d >= 2.0*need) { return p; }
+	let towards = select(vec3f(0.0,1.0,0.0),off/d,d > 1e-4);
+	return centre+towards*(need+0.5*d);
+}
+` );
+
+// Ice gives way around the eye and the ship and along the line between them,
+// squeezed into a shell outside. Nothing is ever in the way, and nothing jumps.
+const ringClear = wgslFn( `
+fn ringClear(p: vec3f, radius: f32, ship: vec3f, bubble: vec4f) -> vec3f {
+	var q = ringAway(p,vec3f(0.0),bubble.x+radius);
+	q = ringAway(q,ship,bubble.y+radius);
+	let t = clamp(dot(q,ship)/max(dot(ship,ship),1e-6),0.0,1.0);
+	return ringAway(q,ship*t,bubble.z+radius);
+}
+`, [ ringAway ] );
+
+// Blocks grow in from nothing below a pixel or two, and shrink away at the edge of their octave.
+const ringGrow = wgslFn( `
+fn ringGrow(d: f32, size: f32, reach: f32, focal: f32) -> f32 {
+	return (1.0-smoothstep(0.55*reach,reach,d))*smoothstep(0.35,1.2,size*focal/max(d,0.01));
+}
+` );
+
+const ringSeen = wgslFn( `
+fn ringSeen(p: vec3f, radius: f32, a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f, f: vec4f) -> f32 {
+	let m = min(min(min(dot(a.xyz,p)+a.w,dot(b.xyz,p)+b.w),min(dot(c.xyz,p)+c.w,dot(d.xyz,p)+d.w)),min(dot(e.xyz,p)+e.w,dot(f.xyz,p)+f.w));
+	return step(-radius,m);
+}
+` );
+
+// Share of the ring's material below a height, in a layer of the same scale height as on the CPU.
+const ringColumn = wgslFn( `
+fn ringColumn(y: f32) -> f32 {
+	return select(1.0-0.5*exp(-y/${ LAYER }.0),0.5*exp(y/${ LAYER }.0),y < 0.0);
+}
+` );
+
+// Optical depth per unit of the column's depth along a line through the layer.
+const ringPath = wgslFn( `
+fn ringPath(start: f32, end: f32, span: f32) -> f32 {
+	let dy = end-start;
+	if (abs(dy) < 0.25) { return span*0.5/${ LAYER }.0*exp(-abs(0.5*(start+end))/${ LAYER }.0); }
+	return span*abs(ringColumn(end)-ringColumn(start))/abs(dy);
+}
+`, [ ringColumn ] );
+
+const ringPack = wgslFn( `
+fn ringPack(p: vec3f, scale: f32) -> vec4u {
+	return bitcast<vec4u>(vec4f(p,scale));
+}
+` );
+
+// The tumble, and light: sun through the ring above or below, the planet, and the ring around.
+const ringLit = wgslFn( `
+fn ringLit(p: vec3f, size: f32, key: u32, phase: f32, height: f32, depth: f32, eye: vec3f, light: vec3f, metres: f32) -> vec4u {
+	let q = ringSpin(key,size,phase);
+	let tau = min(depth,6.0);
+	let below = ringColumn(height);
+	// Near the equinox the sheet keeps some light on the rings. So do the blocks.
+	let enter = 0.18+0.82*abs(light.y);
+	let over = select(below,1.0-below,light.y >= 0.0);
+	let sun = exp(-tau*over/enter*(0.5+ringRandom(key,17u)));
+	let at = eye+p/metres;
+	let shine = 0.05*max(0.0,0.4+dot(normalize(at),light))/max(dot(at.xz,at.xz),1.0)*(0.35+0.65*exp(-2.0*tau*min(below,1.0-below)));
+	return vec4u(pack2x16float(q.xy),pack2x16float(q.zw),pack2x16float(vec2f(sun,shine)),pack2x16float(vec2f(1.0-exp(-tau*below),1.0-exp(-tau*(1.0-below)))));
+}
+`, [ ringSpin, ringColumn, ringRandom ] );
+
+// The planet's shadow with sunset light at its edge, and the colour of the ice, as on the sheet.
+const ringLook = wgslFn( `
+fn ringLook(p: vec3f, key: u32, stuff: vec4f, eye: vec3f, light: vec3f, metres: f32) -> vec4u {
+	let at = eye+p/metres;
+	let along = max(0.0,-dot(at,light));
+	let miss = length(at+along*light);
+	let blur = 0.006+0.004*along;
+	let day = smoothstep(1.0-blur,1.0+blur,miss);
+	let colour = mix(vec3f(0.96,0.96,0.95),vec3f(0.95,0.71,0.48),stuff.z)*(0.18+0.82*stuff.y)*(0.88+0.24*ringRandom(key,16u));
+	let shape = u32(floor(ringRandom(key,6u)*${ SHAPES }.0));
+	return vec4u(pack2x16float(vec2f(day,0.55+0.6*ringRandom(key,15u))),shape | (key << 8u),pack4x8unorm(vec4f(colour,stuff.w)),0u);
+}
+`, [ ringRandom ] );
+
+const ringTurn = wgslFn( `
+fn ringTurn(q: vec4f, v: vec3f) -> vec3f {
+	return v+2.0*cross(q.xyz,cross(q.xyz,v)+q.w*v);
+}
+` );
+
+// Bright frosted faces, deep blue ice where the frost has broken away, light
+// glowing through thin edges and small glints. extra: day, frost line, size, seed.
+const ringIce = wgslFn( `
+fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: vec3f, object: vec3f, surface: vec2f, lit: vec4f, tone: vec4f, extra: vec4f, light: vec3f, sunlight: vec3f, body: vec3f, planet: vec3f) -> vec3f {
+	let v = normalize(-at);
+	let size = extra.z;
+	// Crags follow the size of the block. Frost has the same grain on every block, in metres.
+	let metre = object*size;
+	let foot = max(length(dpdx(object)),length(dpdy(object)));
+	let span = foot*size;
+	// One lattice cell of the noise volume is an eighth of it.
+	let a = textureSampleLevel(grains,grainsSampler,object*0.625,0.0);
+	let b = textureSampleLevel(grains,grainsSampler,object*1.625+vec3f(0.59),0.0);
+	let c = textureSampleLevel(grains,grainsSampler,metre*0.75+vec3f(0.91),0.0);
+	let e = textureSampleLevel(grains,grainsSampler,metre*3.125+vec3f(0.39),0.0);
+	let f = textureSampleLevel(grains,grainsSampler,metre*0.275+vec3f(0.17),0.0);
+	let lumps = a.x-0.5;
+	let crags = b.x-0.5;
+	let chips = b.y-0.5;
+	let grain = c.x-0.5;
+	let fine = e.x-0.5;
+	let pit = smoothstep(0.74,0.9,c.y)*(1.0-smoothstep(0.3,1.0,span*6.0));
+	let speck = 0.8*smoothstep(0.8,0.92,c.z)*smoothstep(0.35,0.6,f.x)*(1.0-smoothstep(0.3,1.0,span*6.0));
+	// Where the frost has broken away the ice beneath is blue, with a ragged edge.
+	let blue = smoothstep(extra.y-0.05,extra.y+0.05,surface.x+0.35*(grain+0.5*lumps))*(1.0-speck);
+	// Each kind of relief only while it is wider than a pixel. Broken faces are smoother.
+	let h = (size*(0.05*lumps*(1.0-smoothstep(0.2,0.7,foot*5.0))+0.025*crags*(1.0-smoothstep(0.2,0.7,foot*13.0))+0.01*chips*(1.0-smoothstep(0.2,0.7,foot*13.0)))
+		+(0.02*grain-0.015*pit)*(1.0-smoothstep(0.2,0.7,span*6.0))+0.006*fine*(1.0-smoothstep(0.2,0.7,span*25.0)))*(1.0-0.7*blue);
+	let dx = dpdx(at);
+	let dy = dpdy(at);
+	let dhx = dpdx(h);
+	let dhy = dpdy(h);
+	let n0 = normalize(normal);
+	let r1 = cross(dy,n0);
+	let r2 = cross(n0,dx);
+	let det = dot(dx,r1);
+	let raw = abs(det)*n0-sign(det)*(dhx*r1+dhy*r2);
+	let n = select(n0,normalize(raw),dot(raw,raw) > 0.0);
+	let hollow = min(1.0,surface.y+0.6*pit);
+	let nl = dot(n,light);
+	let rim = mix(vec3f(1.0,0.45,0.2),vec3f(1.0),smoothstep(0.0,1.0,extra.x));
+	let solar = sunlight*rim*(extra.x*lit.x);
+	// Light from the ring all around, and from the planet.
+	let enter = 0.18+0.82*abs(light.y);
+	let under = lit.z*select(0.3,1.0,light.y >= 0.0);
+	let over = lit.w*select(1.0,0.3,light.y >= 0.0);
+	let ground = tone.rgb*sunlight*(enter*extra.x*0.3)*(under*clamp(0.5-0.5*n.y,0.0,1.0)+over*clamp(0.5+0.5*n.y,0.0,1.0));
+	let shine = body*sunlight*(lit.y*2.5*clamp(0.2+0.8*dot(n,planet),0.0,1.0));
+	let around = (ground+shine+vec3f(0.0015))*(1.0-0.6*hollow);
+	let through = pow(max(0.0,-dot(v,light)),4.0);
+	let thin = pow(1.0-abs(dot(n,v)),2.5);
+	// Frost is rough and bright, brightest with the sun behind the eye.
+	let back = pow(max(0.0,dot(v,light)),6.0);
+	let frost = tone.rgb*(solar*(clamp((nl+0.25)/1.25,0.0,1.0)*(1.0+0.5*back)*(1.0-0.3*hollow)+through*thin*0.5)+around);
+	// Ice is clear: a sharp highlight off its faces, and sunlight scattered through it.
+	let halfway = normalize(light+v);
+	let gloss = pow(max(0.0,dot(n,halfway)),220.0)*(0.04+0.96*pow(1.0-max(0.0,dot(v,halfway)),5.0))*step(0.0,nl)*14.0;
+	let tint = smoothstep(-0.35,0.35,a.y-0.5+0.6*grain);
+	let deep = mix(vec3f(0.04,0.19,0.55),vec3f(0.2,0.42,0.75),tint)*(0.55+0.6*dot(tone.rgb,vec3f(0.333)));
+	let glow = vec3f(0.2,0.55,1.0)*(through*(0.25+2.5*thin)+0.12*clamp(-nl,0.0,1.0));
+	let ice = deep*(solar*clamp(nl,0.0,1.0)*(1.0-0.3*hollow)+around)+solar*(glow*deep*2.2+vec3f(gloss));
+	// Glints off single crystals of frost, while they are no smaller than a pixel.
+	let cell = bitcast<vec3u>(vec3i(floor(metre*12.0)));
+	let g = ringHash((cell.x*73856093u) ^ (cell.y*19349663u) ^ (cell.z*83492791u) ^ u32(extra.w*16777216.0));
+	let facet = normalize(n+0.5*(vec3f(f32(g & 255u),f32((g >> 8u) & 255u),f32((g >> 16u) & 255u))/127.5-1.0));
+	let flash = pow(max(0.0,dot(reflect(-light,facet),v)),400.0)*step(0.86,f32(g >> 24u)/255.0)*(1.0-smoothstep(0.3,1.0,span*12.0))*25.0*step(0.0,nl);
+	return 3.2*(mix(frost,ice,blue)+solar*flash*(1.0-blue));
+}
+`, [ ringHash ] );
+
+// The sheet's remaining share of its depth, seen from the eye. reach: how far
+// the smallest blocks are drawn, in planet radii, or 0 when no blocks are.
+// low: how much of the dust near the eye has gone to the layer around it.
+const ringFade = wgslFn( `
+fn ringFade(alpha: f32, point: vec3f, eye: vec3f, reach: f32, low: f32, haze: f32, dust: f32) -> f32 {
+	if (reach <= 0.0) { return alpha; }
+	let d = length(eye-point);
+	var sum = 0.0;
+	var far = reach;
+	for (var k = 0; k < ${ OCTAVES }; k++) {
+		let keep = 1.0-smoothstep(0.55*far,far,d);
+		sum += keep*keep;
+		far *= 2.0;
+	}
+	let near = 1.0-smoothstep(0.5*haze,haze,d);
+	let left = max(1e-4,1.0-sum*${ ( ( 1 - DUST ) / OCTAVES ).toFixed( 6 ) }*(1.0-dust)-${ DUST.toFixed( 3 ) }*near*low);
+	return 1.0-pow(1.0-min(alpha,0.9999),left);
+}
+` );
+
+const idle = globalThis.requestIdleCallback ?? ( work => setTimeout( work, 200 ) );
+let library = null;
+const shapes = () => library ??= { ...blockShapes(), noise: iceNoise() };
+
+let engine = null;
+
+// Buffers, passes and meshes, made once for every ring the pilot visits.
+function createEngine( renderer ) {
+
+	const { levels, data, offsets, noise } = shapes();
+	const tileData = new Float32Array( MAX_TILES * 8 ), tileKeys = new Uint32Array( MAX_TILES * 4 );
+	const tiles = instancedArray( tileData, 'vec4' ).toReadOnly(), keys = instancedArray( tileKeys, 'uvec4' ).toReadOnly();
+	const table = instancedArray( new Float32Array( RING_SAMPLES * 4 ), 'vec4' ).toReadOnly();
+	const surfaces = instancedArray( data, 'vec4' ).toReadOnly();
+	const written = instancedArray( TOTAL * 3, 'uvec4' );
+	const read = storage( written.value, 'uvec4' ).toReadOnly();
+	const args = new THREE.IndirectStorageBufferAttribute( new Uint32Array( LEVELS * 5 ), 5 );
+	levels.forEach( ( level, l ) => args.array[ l * 5 ] = level.index.length );
+	const counts = storage( args, 'uint' ).toAtomic();
+
+	const seed = uniform( 0, 'uint' ), candidates = uniform( 0, 'uint' ), phase = uniform( 0 ), metres = uniform( 1 ), camY = uniform( 0 );
+	const eye = uniform( new THREE.Vector3() ), light = uniform( new THREE.Vector3( 0, 1, 0 ) ), focal = uniform( 1000 ), reach = uniform( 1 );
+	const ship = uniform( new THREE.Vector3() ), bubble = uniform( new THREE.Vector4() ), planes = uniformArray( Array.from( { length: 6 }, () => new THREE.Vector4() ), 'vec4' );
+	const sunlight = uniform( new THREE.Color( 1, 1, 1 ) ), body = uniform( new THREE.Color() ), planet = uniform( new THREE.Vector3( 1, 0, 0 ) ), gain = uniform( 1 );
+
+	const reset = Fn( () => {
+
+		for ( let l = 0; l < LEVELS; l ++ ) atomicStore( counts.element( l * 5 + 1 ), uint( 0 ) );
+
+	} )().compute( 1 );
+
+	// An overfull level draws what it holds.
+	const clamp = Fn( () => {
+
+		for ( let l = 0; l < LEVELS; l ++ ) {
+
+			const count = atomicLoad( counts.element( l * 5 + 1 ) ).toVar();
+			atomicStore( counts.element( l * 5 + 1 ), count.min( LIMIT[ l ] ) );
+
+		}
+
+	} )().compute( 1 );
+
+	const cull = computeKernel( Fn( () => {
+
+		const c = instanceIndex;
+		If( c.lessThan( candidates ), () => {
+
+			const tile = c.shiftRight( 8 ), cell = c.bitAnd( 255 );
+			const a = tiles.element( tile.mul( 2 ) ), b = tiles.element( tile.mul( 2 ).add( 1 ) ), id = keys.element( tile );
+			const k = id.z.toFloat();
+			const key = ringKey( { seed, k: id.z, band: id.x, index: id.y, cell } ).toVar();
+			// The table at the centre of the cell, as blockAt reads it.
+			const r = a.w.add( cell.bitAnd( 15 ).toFloat().add( 0.5 - TILE / 2 ).mul( k.exp2().mul( SMALLEST * SPACING ) ) ).div( metres );
+			const x = r.sub( RING_INNER ).mul( RING_SAMPLES / ( RING_OUTER - RING_INNER ) ).sub( 0.5 ).toVar();
+			const i = x.floor();
+			const stuff = mix( table.element( i.clamp( 0, RING_SAMPLES - 1 ).toUint() ), table.element( i.add( 1 ).clamp( 0, RING_SAMPLES - 1 ).toUint() ), x.sub( i ) ).toVar();
+			const depth = ringDepth( { blocked: stuff.x } ).toVar();
+			If( ringRandom( { key, n: uint( 1 ) } ).lessThan( depth.min( CAP ).div( CAP ).mul( stuff.w.oneMinus() ) ), () => {
+
+				const place = ringPlace( { key, cell, k, centre: a.xyz, axis: b, phase } ).toVar();
+				const size = place.w;
+				const p = ringClear( { p: place.xyz, radius: size.mul( 0.5 ), ship, bubble } ).toVar();
+				const d = p.length().toVar();
+				const grow = ringGrow( { d, size, reach: reach.mul( k.exp2() ), focal } ).toVar();
+				const seen = ringSeen( { p, radius: size.mul( 0.6 ), a: planes.element( 0 ), b: planes.element( 1 ), c: planes.element( 2 ), d: planes.element( 3 ), e: planes.element( 4 ), f: planes.element( 5 ) } );
+				// Blocks deep behind others in a dense ring are hidden anyway.
+				const hidden = depth.min( 6 ).mul( ringPath( { start: camY, end: camY.add( p.y ), span: d } ) );
+				If( grow.greaterThan( 0.01 ).and( seen.greaterThan( 0.5 ) ).and( hidden.lessThan( 4.5 ) ), () => {
+
+					const pixels = size.mul( grow ).mul( focal ).div( d.max( 0.01 ) );
+					const level = uint( 0 ).toVar(), base = uint( BASE[ 0 ] ).toVar(), limit = uint( LIMIT[ 0 ] ).toVar();
+					for ( let l = 1; l < LEVELS; l ++ ) {
+
+						If( pixels.greaterThanEqual( SWITCH[ l - 1 ] ), () => {
+
+							level.assign( l );
+							base.assign( BASE[ l ] );
+							limit.assign( LIMIT[ l ] );
+
+						} );
+
+					}
+
+					const slot = atomicAdd( counts.element( level.mul( 5 ).add( 1 ) ), uint( 1 ) ).toVar();
+					If( slot.lessThan( limit ), () => {
+
+						const at = base.add( slot ).mul( 3 );
+						written.element( at ).assign( ringPack( { p, scale: size.mul( grow ) } ) );
+						written.element( at.add( 1 ) ).assign( ringLit( { p, size, key, phase, height: camY.add( p.y ), depth, eye, light, metres } ) );
+						written.element( at.add( 2 ) ).assign( ringLook( { p, key, stuff, eye, light, metres } ) );
+
+					} );
+
+				} );
+
+			} );
+
+		} );
+
+	} )(), [ 64 ] );
+
+	const volume = new THREE.Data3DTexture( noise, 64, 64, 64 );
+	volume.wrapS = volume.wrapT = volume.wrapR = THREE.RepeatWrapping;
+	volume.minFilter = volume.magFilter = THREE.LinearFilter;
+	volume.needsUpdate = true;
+	const grains = texture3D( volume, vec3( 0 ) );
+	const scene = new THREE.Scene();
+	const camera = new THREE.PerspectiveCamera();
+	camera.coordinateSystem = renderer.coordinateSystem;
+	levels.forEach( ( level, l ) => {
+
+		const geometry = new THREE.BufferGeometry();
+		geometry.setAttribute( 'position', new THREE.BufferAttribute( level.positions, 3 ) );
+		geometry.setIndex( new THREE.BufferAttribute( level.index, 1 ) );
+		geometry.setIndirect( args, l * 20 );
+		const material = new THREE.MeshBasicNodeMaterial();
+		material.name = 'Ring ice';
+		const at = instanceIndex.add( BASE[ l ] ).mul( 3 );
+		const w0 = read.element( at ), w1 = read.element( at.add( 1 ) ), w2 = read.element( at.add( 2 ) );
+		const centre = vec3( uintBitsToFloat( w0.x ), uintBitsToFloat( w0.y ), uintBitsToFloat( w0.z ) ), scale = uintBitsToFloat( w0.w );
+		const q = vec4( unpackHalf2x16( w1.x ), unpackHalf2x16( w1.y ) );
+		const vertex = w2.y.bitAnd( 255 ).mul( level.count ).add( offsets[ l ] ).add( vertexIndex ).mul( 2 );
+		const shape = surfaces.element( vertex ), more = surfaces.element( vertex.add( 1 ) );
+		const object = positionGeometry.mul( shape.w );
+		const placed = ringTurn( { q, v: object } ).mul( scale ).add( centre );
+		material.positionNode = placed;
+		const lit = vec4( unpackHalf2x16( w1.z ), unpackHalf2x16( w1.w ) );
+		const extra = vec4( unpackHalf2x16( w2.x ), scale, w2.y.shiftRight( 8 ).toFloat().div( 16777216 ) );
+		material.colorNode = ringIce( {
+			grains, grainsSampler: sampler( grains ), normal: varying( ringTurn( { q, v: shape.xyz } ) ), at: varying( placed ), object: varying( object ), surface: varying( more.xy ),
+			lit: varying( lit ), tone: varying( unpackUnorm4x8( w2.z ) ), extra: varying( extra ), light, sunlight, body, planet
+		} ).mul( gain );
+		const mesh = new THREE.Mesh( geometry, material );
+		mesh.name = 'Ring ice ' + l;
+		mesh.frustumCulled = false;
+		scene.add( mesh );
+
+	} );
+
+	const frustum = new THREE.Frustum(), matrix = new THREE.Matrix4();
+	let owner = null, ready = false;
+	const warm = Promise.all( [ renderer.compileAsync( scene, camera ), renderer.computeAsync( reset ), renderer.computeAsync( clamp ) ] ).then( () => ready = true );
+	warm.catch( error => console.error( error ) );
+
+	return {
+		get ready() {
+
+			return ready;
+
+		},
+		tileData, tileKeys, frustum, camera, args,
+		uniforms: { seed, phase, metres, camY, eye, light, focal, reach, ship, bubble, planes, sunlight, body, planet, gain },
+		// Upload a ring's table the first time it is drawn after another.
+		own( field, values ) {
+
+			if ( owner === field ) return;
+			owner = field;
+			table.value.array.set( values );
+			table.value.needsUpdate = true;
+
+		},
+		draw( count ) {
+
+			const view = Math.min( count, MAX_TILES );
+			tiles.value.needsUpdate = keys.value.needsUpdate = true;
+			candidates.value = view * TILE * TILE;
+			renderer.compute( reset );
+			if ( view > 0 ) renderer.compute( cull, view * TILE * TILE );
+			renderer.compute( clamp );
+			renderer.clearDepth();
+			renderer.render( scene, camera );
+
+		},
+		plan() {
+
+			frustum.setFromProjectionMatrix( matrix.multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse ), camera.coordinateSystem );
+			frustum.planes.forEach( ( plane, i ) => planes.array[ i ].set( plane.normal.x, plane.normal.y, plane.normal.z, plane.constant ) );
+
+		}
+	};
+
+}
+
+/**
+ * The inside of one planet's rings.
+ *
+ * eye and light are the uniforms the sheet uses: the eye and the sun in the
+ * planet's turning frame, the eye in planet radii. Give fade to createRings.
+ */
+export function createRingField( { planet, eye, light, sunlight, gain = null } ) {
+
+	const values = ringProfile( planet ), metres = planet.radius * 6371000, seed = planet.seed >>> 0;
+	// The table's share of fine dust, for the sheet: dust never becomes blocks.
+	const dusty = new THREE.DataTexture( Uint16Array.from( { length: RING_SAMPLES * 4 }, ( _, i ) => THREE.DataUtils.toHalfFloat( values[ i - i % 4 + 3 ] ) ), RING_SAMPLES, 1, THREE.RGBAFormat, THREE.HalfFloatType );
+	dusty.magFilter = dusty.minFilter = THREE.LinearFilter;
+	dusty.needsUpdate = true;
+	const body = new THREE.Color( planet.color );
+	// The ring's material lies between these radii, in planet radii.
+	let inner = Infinity, outer = - Infinity;
+	for ( let i = 0; i < RING_SAMPLES; i ++ ) {
+
+		if ( values[ i * 4 ] <= 0.0005 ) continue;
+		const r = RING_INNER + ( i + 0.5 ) / RING_SAMPLES * ( RING_OUTER - RING_INNER );
+		inner = Math.min( inner, r );
+		outer = Math.max( outer, r );
+
+	}
+
+	// The pilot's camera in the sheet's frame. It trails the ship in chase view.
+	const reach = uniform( 0 ), low = uniform( 0 ), haze = uniform( HAZE / metres ), seat = uniform( new THREE.Vector3() );
+	const bands = new Map();
+	const ringEye = new THREE.Vector3(), ringLight = new THREE.Vector3(), up = new THREE.Vector3( 0, 1, 0 );
+	const toRing = new THREE.Quaternion(), spin = new THREE.Quaternion(), turn = new THREE.Quaternion(), offset = new THREE.Vector3();
+	const centre = new THREE.Vector3(), radial = new THREE.Vector3(), along = new THREE.Vector3(), trail = new THREE.Vector3(), back = new THREE.Quaternion();
+	const pixels = new THREE.Vector2();
+	let near = false, live = false, cells = 280, budget = 1, frames = 0, reading = false;
+	idle( () => shapes() );
+
+	// Most a band of one octave can hold, kept as the pilot flies along it.
+	function most( k, band ) {
+
+		const key = band * 8 + k;
+		let value = bands.get( key );
+		if ( value === undefined ) {
+
+			if ( bands.size > 20000 ) bands.clear();
+			value = bandFill( values, k, band, metres );
+			bands.set( key, value );
+
+		}
+
+		return value;
+
+	}
+
+	const field = {
+
+		/** The sheet's opacity once blocks have taken their share of its depth. */
+		fade: alpha => {
+
+			const point = vec3( positionGeometry.x, 0, positionGeometry.y );
+			const dust = texture( dusty, vec2( point.length().sub( RING_INNER ).div( RING_OUTER - RING_INNER ), 0.5 ) ).r;
+			return ringFade( { alpha, point, eye: seat, reach, low, haze, dust } );
+
+		},
+
+		/**
+		 * Called before the planets are drawn. mesh: the planet. active: the
+		 * pilot is flying in space. detail: 0.32 to 1, fewer blocks when low.
+		 * seconds: the clock of the system. Returns the distance from the eye to
+		 * the ring's material in planet radii, for the near plane.
+		 */
+		prepare( mesh, active, detail = 1, seconds = 0 ) {
+
+			// The same frame the sheet's eye was measured in, without the planet's turn.
+			toRing.copy( mesh.quaternion );
+			toRing.multiply( spin.setFromAxisAngle( up, - mesh.rotation.y ) ).invert();
+			ringEye.copy( eye.value ).applyAxisAngle( up, mesh.rotation.y );
+			ringLight.copy( light.value ).applyAxisAngle( up, mesh.rotation.y ).normalize();
+			const r = Math.hypot( ringEye.x, ringEye.z ), gap = Math.max( 0, inner - r, r - outer );
+			const clearance = Math.hypot( gap, ringEye.y );
+			// The largest octave reaches furthest. Beyond it, and its layer, nothing is drawn.
+			const span = clearance * metres, far = cells * octave( OCTAVES - 1 ).cell + 6.5 * octave( 0 ).height;
+			// Shaders compile well before the first block could be seen.
+			near = active && inner < outer && span < 4 * far;
+			live = near && span < far && engine?.ready === true;
+			reach.value = live ? cells * octave( 0 ).cell / metres : 0;
+			// Last frame's camera behind the ship, carried into the planet's frame.
+			seat.value.copy( trail ).applyQuaternion( back.copy( mesh.quaternion ).invert() ).divideScalar( metres ).add( eye.value );
+			low.value = 1 - THREE.MathUtils.smoothstep( Math.abs( seat.value.y * metres ), 2 * LAYER, 6 * LAYER );
+			field.phase = ( seconds % PERIOD ) / PERIOD;
+			field.detail = detail;
+			// Blocks stay clear of the near plane, so it only has to spare the sheet beyond them.
+			return active ? Math.max( clearance, 600 / metres ) : Infinity;
+
+		},
+
+		/** Draws the blocks into the flight frame, from the pilot's camera, before the hull. */
+		draw( renderer, view ) {
+
+			trail.copy( view.position );
+			if ( near && ! engine ) engine = createEngine( renderer );
+			if ( ! live ) return;
+			const { tileData, tileKeys, camera, uniforms } = engine;
+			engine.own( field, values );
+
+			// The camera, in the ring's frame and relative to itself.
+			view.updateMatrixWorld();
+			offset.copy( view.position ).applyQuaternion( toRing );
+			const cx = ringEye.x * metres + offset.x, cy = ringEye.y * metres + offset.y, cz = ringEye.z * metres + offset.z;
+			camera.fov = view.fov;
+			camera.aspect = view.aspect;
+			camera.zoom = view.zoom;
+			const cockpit = view.position.lengthSq() < 1;
+			camera.near = cockpit ? 0.5 : 2;
+			camera.far = cells * octave( OCTAVES - 1 ).cell * 1.1 + 400;
+			camera.updateProjectionMatrix();
+			camera.position.set( 0, 0, 0 );
+			camera.quaternion.copy( turn.copy( toRing ).multiply( view.quaternion ) );
+			camera.updateMatrixWorld();
+			engine.plan();
+			const focal = renderer.getDrawingBufferSize( pixels ).y * camera.projectionMatrix.elements[ 5 ] / 2;
+			// Fewer cells on a smaller budget. A larger picture needs more to keep blocks below two pixels where they grow in.
+			const target = THREE.MathUtils.lerp( 4.5, 2, THREE.MathUtils.clamp( ( field.detail - 0.32 ) / 0.68, 0, 1 ) );
+			cells = THREE.MathUtils.clamp( 0.58 * focal / target * budget, 40, 340 );
+
+			// Tiles near enough to hold a block that could be seen.
+			const r = Math.hypot( cx, cz ), angle = Math.atan2( cz, cx );
+			const planes = engine.frustum.planes;
+			let count = 0;
+			for ( let k = OCTAVES - 1; k >= 0 && count < MAX_TILES; k -- ) {
+
+				const o = octave( k ), far = cells * o.cell;
+				const wide = o.tile / 2 + o.drift + o.size, tall = 6.2 * o.height + o.rise + o.size;
+				if ( Math.abs( cy ) - tall > far ) continue;
+				const first = Math.floor( ( r - far - wide ) / o.tile ), last = Math.floor( ( r + far + wide ) / o.tile );
+				for ( let band = first; band <= last && count < MAX_TILES; band ++ ) {
+
+					if ( most( k, band ) <= 0 ) continue;
+					const middle = ( band + 0.5 ) * o.tile, around = Math.max( 1, Math.floor( TAU * middle / o.tile ) );
+					const sweep = ( far + wide ) / middle;
+					const from = Math.floor( ( angle - sweep ) / TAU * around ), to = Math.floor( ( angle + sweep ) / TAU * around );
+					for ( let j = from; j <= to && count < MAX_TILES; j ++ ) {
+
+						const tile = tileOf( k, band, j );
+						const cos = Math.cos( tile.angle ), sin = Math.sin( tile.angle );
+						centre.set( middle * cos - cx, - cy, middle * sin - cz );
+						radial.set( cos, 0, sin );
+						along.set( - sin, 0, cos );
+						// Nearest point of the tile's box to the eye.
+						const pr = Math.max( 0, Math.abs( centre.dot( radial ) ) - wide ), pt = Math.max( 0, Math.abs( centre.dot( along ) ) - wide ), py = Math.max( 0, Math.abs( cy ) - tall );
+						if ( pr * pr + pt * pt + py * py > far * far ) continue;
+						let inside = true;
+						for ( const plane of planes ) {
+
+							const n = plane.normal;
+							const extent = wide * ( Math.abs( n.dot( radial ) ) + Math.abs( n.dot( along ) ) ) + tall * Math.abs( n.y );
+							if ( n.dot( centre ) + plane.constant + extent < 0 ) {
+
+								inside = false;
+								break;
+
+							}
+
+						}
+
+						if ( ! inside ) continue;
+						tileData.set( [ centre.x, centre.y, centre.z, middle, cos, sin, tile.arc / TILE, 0 ], count * 8 );
+						tileKeys.set( [ band, tile.index, k, 0 ], count * 4 );
+						count ++;
+
+					}
+
+				}
+
+			}
+
+			const u = uniforms;
+			u.seed.value = seed;
+			u.phase.value = field.phase;
+			u.metres.value = metres;
+			u.camY.value = cy;
+			u.eye.value.set( cx / metres, cy / metres, cz / metres );
+			u.light.value.copy( ringLight );
+			u.focal.value = focal;
+			u.reach.value = cells * octave( 0 ).cell;
+			u.ship.value.copy( offset ).negate();
+			u.bubble.value.fromArray( cockpit ? COCKPIT : CHASE );
+			u.sunlight.value.copy( sunlight.value );
+			u.body.value.copy( body );
+			u.planet.value.set( - cx, - cy, - cz ).normalize();
+			u.gain.value = gain ? gain.value : 1;
+			field.tiles = count;
+			engine.draw( count );
+			// Pull the reach in before a level fills up, and let it out again slowly.
+			if ( count > 0.85 * MAX_TILES ) budget = Math.max( 0.3, budget * 0.95 );
+			if ( ++ frames % 6 === 0 && ! reading ) {
+
+				reading = true;
+				renderer.getArrayBufferAsync( engine.args ).then( buffer => {
+
+					const counts = new Uint32Array( buffer );
+					const full = Math.max( ...LIMIT.map( ( limit, l ) => counts[ l * 5 + 1 ] / limit ) );
+					if ( full > 0.8 ) budget = Math.max( 0.3, budget * 0.9 );
+					else if ( full < 0.55 && count < 0.6 * MAX_TILES ) budget = Math.min( 1, budget * 1.03 );
+					reading = false;
+
+				} );
+
+			}
+
+		},
+
+		dispose() {
+
+			bands.clear();
+			dusty.dispose();
+
+		},
+
+		// For measurements: the shared buffers, once made.
+		get engine() {
+
+			return engine;
+
+		}
+	};
+
+	return field;
+
+}

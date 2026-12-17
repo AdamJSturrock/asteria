@@ -338,9 +338,17 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// reaches the sea where the map from orbit paints its white caps.
 	const warmth = ( planet.temperature ?? 255 ) - 255;
 	const cap = geography?.measured ? 0.97 : THREE.MathUtils.clamp( 0.89 + warmth * 0.0013, 0.5, 1.2 );
-	function snowLine() {
+	const lines = { snow: 0, trees: 0 };
+	function climateLines( x, z ) {
 
-		return natural ? 5200 * ( 1 - ( Math.abs( point.y ) / radius / cap ) ** 2.6 ) + 30 * warmth : 520;
+		// The prepared valley has low peaks with snow on them. Away from it the
+		// uplands follow the climate of their latitude, as in free flight.
+		const guided = natural ? 0 : 1 - smooth( Math.hypot( x, z ), 3400, 18000 );
+		const snow = guided === 1 ? 0 : 5200 * ( 1 - ( Math.abs( point.y ) / radius / cap ) ** 2.6 ) + 30 * warmth;
+		lines.snow = THREE.MathUtils.lerp( snow, 520, guided );
+		lines.trees = THREE.MathUtils.lerp( snow * 0.62, 190, guided );
+		lines.guided = guided;
+		return lines;
 
 	}
 
@@ -357,9 +365,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		if ( h < 0 ) return 'Ocean';
 		if ( river.edge < 2.5 ) return 'River';
 		if ( h < 3.6 ) return 'Beach';
-		const line = snowLine();
-		if ( h > ( natural ? line : 660 ) ) return 'Snow';
-		if ( h > ( natural ? line * 0.62 : 285 ) ) return 'Rock';
+		const { snow, trees, guided } = climateLines( x, z );
+		if ( h > snow + 140 * guided ) return 'Snow';
+		if ( h > trees + 95 * guided ) return 'Rock';
 		const watered = river.edge < 46;
 		if ( natural && relief.traits.rough > 0.12 ) {
 
@@ -655,7 +663,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		if ( wet ) {
 
 			tint.lerp( straw, 0.3 * smooth( broad, 0.15, 1.1 ) );
-			const line = snowLine(), trees = natural ? line * 0.62 : 190;
+			const { snow: line, trees } = climateLines( x, z );
 			fine = 1 - smooth( h + m, 2.2, 5.6 );
 			patches = 0.3 + 0.3 * smooth( m, 0, 0.6 ) + 0.16 * smooth( h, trees - 500, trees );
 			if ( h < 0 ) {

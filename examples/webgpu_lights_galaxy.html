@@ -7277,8 +7277,14 @@
 				radiance += air.rgb * sunlight * haze;
 				radiance += vec3f(0.52,0.115,0.027) * terminator * (0.23+path);
 				radiance += vec3f(2.4,1.10,0.36) * cities * (1.0-detail.b) * (1.0-smoothstep(-0.24,0.03,mu));
-				// Melt in full sun hardly looks brighter than melt at night.
-				radiance = mix(radiance, radiance*0.3, detail.g*0.9) + vec3f(3.9,0.56,0.05) * detail.g;
+				// A lake of melt skins over. Up close it is dark crust with light in
+				// the rifts, and from afar the two blend to one glow. Melt in full
+				// sun hardly looks brighter than melt at night.
+				let pixel = length(sx) + length(sy);
+				let wide = mix(1.0-smoothstep(0.0,0.07,abs(textureDetail.y)), 0.45, smoothstep(0.0015,0.007,pixel));
+				let close = mix(1.0-smoothstep(0.0,0.085,abs(textureDetail.z)), 0.45, smoothstep(0.0003,0.0014,pixel));
+				let rifts = wide*0.55 + close*0.65;
+				radiance = mix(radiance, radiance*(0.05 + 0.4*rifts), detail.g*0.92) + vec3f(3.9,0.56,0.05) * detail.g * (0.16 + 1.55*rifts*rifts);
 				return radiance;
 
 			}

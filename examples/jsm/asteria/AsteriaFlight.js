@@ -103,7 +103,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	const air = clamp( ( planet.atmosphere ?? 0 ) / 0.58, 0, 1 );
 	const veiled = planet.surface === 'cloud' ? 1 : 0;
 	const sunlight = lerp( 3, 1.5, veiled ), openSky = lerp( lerp( 0.05, 0.56, air ), 1.15, veiled );
-	const key = new THREE.DirectionalLight( 0xfff0d7, sunlight );
+	const key = new THREE.DirectionalLight( 0xfff6ea, sunlight );
 	const fill = new THREE.HemisphereLight( 0xfffafa, 0x887463, openSky );
 	// The sky lights shadows with its own colour, and the ground throws some
 	// of its colour back up.

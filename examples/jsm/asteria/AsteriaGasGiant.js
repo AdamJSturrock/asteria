@@ -520,7 +520,9 @@ function lanesOf( { planet, look, bands, jets, storms, poles, random } ) {
 	const speeds = Array.from( { length: cuts.length + 1 }, ( _, i ) => {
 
 		const low = i ? cuts[ i - 1 ].lat : - PI / 2, high = i < cuts.length ? cuts[ i ].lat : PI / 2;
-		return ( speedAt( mix( low, high, 0.3 ) ) + speedAt( mix( low, high, 0.7 ) ) ) * 1.6 * gale * 86400 / ( planet.radius * 6371000 );
+		const speed = ( speedAt( mix( low, high, 0.3 ) ) + speedAt( mix( low, high, 0.7 ) ) ) * 1.6 * gale * 86400 / ( planet.radius * 6371000 );
+		// A minute of exploration is a day. Keep even the fastest lane gentle.
+		return speed / ( 1 + abs( speed ) / 1.4 );
 
 	} );
 	return { flow, colour, other, cuts, speeds };

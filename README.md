@@ -25,10 +25,12 @@ On the ground, press **E** to walk or **Space** to lift off. In flight, drag to 
 
 Every planet is made of real elements. Open **Elements** to see its core, air and gravity on a periodic table, and how high you can jump there. In **Scan planets**, choose an element to list the richest worlds first.
 
+Gas giants follow their heat. Ammonia clouds make cream and rust belts, water clouds are white over blue, warmer air is clear and deep blue, and the hottest giants glow through their clouds at night. Fly behind a ringed planet to see the dust light up.
+
 ## Build and test
 
 - `npm run build` prepares a static site in `dist/`. Serve it over HTTPS or on localhost. Run `npm start` to preview a build.
-- `npm test` checks terrain, rivers, planet composition, plants, orbital motion, photometry, weather and resource disposal.
+- `npm test` checks terrain, rivers, planet composition, gas giants and rings, plants, orbital motion, photometry, weather and resource disposal.
 - `npm run test:flight` builds and flies a regression route in Chrome. It needs a WebGPU-capable machine. Set `CHROME_BIN` to use a specific Chrome executable.
 
 The entry point is [webgpu_lights_galaxy.html](examples/webgpu_lights_galaxy.html). The [Asteria modules](examples/jsm/asteria/) contain the ship, surface flight, oceans, atmosphere, vegetation and orbital systems.
@@ -40,6 +42,7 @@ The starting point and pinned [Three.js runtime](vendor/three) come from [Adam's
 - [The Matrix](https://github.com/AdamJSturrock/the-matrix) informed the wind coordinates and bounded terrain cache. Weather runs locally from the seed, position and elapsed time. [Licence](notices/the-matrix.txt)
 - [ProcThreeTree](https://github.com/AdamJSturrock/ProcThreeTree) supplied the tree designs and informed distant rendering and weather transitions. Asteria projects each species onto three intersecting planes for distant views, using the same positions and colours as nearby trees. `node scripts/bake-plants.js <ProcThreeTree folder>` packs the 48 plants and stones in [examples/models/asteria](examples/models/asteria). [Licence](notices/procthreetree.txt)
 - Planet composition uses the Solar System abundances and condensation temperatures in [Lodders 2003](https://doi.org/10.1086/375492). Atomic weights, densities, melting and boiling points come from Wikipedia's [List of chemical elements](https://en.wikipedia.org/wiki/List_of_chemical_elements), and the air of the Sun's planets from NASA's planetary fact sheets.
+- Giant planets carry their cloud colours backwards through a seeded wind that neither gathers nor loses air. The idea follows the curl-noise work of Bridson, Hourihan and Nordenstam (2007) and the approach of [worldsmith](https://github.com/ovidiuvio/worldsmith). The code here is our own. Cloud families follow Sudarsky, Burrows and Pinto (2000), and the rings of the Sun's planets use radii measured by Voyager.
 - Valleys use the priority-flood method of Barnes, Lehman and Mulla (2014) and the implicit erosion step of Braun and Willett (2013), written from the papers.
 - [AnyWater](https://github.com/apekshik/anywater) was a visual reference for the original WebGPU ocean shaders.
 - [Earth, Moon and elevation imagery credits](examples/textures/asteria/credits.txt) include NASA Earth Observatory and the teams behind the individual datasets.

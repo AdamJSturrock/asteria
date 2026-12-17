@@ -807,6 +807,8 @@
 			import { createOrbitMap } from 'three/addons/asteria/AsteriaOrbitMap.js';
 			import { createFlight, canLand } from 'three/addons/asteria/AsteriaFlight.js';
 			import { foliageOf } from 'three/addons/asteria/AsteriaPlants.js';
+			import { createGiant, createRings, isGiant } from 'three/addons/asteria/AsteriaCloudTops.js';
+			import { bakeWind, dressGiant, giantProfile, pigment, trace } from 'three/addons/asteria/AsteriaGasGiant.js';
 			import { composePlanet, groundOf, inferPlanet, stellarChemistry, waterShare } from 'three/addons/asteria/AsteriaElements.js';
 			import { createAssay } from 'three/addons/asteria/AsteriaAssay.js';
 			import { createBackdrop, shining } from 'three/addons/asteria/AsteriaBackdrop.js';
@@ -6004,7 +6006,8 @@
 							...planet, blackbody: 278.3 / Math.sqrt( orbit ), volatiles: name === 'Earth' ? 0.33 : name === 'Venus' ? 0.12 : 0.2, life: name === 'Earth',
 							air: { pressure, mix: mix.map( ( [ name, share ] ) => ( { name, share } ) ), breathable: name === 'Earth', trace: name === 'Mercury' }
 						} );
-						return { ...planet, makeup, layers, density, air };
+						const body = { ...planet, makeup, layers, density, air };
+						return isGiant( body ) ? dressGiant( body ) : body;
 
 					} );
 
@@ -6103,11 +6106,12 @@
 					// Small or cold worlds keep little air, so their skies stay dark.
 					if ( surface === 'ice' || surface === 'desert' ) atmosphere *= THREE.MathUtils.smoothstep( Math.log10( air.pressure ), - 4.4, - 2 );
 					const name = star.name + ' ' + String.fromCharCode( 98 + i );
-					planets.push( {
+					const planet = {
 						name, kind, radius, orbit, period, color, seed, rings,
 						surface, mass: planetMass, gravity, albedo, temperature, tilt, atmosphere, ringOpacity,
 						makeup, layers, density: matter.density, air, sky, foliage: life ? foliageOf( seed, star.temperature ) : null
-					} );
+					};
+					planets.push( isGiant( planet ) ? dressGiant( planet ) : planet );
 					lastLarge = large;
 
 				}
@@ -6122,14 +6126,14 @@
 
 				const name = isSol ? planet.name : '';
 				const earth = name === 'Earth', mars = name === 'Mars';
-				const jupiter = name === 'Jupiter', saturn = name === 'Saturn';
-				const neptune = name === 'Neptune', venus = name === 'Venus';
-				const giant = /giant|Neptune/i.test( planet.kind );
+				const venus = name === 'Venus';
 				const atlas = earth && earthAtlas.day.naturalWidth > 0 && ( location.protocol !== 'file:' || earthAtlas.day.src.startsWith( 'data:' ) );
 				// Keep overview maps small and promote only when a planet is selected.
 				const compact = matchMedia( '(pointer: coarse)' ).matches || innerWidth < 800;
 				const size = compact ? 1024 : 1536;
-				const focused = earth ? compact ? 2048 : 4096 : size;
+				// Giants are drawn by AsteriaCloudTops. Their map only feeds the charts.
+				const tops = isGiant( planet ) ? giantProfile( planet ) : null;
+				const focused = earth ? compact ? 2048 : 4096 : tops ? 512 : size;
 				const w = detailed ? focused : isSol ? 512 : 256, h = w / 2;
 				const tile = document.createElement( 'canvas' );
 				tile.width = w;
@@ -6153,11 +6157,11 @@
 
 				// Sample the same 3D field at both resolutions. Rotating each
 				// octave and warping its domain breaks up the lattice axes.
-				const kind = planet.surface || ( giant ? 'gas' : 'rock' );
+				const kind = planet.surface || 'rock';
 				const water = kind === 'earth' || kind === 'ocean';
 				const ice = kind === 'ice', lava = kind === 'lava';
-				const atmosphere = kind === 'gas' || kind === 'neptune' || kind === 'cloud';
-				const cloudy = kind === 'cloud', cold = kind === 'neptune';
+				const atmosphere = kind === 'cloud';
+				const breeze = tops && bakeWind( tops, detailed ? 160 : 64 );
 				const frequency = 1.35 + rng() * 1.7;
 				const seaLevel = ( kind === 'ocean' ? 0.649 : 0.518 ) + rng() * 0.052;
 				const stormLatitude = ( rng() - 0.5 ) * 1.08;
@@ -6183,8 +6187,8 @@
 				}
 
 				const basalt = blend( 0x19141c, tint, 0.14 );
-				const nightBelt = blend( tint, cold ? 0x0c1e60 : 0x5a2313, 0.56 );
-				const daylight = blend( tint, cold ? 0xb5f8ff : 0xfff7df, 0.66 );
+				const nightBelt = blend( tint, 0x5a2313, 0.56 );
+				const daylight = blend( tint, 0xfff7df, 0.66 );
 
 				function alien( x, y, z, pole, k, m ) {
 
@@ -6209,16 +6213,16 @@
 						const spin = clamp01( 1 - distance * 0.48 );
 						const angle = spin * spin * 5.9;
 						const curl = ( v * ( Math.cos( angle ) - 1 ) + u * Math.sin( angle ) ) * stormRadius * 0.5;
-						const flow = y + curl + ( terrain - 0.5 ) * ( cloudy ? 0.41 : 0.071 ) + ( d - 0.5 ) * 0.012;
+						const flow = y + curl + ( terrain - 0.5 ) * 0.41 + ( d - 0.5 ) * 0.012;
 						const band = noise( flow * beltCount, 2, 3 ) * 0.55 + noise( flow * 70, 4, 7 ) * 0.29 + noise( flow * 172, 5, 1 ) * 0.16;
 						const eddies = noise( z * 7, flow * 44 + d, x * 7 );
 						const eye = clamp01( ( 0.89 - distance + ( d - 0.5 ) * 0.08 ) * 4 );
 						const rim = clamp01( 1 - Math.abs( distance - 0.88 + grit * 0.06 ) * 6 );
 						const ribbons = clamp01( ( band - 0.51 ) * 2.45 + 0.5 + ( eddies - 0.5 ) * 0.38 );
-						base = blend( nightBelt, daylight, cold ? 0.27 + ribbons * 0.44 : ribbons );
-						base = blend( base, cold ? 0x0e2f77 : 0xad4628, eye * ( cloudy ? 0.15 : 0.78 ) );
+						base = blend( nightBelt, daylight, ribbons );
+						base = blend( base, 0xad4628, eye * 0.15 );
 						light = 1.07 - pole * pole * 0.17 + ( d - 0.5 ) * 0.094 + grit * 0.079;
-						cloud = 0.48 * rim + clamp01( ( eddies + c * 0.21 - 0.81 ) * 2.9 ) * ( cold ? 0.79 : 0.45 );
+						cloud = 0.48 * rim + clamp01( ( eddies + c * 0.21 - 0.81 ) * 2.9 ) * 0.45;
 
 					} else {
 
@@ -6387,6 +6391,16 @@
 							const x = radial * sine[ i ], z = radial * cosine[ i ];
 							const k = ( j * w + i ) * 4;
 							const m = ( ( h - j - 1 ) * w + i ) * 4;
+							if ( tops ) {
+
+								const p = [ x, y, z ], air = pigment( tops, trace( breeze, p, detailed ? 24 : 10 ), p );
+								for ( let c = 0; c < 3; c ++ ) pixels[ k + c ] = 255 * clamp01( 1.055 * air[ c ] ** ( 1 / 2.4 ) - 0.055 );
+								pixels[ k + 3 ] = 255;
+								mask[ m + 2 ] = air[ 3 ] * 160;
+								continue;
+
+							}
+
 							if ( ! isSol ) {
 
 								alien( x, y, z, pole, k, m );
@@ -6451,32 +6465,13 @@
 								// Earth clouds and their shadows are projected separately in orbit.
 								mask[ m ] = land ? 0 : 255;
 
-							} else if ( giant || venus ) {
+							} else if ( venus ) {
 
-								const dx = x + 0.03;
-								const dy = y + 0.365;
-								const spot = z > 0 ? dx * dx * 28 + dy * dy * 162 : 10;
-								const flow = y + ( terrain - 0.5 ) * ( venus ? 0.52 : 0.066 ) + ( jupiter ? dy * clamp01( 1 - spot * 0.28 ) : 0 );
+								const flow = y + ( terrain - 0.5 ) * 0.52;
 								const bands = noise( flow * 18, 2, 3 ) * 0.53 + noise( flow * 62, 4, 9 ) * 0.29 + noise( flow * 131, 6, 1 ) * 0.18;
 								const grain = ( c - 0.5 ) * 0.12 + ( d - 0.5 ) * 0.09;
-
-								if ( jupiter ) {
-
-									const belt = clamp01( 1.4 - Math.abs( Math.abs( flow ) - 0.24 ) * 15 );
-									base = belt + grain > 0.49 ? 0xbe7049 : bands > 0.49 ? 0xf2d9b6 : 0xcbab8c;
-									light = 0.69 + bands * 0.53 + grain - pole * pole * 0.24;
-									if ( spot < 1.46 + grain ) base = spot < 0.91 + grain ? 0xd25d37 : 0xffe2af;
-									if ( spot < 0.43 ) base = 0xe58751;
-
-								} else {
-
-									const contrast = saturn ? 0.39 : name === 'Uranus' ? 0.14 : 0.58;
-									light = 1 + ( bands - 0.5 + grain ) * contrast - pole * pole * 0.15;
-									if ( neptune && spot < 0.58 ) light *= 0.55;
-									if ( neptune && Math.abs( flow - 0.37 ) < 0.018 ) cloud = 0.52 * c;
-									if ( venus ) cloud = 0.28 * c + 0.12 * a;
-
-								}
+								light = 1 + ( bands - 0.5 + grain ) * 0.58 - pole * pole * 0.15;
+								cloud = 0.28 * c + 0.12 * a;
 
 							} else if ( mars ) {
 
@@ -6489,8 +6484,8 @@
 
 							mask[ m + 2 ] = cloud * 255;
 							if ( earth ) cloud = 0;
-							if ( ! earth && ! giant && ! venus ) surface[ k / 4 ] = 140 + terrain * 5700;
-							mask[ m + 3 ] = readElevation ? 255 * clamp01( surface[ k / 4 ] / 7600 ) : giant || venus || mask[ m ] ? 0 : terrain * 135;
+							if ( ! earth && ! venus ) surface[ k / 4 ] = 140 + terrain * 5700;
+							mask[ m + 3 ] = readElevation ? 255 * clamp01( surface[ k / 4 ] / 7600 ) : venus || mask[ m ] ? 0 : terrain * 135;
 							const gain = light * ( 1 - cloud );
 							pixels[ k ] = ( base >> 16 ) * gain + cloud * 244;
 							pixels[ k + 1 ] = ( base >> 8 & 255 ) * gain + cloud * 249;
@@ -6505,7 +6500,7 @@
 
 				function finish() {
 
-					if ( isSol ? ! giant && ! venus && ! earth : kind === 'rock' || kind === 'desert' ) {
+					if ( isSol ? ! tops && ! venus && ! earth : kind === 'rock' || kind === 'desert' ) {
 
 						// Cut bowls and raised rims into the same relief sampled on
 						// descent. Wrap longitude and compensate for polar distortion.
@@ -7165,27 +7160,11 @@
 
 			}
 
-			// Ring radii in equatorial planet radii. Integrate fine gaps out as
-			// they fall below a pixel. Use the same density field for the shadow.
-			const planetBand = wgslFn( `
-			fn planetBand(r: f32, footprint: f32) -> vec2f {
-				let blur = clamp(footprint, 0.002, 0.15);
-				let groove = sin(96.0*r + 1.4*sin(27.0*r))*0.12 + sin(267.0*r)*0.055;
-				let fine = groove * (1.0-smoothstep(0.007,0.035,blur));
-				let belt = smoothstep(1.23,1.53,r) * (1.0-smoothstep(2.16,2.24,r));
-				let gap = smoothstep(0.019-blur,0.048+blur,abs(r-1.91));
-				let outer = smoothstep(0.002-blur,0.014+blur,abs(r-2.12));
-				let ice = 0.54 + 0.35*sin(17.0*r) + fine;
-				let density = belt * gap * outer * (0.83 + fine + 0.095*sin(21.0*r));
-				return vec2f(clamp(density,0.0,1.0),ice);
-			}
-			` );
-
 			// Project three scales of filtered detail onto the sphere itself.
 			// Each octave uses a different basis, avoiding a seam at the meridian.
 			function orbitalDetail( planet, mask, light ) {
 
-				const gas = [ 'gas', 'neptune', 'cloud' ].includes( planet.surface );
+				const gas = planet.surface === 'cloud';
 				const n = positionGeometry.normalize();
 				const p = n.mul( gas ? vec3( 0.23, 1.65, 0.23 ) : vec3( 1 ) );
 				const shift = ( planet.seed & 65535 ) / 65536;
@@ -7252,17 +7231,12 @@
 
 			const planetSurface = wgslFn( `
 			fn planetSurface(point: vec3f, eye: vec3f, light: vec3f, sunlight: vec3f, air: vec4f,
-					albedo: vec3f, detail: vec4f, cities: f32, opacity: f32, grain: vec4f, earth: f32) -> vec3f {
+					albedo: vec3f, detail: vec4f, cities: f32, shadow: f32, grain: vec4f, earth: f32) -> vec3f {
 
 				let n = normalize(point);
 				let v = normalize(eye - n);
 				let mu = dot(n,light);
 				let viewCos = clamp(dot(n,v),0.0,1.0);
-				let altitude = abs(light.y);
-				let plane = -n.y / select(-max(altitude,0.001),max(altitude,0.001),light.y >= 0.0);
-				let radial = length(n.xz + plane * light.xz);
-				let gap = planetBand(radial, max(0.022,fwidth(radial)));
-				let shadow = 1.0 - 0.86 * opacity * gap.x * smoothstep(0.0,0.1,plane);
 
 				// Recover the local height gradient in the tangent plane. Work in unit
 				// sphere coordinates so precision is independent of the galaxy position.
@@ -7308,7 +7282,7 @@
 				return radiance;
 
 			}
-			`, [ planetBand ] );
+			` );
 
 			const planetAir = wgslFn( `
 			fn planetAir(point: vec3f, eye: vec3f, light: vec3f, air: vec4f) -> vec3f {
@@ -7327,26 +7301,12 @@
 			}
 			` );
 
-			const planetRing = wgslFn( `
-			fn planetRing(point: vec3f, light: vec3f, sunlight: vec3f, tint: vec3f, opacity: f32) -> vec4f {
-
-				let p = vec3f(point.x,0.0,point.y);
-				let radial = length(p);
-				let band = planetBand(radial,fwidth(radial));
-				let along = max(0.0,-dot(p,light));
-				let shadow = smoothstep(0.94,1.055,length(p + along*light));
-				let color = mix(tint,vec3f(1.0,0.86,0.67),band.y*0.73+0.13);
-				let illumination = (0.82+1.72*sqrt(abs(light.y))) * (0.12+0.88*shadow);
-				return vec4f(color*sunlight*illumination, band.x*opacity);
-
-			}
-			`, [ planetBand ] );
-
 			// Keep the overview texture visible while a focused world gains detail.
 			// A late result can belong to a system the user has already left.
 			async function promotePlanet( system, index ) {
 
 				const body = system.bodies[ index ];
+				body.giant?.focus();
 				if ( body.button.dataset.detail ) return;
 				const isSol = system.star.name === 'Sol';
 				body.button.dataset.detail = 'loading';
@@ -7573,13 +7533,13 @@
 					const localLight = uniform( new THREE.Vector3() );
 					const localEye = uniform( new THREE.Vector3() );
 					const atmosphere = planet.atmosphere ?? 0;
-					const tint = new THREE.Color( planet.color );
 					// The rim seen from space has the colour of the sky below it.
 					const haze = new THREE.Color( planet.sky ? planet.sky.rim : planet.surface === 'desert' ? 0xffa776 :
-						planet.surface === 'cloud' ? 0xffdfad : planet.surface === 'gas' ? 0xffe5bf : 0x66b8ff );
+						planet.surface === 'cloud' ? 0xffdfad : 0x66b8ff );
 					const air = uniform( new THREE.Vector4( haze.r, haze.g, haze.b, atmosphere ) );
-					const opacity = float( planet.rings ? planet.ringOpacity ?? 0.85 : 0 );
-					let pigment = albedo.rgb, detail = mask, grain = orbitalDetail( planet, mask, localLight ), cities = float( 0 );
+					const rings = planet.rings ? createRings( { planet, light: localLight, eye: localEye, sunlight: starlight } ) : null;
+					const giant = isGiant( planet ) ? createGiant( { planet, renderer, light: localLight, eye: localEye, sunlight: starlight, rings } ) : null;
+					let pigment = albedo.rgb, detail = mask, grain = giant ? null : orbitalDetail( planet, mask, localLight ), cities = float( 0 );
 
 					if ( night ) {
 
@@ -7600,39 +7560,29 @@
 
 					}
 
-					material.colorNode = planetSurface( positionGeometry, localEye, localLight, starlight, air,
-						pigment, detail, cities, opacity, grain, float( night ? 1 : 0 ) );
+					material.colorNode = giant ? giant.surface : planetSurface( positionGeometry, localEye, localLight, starlight, air,
+						pigment, detail, cities, rings ? rings.shade : float( 1 ), grain, float( night ? 1 : 0 ) );
 					const mesh = new THREE.Mesh( sphere, material );
 					mesh.rotation.order = 'ZYX';
 					mesh.rotation.z = planet.tilt ?? ( planet.seed % 70 * 0.01 );
 
-					if ( atmosphere > 0.03 ) {
+					if ( giant || atmosphere > 0.03 ) {
 
-						const material = new THREE.MeshBasicNodeMaterial( {
+						const material = giant ? giant.shell : new THREE.MeshBasicNodeMaterial( {
 							side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
 						} );
-						material.colorNode = planetAir( positionGeometry, localEye, localLight, air );
+						if ( ! giant ) material.colorNode = planetAir( positionGeometry, localEye, localLight, air );
 						const shell = new THREE.Mesh( sphere, material );
 						shell.scale.setScalar( 1.046 );
 						shell.name = 'Orbital air';
 						shell.raycast = () => {};
+						if ( giant ) shell.scale.setScalar( giant.thickness );
 
 						mesh.add( shell );
 
 					}
 
-					if ( planet.rings ) {
-
-						const rings = new THREE.RingGeometry( 1.22, 2.25, 192 );
-						const band = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, side: THREE.DoubleSide } );
-						const color = planetRing( positionGeometry, localLight, starlight, uniform( tint ), opacity );
-						band.colorNode = color.rgb;
-						band.opacityNode = color.a;
-						const ring = new THREE.Mesh( rings, band );
-						ring.rotation.x = half * 0.5;
-						mesh.add( ring );
-
-					}
+					if ( rings ) mesh.add( rings.mesh );
 
 					const samples = new THREE.EllipseCurve( 0, 0, d, d ).getPoints( 192 );
 					const path = new THREE.Line( new THREE.BufferGeometry().setFromPoints( samples ), orbitLine );
@@ -7649,7 +7599,7 @@
 						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
 						brightness: THREE.MathUtils.clamp( flux ** 0.22, 0.17, 2.4 ),
 						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296,
-						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance
+						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance, giant
 					};
 					addMoons( group, body, starlight );
 					return body;
@@ -7690,7 +7640,13 @@
 					}
 
 				} );
-				for ( const body of bodies ) body.map.dispose();
+				for ( const body of bodies ) {
+
+					body.map.dispose();
+					body.giant?.dispose();
+
+				}
+
 				planetary.nightFallback.dispose();
 				planetary = null;
 				systemFlight = null;
@@ -7863,10 +7819,11 @@
 
 				for ( const body of bodies ) {
 
-					const { planet, mesh, size, moons, localLight } = body;
+					const { planet, mesh, size, moons, localLight, giant } = body;
 					positionAt( mesh.position, body, days, planet.seed * turn / 4294967296 );
 					mesh.rotation.y = days * turn / body.spin - ( planet.name === 'Earth' ? Math.PI / 2 : 0 );
 					mesh.scale.setScalar( size );
+					giant?.update( days );
 					body.worldSize = size * au;
 					body.worldCenter.copy( center.value ).addScaledVector( mesh.position, au );
 					planetInverse.copy( mesh.quaternion ).invert();

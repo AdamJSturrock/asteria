@@ -2,7 +2,7 @@
 
 Written 17 December 2026 against commit 1232eb9. Times are AI working time and leave out waiting for the shared GPU slot.
 
-Research notes: [audit of today's build](planet-quality/notes/01-audit.md) · [level of detail](planet-quality/notes/02-lod-persistence.md) · [world generation](planet-quality/notes/03-world-generation.md) · [air and clouds](planet-quality/notes/04-atmosphere-clouds.md) · [ground](planet-quality/notes/05-ground-quality.md) · [prior art and licences](planet-quality/notes/06-prior-art.md) · [the case against this plan](planet-quality/notes/07-critic.md)
+Research notes: [audit of today's build](planet-quality/notes/01-audit.md) · [level of detail](planet-quality/notes/02-lod-persistence.md) · [world generation](planet-quality/notes/03-world-generation.md) · [air and clouds](planet-quality/notes/04-atmosphere-clouds.md) · [ground](planet-quality/notes/05-ground-quality.md) · [prior art and licences](planet-quality/notes/06-prior-art.md) · [the case against this plan](planet-quality/notes/07-critic.md) · [your own planet demo](planet-quality/notes/08-owner-planet-demo.md)
 
 ## 1. The answer in plain words
 
@@ -67,7 +67,7 @@ seed ─► planetsFor ─► worker: plates, climate, erosion, river graph     
 2. **The GPU then bakes one global height map**, 1,024 px a face, with ranges, coasts, basins and large craters. It is read back once (13 to 25 MB). From then on JavaScript and the GPU read the same numbers, so nobody writes that large shader twice.
 3. **Detail finer than about 20 km is a short, closed list of bands.** Each is a pure function of place, written in both languages, with a test that compares them.
 4. **Crowds use read-back.** Trees, grass, stones and creatures make thousands of height calls. They read a small CPU cache of tiles near the ship. Landing gear, hull and feet call the JavaScript version, which is never late.
-5. **Rivers have one owner: the planet's graph.** The survey on `claude/rivers-and-sun` carves the ground only below 14 km, so land changes shape as you arrive. Until tiles land, the graph feeds that survey its trunk rivers and outlets. After that, [InertialRef's refinement](https://github.com/jonjaques/inertialref/blob/main/packages/universe/src/drainageRefinement.ts) (Apache-2.0), which adds creeks as a pure function of place, replaces the carving.
+5. **Rivers: the planet's graph owns the trunks, and the survey owns the valleys between them.** The survey on `claude/rivers-and-sun` shapes whole hillsides at 80 m, which is what makes the ground look good, so we keep it. It must first become part of the place: today two neighbouring surveys disagree about the same ground by 42 to 106 m typically, and by up to 860 m (**measured**, item 4a). Once tiles exist, they bake the survey's result.
 
 Rejected: building each tile from its parent. It is cheaper, but then JavaScript cannot answer "how high is it here?" without waiting for the GPU.
 
@@ -126,6 +126,7 @@ Medium is the default on a base M4. Low is for phones and integrated graphics.
 | Nanite-style clusters | WebGPU has no mesh shaders |
 | Adopt [InertialRef](https://github.com/jonjaques/inertialref) whole | Closest project to ours, with superb engineering notes. It is its own TypeScript app, has no plants or ground textures, and its dry worlds look bare |
 | Adopt takram's volumetric clouds | Its WebGPU port takes 11.6 ms on an M4 mini at only 1440 x 900, and draws nothing from whole-planet distance |
+| Adopt your own [forest planet demo](planet-quality/notes/08-owner-planet-demo.md) whole | Lovely valley, very good maths, one cloud field. But beyond the valley its land has no detail finer than about 6 km, and it makes one kind of world at one size. We take its tree outlines and several ideas |
 | AI-generated terrain | The best open model is a 1.1 GB download and cannot join our rivers |
 
 ## 3. Today, in pictures
@@ -179,7 +180,8 @@ Ranked by how much better the picture gets for each hour of work. "Gain" is my j
 | 1 | Draw the galaxy once | all | pays for the rest | 0.75 to 1 | – |
 | 2 | Fix the broken frames on the way down | E G | 4 | 1 to 1.5 | Both branches merged |
 | 3 | Light the ground properly | G E | 5 | 1 to 1.5 | 2 |
-| 4 | Hills and mountains in free flight | G E | 4 | 1 to 1.5 | Rivers branch merged |
+| 4a | Make river surveys agree with each other | G E | 3 | 0.75 to 1 | Rivers branch merged |
+| 4 | Hills and mountains in free flight | G E | 4 | 1 to 1.5 | 4a |
 | 5 | Object shadows to 350 m, not 112 m | G | 2.5 | 0.5 to 0.75 | 3 |
 | 6 | Real ground materials | G | 5 | 2 to 3 | Rivers branch merged |
 | 7 | Gas giants, ice giants and rings | O E | 4 | 1.5 to 2.5 | – |
@@ -192,12 +194,12 @@ Ranked by how much better the picture gets for each hour of work. "Gain" is my j
 | 14 | Night sides | O E | 1.5 | 0.5 to 0.75 | 9, 11 |
 | 15 | **One terrain from orbit to boots** | all | 5 | 7 to 10 | 11 to finish; can start now |
 | 16 | Mountain shadows and light from the sky | E G | 2.5 | 1 to 1.5 | 15 |
-| 17 | Grass, and plants that stay where they grew | G | 3 | 2 to 3 | 15 |
+| 17 | Grass, far forests, and plants that stay where they grew | G E | 3.5 | 3 to 4.5 | 15 |
 | 18 | Cheaper, sharper clouds with light shafts | E G | 2 | 2 to 3 | 10 |
 | 19 | Wet ground, snow cover, footprints | G | 1.5 | 1 | 6 |
-| 20 | Landing sites and saved links that stay put | G | 1 | 0.5 to 0.75 | 15 |
+| 20 | Landing sites and saved links that stay put, land anywhere | G | 1.5 | 0.8 to 1.25 | 15 |
 
-Total: about 38 to 55 hours in series. Item 15 ranks low per hour, but it is the only one that makes the trip seamless, and 16, 17 and 20 need it.
+Total: about 40 to 57 hours in series. Item 15 ranks low per hour, but it is the only one that makes the trip seamless, and 16, 17 and 20 need it.
 
 ### 1. Draw the galaxy once
 - **Fixes:** 11 to 14 ms of GPU time a frame spent redrawing stars and dust behind the planet, most of it hidden by the planet or by daylight. The app only thins the galaxy once a frame passes 27 ms, and never on shared links, so players mostly just lose frame rate.
@@ -220,9 +222,17 @@ Total: about 38 to 55 hours in series. Item 15 ranks low per hour, but it is the
 - **Files:** `AsteriaFlight.js` (`surfaceFrame`, `draw`); the renderer and `flightSky` in the page.
 - **Proof:** the same seat before and after on six worlds. A test that a flat white card under a 45 degree sun reads 4 to 1.
 
+### 4a. Make river surveys agree with each other
+- **Fixes:** the ground changes under you. Each survey covers 41 km, centres are 20 km apart, and each seeds its hills from its own centre. Where two overlap, the same spot differs by 42 m (plains) to 106 m (uplands) typically, and 860 m at worst. Past 13 km from a centre, one replaces the other.
+- **Approach:** take the hills from noise fixed to the planet, not to the survey. Give every place one owner survey. Run it in a worker: it takes 0.8 to 1.3 s of CPU here. Then test neighbours against each other.
+- **If borders still differ by more than about 2 m:** blend over 2 km where no river crosses. If that fails, use [InertialRef's method](https://github.com/jonjaques/inertialref/blob/main/packages/universe/src/drainageRefinement.ts) (Apache-2.0).
+- **Source:** our own code.
+- **Files:** `AsteriaDrainage.js` and `AsteriaRivers.js` on `claude/rivers-and-sun`.
+- **Proof:** [river-survey-seam.mjs](planet-quality/tools/river-survey-seam.mjs) runs on the CPU in seconds. It must fall from 42 to 106 m to under 2.
+
 ### 4. Hills and mountains in free flight
 - **Fixes:** the flat plain at every height below 30 km ([300 m](planet-quality/captures/audit/earth-300m.jpg), [3 km on ice](planet-quality/captures/audit/ice-3km.jpg)).
-- **Approach:** put the prototype's relief bands, from 130 km down to 100 m, into today's `mappedElevation`. Mountains where the map is high, plains where it is low, broken coasts in place of ruler-straight ones. They are fixed to the planet, so they stay when the new terrain arrives.
+- **Approach:** put the prototype's relief bands, from 130 km down to 100 m, into today's `mappedElevation`. Mountains where the map is high, plains where it is low, broken coasts in place of ruler-straight ones. They are fixed to the planet, so they stay when the new terrain arrives. The rivers branch now adds hill country inside its surveys on wet worlds, so start with the dry ones and keep the two from stacking.
 - **Source:** our own prototype, `heightAt` in [webgpu_planet_tiles.html](../examples/webgpu_planet_tiles.html).
 - **Files:** `AsteriaTerrain.js`, after the rivers branch merges, because its surveys read the same function.
 - **Proof:** the Land button and free flight look equally rich at 300 m. `terrain.update` stays under 6 ms in forward flight at 300 m (3.7 today).
@@ -263,13 +273,14 @@ Total: about 38 to 55 hours in series. Item 15 ranks low per hour, but it is the
 ### 10. One weather, and an entry you can feel
 - **Fixes:** two unrelated cloud patterns on screen at once between 280 and 17 km ([where the map says clear, the sky is overcast](planet-quality/captures/audit-clouds.jpg)). No whiteout, because the nearest cloud sample is 955 m from your eye.
 - **Approach:** one weather map per planet: cover, high ice, storms and cloud height, with cyclones, storm tracks and clear deserts. One density function reads it from any distance, with detail fading by pixel size. Stop painting cloud into the planet's colour. Add 12 short steps near the eye and wisps that streak with speed. Storm cells from the storms branch sit inside the map's storms.
-- **Source:** [web-planet](https://github.com/theanandprasad/web-planet) (MIT), [webgpu-skyscape](https://github.com/nagoya0/webgpu-skyscape) (MIT; keep takram's notice; leave its `drops.ts` and `structureNormal`, which follow Shadertoy code). Our own cloud noise, already written for the prototype.
+- **Source:** [web-planet](https://github.com/theanandprasad/web-planet) (MIT), [webgpu-skyscape](https://github.com/nagoya0/webgpu-skyscape) (MIT; keep takram's notice; leave its `drops.ts` and `structureNormal`, which follow Shadertoy code). Our own cloud noise, already written for the prototype. Read the belts and fading layers in your demo's `planetAtmosphere.js` first.
 - **Files:** new `AsteriaWeatherMap.js` and `AsteriaClouds.js`; `AsteriaSky.js`; `planetTexture`.
 - **Proof:** one cyclone framed at 400, 60, 12 and 3 km. A test that average cover stays within 5% from 10 km pixels to 10 m pixels.
 
 ### 11. Real worlds: the pipeline, Earth-like and ocean
 - **Fixes:** six planet types coloured from the same noise, with a marbled look and coasts that have no reason to be there ([Earth-like](planet-quality/captures/audit/earth-space.jpg), [its low orbit](planet-quality/captures/audit/earth-orbit.jpg)).
 - **Approach:** plates, sea level, winds, rain shadow, erosion and the river graph in a worker. One GPU bake of height, normal, colour and climate, read back once. Today's globe and today's ground both read it, so they agree before tiles exist.
+- **Rivers:** the graph hands each survey its trunk rivers, with bed height, flow and width. Today no river can be wider than about 160 m, because every survey drains only itself.
 - **Source:** worldsmith (MIT; skip `real-data.js` and `realism.js`, whose colours need a credit), InertialRef's river graph (Apache-2.0, keep its NOTICE).
 - **Files:** new `AsteriaWorldSpec.js`, `AsteriaWorldgen.worker.js`, `AsteriaPlanetKernel.js`; `planetTexture`; `AsteriaGeography.js`.
 - **Proof:** globes beside NASA photographs. The same record from the same seed on every run. A test that each address keeps its planet's type, size and orbit.
@@ -284,7 +295,7 @@ Total: about 38 to 55 hours in series. Item 15 ranks low per hour, but it is the
 
 ### 13. Sea and shore
 - **Approach:** one sun-glint formula at every height, wave roughness that grows with distance, wet sand, refraction over shallows.
-- **Source:** our own `AsteriaWater.js`; note 05.
+- **Source:** our own `AsteriaWater.js`; note 05. From your demo: wave lengths that divide 1,024 m exactly stay steady anywhere on the globe.
 - **Files:** `AsteriaWater.js`; the terrain material.
 - **Proof:** glint from 450 km to the beach without a jump in brightness.
 
@@ -295,10 +306,10 @@ Total: about 38 to 55 hours in series. Item 15 ranks low per hour, but it is the
 
 ### 15. One terrain from orbit to boots
 - **Fixes:** the swap between 88 and 17 km ([hand-over](planet-quality/captures/audit-handover.jpg)), the featureless middle altitudes ([30 km](planet-quality/captures/audit/earth-30km.jpg), [300 m](planet-quality/captures/audit/earth-300m.jpg)), and up to 10.7 ms of CPU time when today's grids rebuild in forward flight.
-- **Approach:** section 2.2. `terrain` and `geography` keep their names and calls as an adapter, so ship, trees, water, reef, outpost and creatures keep working. Includes rivers in tiles, Earth's real elevation, the frame fixed to the planet, and reversed depth.
+- **Approach:** section 2.2. `terrain` and `geography` keep their names and calls as an adapter, so ship, trees, water, reef, outpost and creatures keep working. Includes the river survey baked into tiles (about 110 lines ported to WGSL), Earth's real elevation, the frame fixed to the planet, and reversed depth.
 - **Source:** web-planet (MIT), [CDLOD](https://github.com/fstrugar/CDLOD) (MIT), InertialRef's rules (Apache-2.0), and our prototype, which already has the tile picker, the compute baking, the blending and the agreement test.
 - **Files:** new `AsteriaPlanetTiles.js` and `AsteriaPlanetHeight.js`; rewritten `AsteriaTerrain.js` and `AsteriaGeography.js`; `surfaceFrame`. About half of `test/e2e/asteria-terrain.js` reads today's meshes and must be rewritten.
-- **Traps:** share texels across cube edges, where the prototype was up to 46 m out. Leave room for parents: the prototype's 768 tiles were all in use on the ground, and after a very fast plunge about 1,900 more were queued, with coarser parents standing in. Keep 2,048 small height tiles, as note 02 says, and ask for the nearest first. Ask the graphics card before requesting 768 texture layers. Write layers with `.depth()` before `.store()`.
+- **Traps:** share texels across cube edges, where the prototype was up to 46 m out. Leave room for parents: the prototype's 768 tiles were all in use on the ground, and after a very fast plunge about 1,900 more were queued, with coarser parents standing in. Keep 2,048 small height tiles, as note 02 says, and ask for the nearest first. Cull each tile by its own ground height. The committed prototype pads every tile by 9.5 km, so it keeps small tiles behind you. Ask the graphics card before requesting 768 texture layers. Write layers with `.depth()` before `.store()`.
 - **Proof:** it ships behind `?tiles` and becomes the default only when it beats the old path in every audit view, stays under 14.5 ms, and a 60-frame descent from 120 km to 2 km shows no jump between frames.
 
 ### 16. Mountain shadows and light from the sky
@@ -306,9 +317,9 @@ Total: about 38 to 55 hours in series. Item 15 ranks low per hour, but it is the
 - **Source:** spherecraft's `TerrainLightMap` (MIT).
 - **Files:** new `AsteriaTerrainLight.js`. **Proof:** a low-sun valley with and without it.
 
-### 17. Grass, and plants that stay where they grew
-- **Approach:** 60,000 to 90,000 blades placed by compute. Trees and stones placed in cells fixed to the planet, so the same tree is there next time. Distant forest tint equals the average of the trees.
-- **Source:** [false-earth](https://github.com/momentchan/false-earth) grass (MIT, credit requested; not its astronaut model), ProcThreeTree (MIT), and the stones already on `claude/rivers-and-sun`.
+### 17. Grass, far forests, and plants that stay where they grew
+- **Approach:** 60,000 to 90,000 blades placed by compute. Trees and stones placed in cells fixed to the planet, so the same tree is there next time. Distant forest tint equals the average of the trees. Between 660 m and 26 km, add a far layer of tree clumps as camera-facing pictures, cut to eight-corner outlines so they cost little.
+- **Source:** [false-earth](https://github.com/momentchan/false-earth) grass (MIT, credit requested; not its astronaut model); `impostorSilhouettes.js` and the far-layer idea from your [forest planet demo](https://github.com/AdamJSturrock/ProcThreeTree/tree/showcase/benchmarks-and-demo) (MIT, keep the SamG-Coder notice; not its tree placement, which changes between visits); and the stones already on `claude/rivers-and-sun`.
 - **Files:** `AsteriaFlora.js`, `AsteriaScatter.js`. **Proof:** land twice from opposite headings and compare.
 
 ### 18. Cheaper, sharper clouds with light shafts
@@ -318,8 +329,8 @@ Total: about 38 to 55 hours in series. Item 15 ranks low per hour, but it is the
 ### 19. Wet ground, snow cover, footprints
 - **Approach:** driven by the rain and snow the storms branch already reports. **Source:** note 05. **Files:** `AsteriaGround.js`, `AsteriaPilot.js`. **Proof:** the same spot dry, in rain, an hour later.
 
-### 20. Landing sites and saved links that stay put
-- **Approach:** the scripted cove becomes a fixed place on the planet, blended into the same height function. Old links that now open over sea move to the nearest shore.
+### 20. Landing sites and saved links that stay put, land anywhere
+- **Approach:** the scripted cove becomes a fixed place on the planet, blended into the same height function. Old links that now open over sea move to the nearest shore. Double-click any place to fly down to it, as in your demo.
 - **Source:** note 02, section 4.9. **Files:** new `AsteriaStamps.js`; `AsteriaOutpost.js`. **Proof:** the same cove from four headings.
 
 ## 6. What to do first
@@ -338,12 +349,12 @@ With three agents side by side:
 
 | Phase | Agent 1 | Agent 2 | Agent 3 | Wall time | What you will see |
 |---|---|---|---|---|---|
-| **A** | 1, 2, 3, 5 | 4, 6 | 7, 8 | 3.5 to 5 h | Headroom. A clean descent. Ground with light, hills, shadow and real materials. Giants worth stopping for |
+| **A** | 1, 2, 3, 5 | 4a, 4, 6 | 7, 8 | 4 to 5.5 h | Headroom. A clean descent. Ground with light, hills, shadow and real materials. Giants worth stopping for |
 | **B** | 9, 10 | 11, 12 | 15, behind `?tiles` | 8.5 to 12 h | Worlds with geology. You fly into the cloud you saw from orbit. The swap gone, when you turn the switch on |
 | **Look** | | | | your call | Compare the two terrains on the same route, and choose |
-| **C** | 13, 14 | 16, 17 | 18, 19, 20 | 4 to 5 h | Grass, long shadows, shores, shafts of light |
+| **C** | 13, 14 | 16, 17 | 18, 19, 20 | 4 to 6 h | Grass, long shadows, shores, shafts of light |
 
-About 16 to 22 hours of working time with three agents, plus the GPU queue. Every "proof" line needs a turn on the GPU. Today one turn took over 70 minutes to come round, so batch captures and reserve a block of GPU time for phase B.
+About 17 to 24 hours of working time with three agents, plus the GPU queue. Every "proof" line needs a turn on the GPU. Today one turn took over 70 minutes to come round, so batch captures and reserve a block of GPU time for phase B.
 
 Rebuild the audit grid at the end of each phase with [capture-audit.mjs](planet-quality/capture-audit.mjs). It took 7 minutes on the GPU.
 
@@ -353,7 +364,7 @@ Asteria is public and MIT. I or the research team opened the licence file of eac
 
 | Use | Projects | Duty |
 |---|---|---|
-| **Directly** | [worldsmith](https://github.com/ovidiuvio/worldsmith), [spherecraft](https://github.com/AI-Three-D/spherecraft), [web-planet](https://github.com/theanandprasad/web-planet), [webgpu-skyscape](https://github.com/nagoya0/webgpu-skyscape), [webgpu-sky-atmosphere](https://github.com/JolifantoBambla/webgpu-sky-atmosphere), [Hillaire's sky](https://github.com/sebh/UnrealEngineSkyAtmosphere), [CDLOD](https://github.com/fstrugar/CDLOD), [false-earth](https://github.com/momentchan/false-earth), three.js addons (all MIT) | Keep each notice in `notices/` |
+| **Directly** | [worldsmith](https://github.com/ovidiuvio/worldsmith), [spherecraft](https://github.com/AI-Three-D/spherecraft), [web-planet](https://github.com/theanandprasad/web-planet), [webgpu-skyscape](https://github.com/nagoya0/webgpu-skyscape), [webgpu-sky-atmosphere](https://github.com/JolifantoBambla/webgpu-sky-atmosphere), [Hillaire's sky](https://github.com/sebh/UnrealEngineSkyAtmosphere), [CDLOD](https://github.com/fstrugar/CDLOD), [false-earth](https://github.com/momentchan/false-earth), three.js addons, `impostorSilhouettes.js` from ProcThreeTree (all MIT) | Keep each notice in `notices/`. ProcThreeTree's names SamG-Coder and contributors |
 | **With conditions** | [InertialRef](https://github.com/jonjaques/inertialref) (Apache-2.0): keep licence and NOTICE, say what we changed. [Bruneton's tables](https://github.com/ebruneton/precomputed_atmospheric_scattering) (BSD-3). [Johansen's erosion filter](https://blog.runevision.com/2026/03/fast-and-gorgeous-erosion-filter.html) (MPL-2.0): one file that keeps its header, or write our own | As stated |
 | **Ideas only** | Cosmos Journeyer (AGPL), Proland's shaders (GPL-3), World Orogen and gaseous-giganticus (GPL), the 2024 triangle bisection code and planet-explorer (no licence), all game talks | Copy nothing |
 
@@ -366,7 +377,7 @@ Asteria is public and MIT. I or the research team opened the licence file of eac
 | It does not hold 60 fps on a base M4 | Item 1 first. Default to 1536 x 960. A governor. Three quality levels. Measure at every phase |
 | Consistent but dull | Look work is phase A, not last. Every phase ends with the grid in front of you |
 | The new terrain breaks ships, trees, water or creatures | It sits behind the same calls, and behind `?tiles`, until it wins |
-| Rivers change shape as you arrive | One owner: the planet's graph. Today's survey follows it, then retires |
+| Ground changes as one river survey replaces another | Item 4a, with a CPU test. Later the planet's graph gives every survey the same trunk rivers |
 | Copied code is young: most of the best projects have under 40 stars | Copy small parts, with tests, and read them for pasted code |
 | Saved links to a beach open over sea | Item 20 moves them to the nearest shore. Coastlines change once, so tell players |
 
@@ -377,3 +388,5 @@ Asteria is public and MIT. I or the research team opened the licence file of eac
 4. Does the worker give the same planet in Chrome, Safari and Firefox?
 
 **What changed after the critic.** A separate agent argued against my first draft ([note 07](planet-quality/notes/07-critic.md)). I accepted: ground and light first; giants early; Sol, moons, cloud worlds and seas added; the global height baked once and read back, not written in two languages; tiles split by pixels; a tighter frame line; honest hours. I kept one thing it wanted to leave open. It said to build the new terrain only if the cheap fixes leave a visible swap. The prototype and the hand-over pictures convince me they will, so item 15 goes ahead in parallel, behind a switch, and you make the final choice by eye.
+
+**What changed after reading your planet demo.** I had your ProcThreeTree planet checked as a replacement for the prototype ([note 08](planet-quality/notes/08-owner-planet-demo.md)). It is not the better base, for the reasons in section 2.6, but it gave us tree outlines, the far forest, cloud belts and land-anywhere. Checking the rivers branch at the same time changed the rivers decision and added item 4a.

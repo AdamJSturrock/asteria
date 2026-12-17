@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three/webgpu';
 import { createGeography } from '../../examples/jsm/asteria/AsteriaGeography.js';
+import { layersOf } from '../../examples/jsm/asteria/AsteriaGround.js';
+import { MIDDLE, bakeGround, kinds } from '../../examples/jsm/asteria/AsteriaGroundBake.js';
+import { createRelief } from '../../examples/jsm/asteria/AsteriaRelief.js';
 import { createTerrain } from '../../examples/jsm/asteria/AsteriaTerrain.js';
 import { createWater } from '../../examples/jsm/asteria/AsteriaWater.js';
 
@@ -38,7 +41,9 @@ const b = frame( new THREE.Quaternion().setFromAxisAngle( up, Math.PI / 2 ) );
 for ( const [ x, z ] of [[ 0, 0 ], [ 8, 3 ], [ 0, - 520 ], [ - 1200, 0.001 ], [ - 1200, - 0.001 ], [ 4000, 7200 ], [ 1900000, 4000 ]] ) {
 
 	const h = seaHeight( a.terrain, x, z );
-	assert( Math.abs( h - 800 ) <= 82, 'No artificial beach, channel, shelf or flattening at range' );
+	// A level map has no mountains to place, only hills. Across 60,000 spots
+	// they stay within 501 m of it, so 550 m would mean an invented landform.
+	assert( Math.abs( h - 800 ) <= 550, 'No artificial beach, channel, shelf or flattening at range' );
 	assert( Math.abs( h - seaHeight( b.terrain, z, - x ) ) < 1e-5, 'Relief rotated with the camera' );
 
 }
@@ -83,6 +88,22 @@ for ( const height of [ - 1000, - 0.01, 0, 0.01, 170 ] ) {
 }
 
 surface.fill( 800 );
+// A pilot looking for somewhere to set down is offered dry, level ground.
+const drop = ( x, z ) => {
+
+	const heights = [];
+	for ( let k = 0; k < 9; k ++ ) heights.push( a.terrain.heightAt( x + ( k % 3 - 1 ) * 56, z + ( Math.floor( k / 3 ) - 1 ) * 70 ) );
+	return Math.max( ...heights ) - Math.min( ...heights );
+
+};
+
+for ( const [ x, z ] of [[ 0, 0 ], [ 5200, - 900 ], [ - 14000, 8000 ]] ) {
+
+	const spot = a.terrain.levelNear( x, z );
+	assert( Math.hypot( spot.x - x, spot.z - z ) <= 700 && drop( spot.x, spot.z ) <= drop( x, z ) + 0.1, 'Offered a worse landing spot' );
+
+}
+
 const spacing = g => g.attributes.position.getX( 1 ) - g.attributes.position.getX( 0 );
 const activeGrids = () => a.grids.filter( mesh => mesh.visible ).map( mesh => mesh.geometry ).sort( ( l, r ) => spacing( l ) - spacing( r ) );
 function checkSeams( x, z, altitude ) {
@@ -255,5 +276,124 @@ assert.notEqual( alternate.geography.heightAt( diveX, diveZ ), sea.geography.hei
 const earth = frame( new THREE.Quaternion() );
 assert.equal( earth.geography.heightAt( diveX, diveZ ), - 3700, 'Earth bathymetry was modified' );
 for ( const world of [ sea, revisit, alternate, earth ] ) world.terrain.dispose();
+
+// Ranges stand where the map is high, plains lie where it is low, and no
+// band of relief may move a coast. Check every kind of world in both frames.
+for ( const surface of [ 'earth', 'ocean', 'desert', 'ice', 'lava', 'rock' ] ) {
+
+	const { raise } = createRelief( { surface, seed: 4021, low: 400, high: 2400 } );
+	const reach = mapped => {
+
+		let least = Infinity, most = - Infinity;
+		for ( let i = 0; i < 4000; i ++ ) {
+
+			const y = 1 - 2 * ( i + 0.5 ) / 4000, q = Math.sqrt( 1 - y * y ), turn = i * 2.399963;
+			const h = raise( radius * q * Math.cos( turn ), radius * y, radius * q * Math.sin( turn ), mapped );
+			least = Math.min( least, h );
+			most = Math.max( most, h );
+
+		}
+
+		return [ least, most ];
+
+	};
+
+	const [ bottom, top ] = reach( 2600 ), [ floor, rise ] = reach( 120 );
+	assert( top - bottom > 1200, 'No mountains in the highlands of ' + surface );
+	assert( rise - floor < 420 && rise - floor > 60, 'Plains are not plains on ' + surface + ': ' + ( rise - floor ) );
+	assert( reach( 0.5 )[ 0 ] > 0 && reach( 8 )[ 0 ] > 0, 'Relief sank a coast' );
+	if ( surface === 'earth' || surface === 'ocean' ) assert( reach( - 0.5 )[ 1 ] < 0 && reach( - 900 )[ 1 ] < 0, 'Relief raised the sea floor into the air' );
+	assert.equal( raise( radius, 0, 0, 0 ), 0 );
+	// Walk over a pole and along a meridian in 5 cm steps.
+	let last;
+	for ( let i = - 400; i < 400; i ++ ) {
+
+		const h = raise( i * 0.05, Math.sqrt( radius * radius - ( i * 0.05 ) ** 2 ), 0.0001 * Math.sign( i ), 2000 );
+		if ( last !== undefined ) assert( Math.abs( h - last ) < 0.2, 'A step of ' + Math.abs( h - last ) + ' m at the pole' );
+		last = h;
+
+	}
+
+	// No cliffs where one cell of craters, cracks or ledges meets the next.
+	for ( let i = 0; i < 1500; i ++ ) {
+
+		const turn = i * 2.399963, y = 1 - 2 * ( i + 0.5 ) / 1500, q = Math.sqrt( 1 - y * y );
+		let before;
+		for ( let d = 0; d < 240; d += 12 ) {
+
+			const at = turn + d / radius / Math.max( 0.05, q ), step = raise( radius * q * Math.cos( at ), radius * y, radius * q * Math.sin( at ), 1500 );
+			if ( before !== undefined ) assert( Math.abs( step - before ) < 12 * 6, 'A cliff of ' + Math.abs( step - before ) + ' m on ' + surface );
+			before = step;
+
+		}
+
+		const near = raise( radius * q * Math.cos( turn ) + 0.01, radius * y, radius * q * Math.sin( turn ), 1500 );
+		assert( Math.abs( near - raise( radius * q * Math.cos( turn ), radius * y, radius * q * Math.sin( turn ), 1500 ) ) < 0.1, 'Ground torn on ' + surface );
+
+	}
+
+	// Rings that leave out fine bands stay close to the ground they simplify.
+	for ( let i = 0; i < 300; i ++ ) {
+
+		const turn = i * 1.7, at = [ radius * Math.cos( turn ) * 0.8, radius * 0.6, radius * Math.sin( turn ) * 0.8, 2000 ];
+		assert( Math.abs( raise( ...at, 64 ) - raise( ...at ) ) < 64, 'Coarse ground strays too far' );
+
+	}
+
+}
+
+// Molten ground follows the map from orbit, row for row.
+{
+
+	const lake = { width: 4, height: 2, surface: new Int16Array( 8 ).fill( 500 ), pixels: new Uint8Array( 32 ), mask: new Uint8Array( 32 ) };
+	// North row of the map, longitude texel 2. Masks are stored south row first.
+	lake.mask[ ( 4 + 2 ) * 4 + 1 ] = 255;
+	const body = { ...planet, surface: 'lava' };
+	const geography = createGeography( { planet: body, radius, globe: { quaternion: new THREE.Quaternion() }, albedo: { userData: { geography: { reference: lake } } } } );
+	let hottest = 0, north = 0;
+	const uv = new THREE.Vector2();
+	for ( let i = 0; i < 2000; i ++ ) {
+
+		const x = 4e6 * Math.sin( i * 12.9 ), z = 4e6 * Math.cos( i * 4.1 );
+		const glow = geography.glowAt( x, z );
+		assert( glow >= 0 && glow <= 1 );
+		if ( glow <= hottest ) continue;
+		hottest = glow;
+		geography.uvAt( x, z, uv );
+		north = uv.y;
+
+	}
+
+	assert( hottest > 0.4 && north > 0.5, 'The lava lake is not where the map shows it' );
+
+}
+
+// Each baked square keeps the colour it was given, seen from far away, and
+// tiles without a seam.
+for ( const kind of kinds ) {
+
+	const n = 64, { colour, normal, steep } = bakeGround( kind, n, 11 );
+	const mean = new THREE.Color( 0 ), texel = new THREE.Color();
+	for ( let k = 0; k < n * n; k ++ ) mean.add( texel.setRGB( colour[ k * 4 ] / 255, colour[ k * 4 + 1 ] / 255, colour[ k * 4 + 2 ] / 255, THREE.SRGBColorSpace ) );
+	mean.multiplyScalar( 1 / n / n / MIDDLE );
+	for ( const c of mean.toArray() ) assert( Math.abs( c - 1 ) < 0.012, 'Distant ' + kind + ' changes colour: ' + c );
+	assert( steep > 0 && normal.some( v => v !== 128 ), 'No surface detail in ' + kind );
+	let inside = 0, across = 0;
+	for ( let k = 0; k < n; k ++ ) {
+
+		inside += Math.abs( colour[ ( k * n + 30 ) * 4 + 3 ] - colour[ ( k * n + 31 ) * 4 + 3 ] );
+		across += Math.abs( colour[ k * n * 4 + 3 ] - colour[ ( k * n + n - 1 ) * 4 + 3 ] );
+
+	}
+
+	assert( across < inside * 2.2 + 200, 'A seam in ' + kind );
+
+}
+
+// The ground takes its colours from the planet, not from a fixed palette.
+const wine = layersOf( { surface: 'earth', foliage: { meadow: 0x7a2f45, tip: 0xc07a8c } } ).list;
+assert( wine[ 0 ].color.r > 2 * wine[ 0 ].color.g && wine[ 0 ].follow === 1, 'A wine-red world turned green' );
+const carbon = layersOf( { surface: 'rock', color: '#2c2b30' } ).list;
+assert( Math.max( ...carbon.filter( Boolean ).map( layer => Math.max( ...layer.color.toArray() ) ) ) < 0.13, 'A carbon world turned pale' );
 
 console.log( 'Asteria terrain: planet-fixed relief, oceans, coastlines, guided landing and LOD seams passed.' );

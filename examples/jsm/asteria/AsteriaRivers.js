@@ -275,9 +275,10 @@ function nearestReach( { starts, links, curves }, cell ) {
 
 }
 
-// Paint running water and damp banks into the ground material.
-export function applyRivers( material, basin, radius, { storm, light, ripples }, clock ) {
+// Where each pixel of ground lies on the survey, and its nearest river.
+export function findBanks( basin, radius ) {
 
+	if ( basin.banks ) return basin.banks;
 	const { east, south, offset, active } = basin.uniforms;
 	const ground = positionWorld.xz;
 	const d2 = ground.dot( ground );
@@ -287,6 +288,15 @@ export function applyRivers( material, basin, radius, { storm, light, ripples },
 	const metres = vec2( here.dot( east ), here.dot( south ) ).add( offset ).toVar();
 	const cell = metres.div( SPACING ).add( CELLS / 2 );
 	const reach = nearestReach( basin, cell ).toVar();
+	return basin.banks = { ground, metres, reach, edge: mix( 1000, reach.x, active ) };
+
+}
+
+// Paint running water and damp banks into the ground material.
+export function applyRivers( material, basin, radius, { storm, light, ripples }, clock ) {
+
+	const { east, south, active } = basin.uniforms;
+	const { ground, metres, reach } = findBanks( basin, radius );
 	const width = reach.y, fall = reach.z.max( 0 );
 	const pixel = fwidth( ground ).length().max( 0.004 );
 	// Bars and undercuts break up the bank. They stay put as water goes by.
@@ -342,6 +352,8 @@ export function applyRivers( material, basin, radius, { storm, light, ripples },
 	const damp = smoothstep( 0.2, 3.4, edge ).oneMinus().mul( sea ).mul( active ).mul( 0.46 );
 	material.colorNode = material.colorNode.mul( mix( vec3( 1 ), vec3( 0.74, 0.69, 0.6 ), damp ) ).mul( opacity.oneMinus() );
 	material.emissiveNode = mix( material.emissiveNode, water, opacity );
+	// Wet stone shines.
+	material.roughnessNode = mix( material.roughnessNode, 0.34, damp.mul( 1.9 ) );
 
 }
 

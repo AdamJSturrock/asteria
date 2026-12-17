@@ -182,6 +182,54 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 
 	}
 
+	// Channels of the packed mask, 0 to 1: how much of the surrounding map is
+	// open sea, and how much is molten rock that glows in orbit.
+	function channel( x, z, n ) {
+
+		if ( ! mask ) return 0;
+		locate( x, z, preview );
+		return interpolate( mask[ maskOffset( a ) + n ], mask[ maskOffset( b ) + n ],
+			mask[ maskOffset( c ) + n ], mask[ maskOffset( d ) + n ] ) / 255;
+
+	}
+
+	const seaAt = ( x, z ) => channel( x, z, 0 );
+	const glowAt = ( x, z ) => planet.surface === 'lava' ? channel( x, z, 1 ) : 0;
+
+	// Heights that split this planet's dry land into plains, middle ground and
+	// highlands. Rows near the poles cover less ground, so they count for less.
+	function quantiles( ...shares ) {
+
+		const grid = relief?.data ? relief : preview, heights = relief?.data;
+		const wet = planet.surface === 'earth' || planet.surface === 'ocean';
+		const rows = Math.min( grid.height, 128 ), columns = Math.min( grid.width, 256 );
+		// Count the land in 25 m steps between - 12 and 12 km.
+		const bins = new Float64Array( 960 );
+		let total = 0;
+		for ( let j = 0; j < rows; j ++ ) {
+
+			const weight = Math.sin( ( j + 0.5 ) / rows * Math.PI ), row = Math.floor( ( j + 0.5 ) * grid.height / rows ) * grid.width;
+			for ( let i = 0; i < columns; i ++ ) {
+
+				const k = row + Math.floor( i * grid.width / columns ), h = heights ? heights[ k ] : elevation( k );
+				if ( wet && h <= 0 ) continue;
+				bins[ clamp( Math.floor( h / 25 ) + 480, 0, 959 ) ] += weight;
+				total += weight;
+
+			}
+
+		}
+
+		return shares.map( share => {
+
+			let i = 0, sum = bins[ 0 ];
+			while ( i < 959 && sum < share * total ) sum += bins[ ++ i ];
+			return total ? ( i - 479.5 ) * 25 : 0;
+
+		} );
+
+	}
+
 	// Recover surface colour before blending texels in linear light. Cache
 	// adjacent samples across a scanline instead of decoding a full 2K map.
 	const slots = ground.width * 2;
@@ -252,6 +300,6 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 
 	}
 
-	return { seed, latitude, longitude, uvAt, heightAt, tint };
+	return { seed, latitude, longitude, measured: !! relief, uvAt, heightAt, seaAt, glowAt, quantiles, tint };
 
 }

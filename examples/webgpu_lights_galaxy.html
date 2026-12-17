@@ -7529,7 +7529,8 @@
 					// Compress lighting contrast for dark outer worlds, without
 					// changing their apparent diameter or their orbit.
 					const flux = luminosity / ( d * d );
-					const starlight = uniform( irradiance.clone().multiplyScalar( THREE.MathUtils.clamp( flux ** 0.22, 0.17, 2.4 ) ) );
+					const brightness = THREE.MathUtils.clamp( 1.25 * flux ** 0.17, 0.3, 2 );
+					const starlight = uniform( irradiance.clone().multiplyScalar( brightness ) );
 					const material = new THREE.MeshBasicNodeMaterial();
 					const map = intro?.maps.get( planet.seed ) ?? planetTexture( planet, i, isSol );
 					intro?.maps.delete( planet.seed );
@@ -7603,7 +7604,7 @@
 					strip.append( button );
 					const body = {
 						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
-						brightness: THREE.MathUtils.clamp( flux ** 0.22, 0.17, 2.4 ),
+						brightness,
 						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296,
 						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance, giant
 					};

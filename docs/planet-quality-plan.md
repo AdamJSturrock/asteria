@@ -85,7 +85,7 @@ All at 1920 x 1200 on a base M4. "Measured" means timed on this Mac on 17 Decemb
 | The plan, on the ground | ms | Basis |
 |---|---|---|
 | Frozen galaxy, sun and moons | 0.5 | Estimate |
-| Terrain tiles with 4x antialiasing | 4.7 | **Measured** in the prototype, simple material |
+| Terrain tiles with 4x antialiasing | 4.7, likely more | **Measured** with too few tiles. See the correction in section 4 |
 | Ground materials on top | 1 to 2 | Estimate |
 | Air, from tables | 0.5 | Estimate. The prototype's plain march costs 4.9 |
 | Clouds at half size, no history | 4.4 | **Measured** in the prototype |
@@ -148,6 +148,8 @@ One encouraging find: the scripted landing sites look far better than free fligh
 ![The hand-over from globe to ground, 90 km to 15 km](planet-quality/captures/audit-handover.jpg)
 
 ## 4. What the prototype showed
+
+> **Correction, 17 December, evening.** The terrain figures below are too low and are being measured again. In every captured view the prototype's tile cache was too small, so some tiles never loaded: about 470 were drawn on the ground where the settings called for 1,800. So the ground was softer than intended, and the 4.7 ms in section 2.4 covers too little. Three faults caused it: a plain cube mapping that makes tiles up to 3.7 times too small near cube corners, a cache that dropped finished tiles waiting for their neighbours, and culling that kept tiles behind you. With all three fixed, the same view needs about 800 tiles at 1440 x 900 and 1,080 at 1920 x 1200, counted on the CPU. Tile baking time, height agreement and the cloud and air figures are not affected.
 
 ![The prototype's four worlds](planet-quality/captures/prototype-grid.jpg)
 
@@ -309,7 +311,7 @@ Total: about 40 to 57 hours in series. Item 15 ranks low per hour, but it is the
 - **Approach:** section 2.2. `terrain` and `geography` keep their names and calls as an adapter, so ship, trees, water, reef, outpost and creatures keep working. Includes the river survey baked into tiles (about 110 lines ported to WGSL), Earth's real elevation, the frame fixed to the planet, and reversed depth.
 - **Source:** web-planet (MIT), [CDLOD](https://github.com/fstrugar/CDLOD) (MIT), InertialRef's rules (Apache-2.0), and our prototype, which already has the tile picker, the compute baking, the blending and the agreement test.
 - **Files:** new `AsteriaPlanetTiles.js` and `AsteriaPlanetHeight.js`; rewritten `AsteriaTerrain.js` and `AsteriaGeography.js`; `surfaceFrame`. About half of `test/e2e/asteria-terrain.js` reads today's meshes and must be rewritten.
-- **Traps:** share texels across cube edges, where the prototype was up to 46 m out. Leave room for parents: the prototype's 768 tiles were all in use on the ground, and after a very fast plunge about 1,900 more were queued, with coarser parents standing in. Keep 2,048 small height tiles, as note 02 says, and ask for the nearest first. Cull each tile by its own ground height. The committed prototype pads every tile by 9.5 km, so it keeps small tiles behind you. Ask the graphics card before requesting 768 texture layers. Write layers with `.depth()` before `.store()`.
+- **Traps:** share texels across cube edges, where the prototype was up to 46 m out. Leave room for parents: the prototype's 768 tiles were all in use on the ground, and after a very fast plunge about 1,900 more were queued, with coarser parents standing in. Keep 2,048 small height tiles, as note 02 says, and ask for the nearest first. Use the tangent cube mapping, keep finished tiles while they wait for their neighbours, and cull each tile by its own ground height. When the cache is still too small, soften every tile a little instead of loading and dropping the same ones for ever. Ask the graphics card before requesting 768 texture layers. Write layers with `.depth()` before `.store()`.
 - **Proof:** it ships behind `?tiles` and becomes the default only when it beats the old path in every audit view, stays under 14.5 ms, and a 60-frame descent from 120 km to 2 km shows no jump between frames.
 
 ### 16. Mountain shadows and light from the sky

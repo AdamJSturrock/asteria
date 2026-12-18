@@ -502,6 +502,53 @@ checkBondLengths( latticeBlock( 'calcite', 75, 5 ), 1.284, 'calcite C-O' );
 	assert( na >= 1 && na === cl, 'seawater has balanced Na+ and Cl- ions' );
 	checkBondLengths( salty, 0.96, 'seawater O-H' );
 
+	// The molecule view is only a few water molecules across, so one Na+ and
+	// one Cl- must sit near the middle of the block for both to be seen.
+	const sea = latticeBlock( 'seawater', 2000, 12345, 1 );
+	const nearMiddle = Z => {
+
+		let best = Infinity;
+		for ( let i = 0; i < sea.numbers.length; i ++ ) {
+
+			if ( sea.numbers[ i ] !== Z ) continue;
+			best = Math.min( best, Math.hypot( sea.positions[ i * 3 ], sea.positions[ i * 3 + 1 ], sea.positions[ i * 3 + 2 ] ) );
+
+		}
+
+		return best;
+
+	};
+
+	assert( nearMiddle( 11 ) < 6 && nearMiddle( 17 ) < 6, 'seawater has Na+ and Cl- near the middle' );
+
+}
+
+// Sulfur: separate S8 crowns, never touching another ring closer than the
+// S...S van der Waals contact, so each crown reads on its own.
+{
+
+	const block = latticeBlock( 'sulfur', 400, 7 );
+	const n = block.numbers.length;
+	assert.equal( n % 8, 0, 'sulfur is whole S8 rings' );
+	let closest = Infinity;
+	for ( let i = 0; i < n; i ++ ) {
+
+		for ( let j = i + 1; j < n; j ++ ) {
+
+			if ( Math.floor( i / 8 ) === Math.floor( j / 8 ) ) continue;
+			const d = Math.hypot(
+				block.positions[ i * 3 ] - block.positions[ j * 3 ],
+				block.positions[ i * 3 + 1 ] - block.positions[ j * 3 + 1 ],
+				block.positions[ i * 3 + 2 ] - block.positions[ j * 3 + 2 ]
+			);
+			closest = Math.min( closest, d );
+
+		}
+
+	}
+
+	assert( closest > 3.3, 'S8 rings keep apart (closest ' + closest.toFixed( 2 ) + ' Å)' );
+
 }
 
 // --- isotope, atomRadius, cpk, shells ---

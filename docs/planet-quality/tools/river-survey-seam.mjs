@@ -1,7 +1,9 @@
 // Two neighbouring river surveys over the same land, 20 km apart, built as
 // AsteriaRivers builds them. They should agree where they overlap, and the
 // ground the ship sees, blended between owners, should have no step at the
-// border between them. Runs on the CPU:
+// border between them. Surveys loaded in any order must give the same ground,
+// as two flights arriving from different places would load them (after the
+// check in the claude/planet-surveys branch). Runs on the CPU:
 //   node docs/planet-quality/tools/river-survey-seam.mjs
 // Add "sphere" to test only the real planet, where cells must line up too.
 import { carve } from '../../../examples/jsm/asteria/AsteriaDrainage.js';
@@ -126,10 +128,37 @@ for ( const natural of process.argv.includes( 'sphere' ) ? [ true ] : [ false, t
 		};
 
 		const crossing = roughness( STRIDE / 2 - 1500, STRIDE / 2 + 1500 ), inside = roughness( STRIDE / 2 - 5500, STRIDE / 2 - 2500 );
+
+		// The same surveys loaded in another order: a second flight arrives from
+		// 30 km away, then flies to the origin. The ground must not differ.
+		const other = createSurveys( { radius, natural, seed, base: land, margin: () => Infinity, toPlanet, toFlight, wear, worker: false } );
+		const away = () => [ ...other.entries.values() ].filter( e => e.rank < 4 );
+		for ( const [ x, z ] of [ [ 30000, 9000 ], [ 0, 0 ] ] ) {
+
+			for ( let i = 0; i < 20000; i ++ ) {
+
+				other.advance( x, z, 500, 1, false );
+				if ( away().length === 4 && away().every( e => e.applied ) ) break;
+
+			}
+
+		}
+
+		const order = [];
+		for ( let k = 0; k < 4000; k ++ ) {
+
+			const { x, z, h } = at( 256 + along * next() * STEP, 256 + ( next() - 0.5 ) * STEP * 0.9 );
+			order.push( Math.abs( surveys.shape( x, z, h ) - other.shape( x, z, h ) ) );
+
+		}
+
+		order.sort( ( a, b ) => a - b );
+		other.dispose();
 		const line = ( label, list ) => label + ' median ' + percentile( list, 0.5 ).toFixed( 2 ) + ' m, 95th ' + percentile( list, 0.95 ).toFixed( 1 ) + ' m, worst ' + list.at( - 1 ).toFixed( 1 ) + ' m';
 		console.log( ( natural ? 'sphere ' : 'flat   ' ) + name.padEnd( 16 ) + '| 4 surveys ' + seconds.toFixed( 1 ) + ' s | ' +
 			line( 'neighbours differ 7 to 13 km out:', band ) + ' | ' + line( 'within 1 km of the border:', border ) +
-			' | steepest metre of blended ground across the border ' + crossing.toFixed( 2 ) + ' m, away from it ' + inside.toFixed( 2 ) + ' m' );
+			' | steepest metre of blended ground across the border ' + crossing.toFixed( 2 ) + ' m, away from it ' + inside.toFixed( 2 ) + ' m' +
+			' | loaded in another order, worst ' + order.at( - 1 ).toFixed( 3 ) + ' m' );
 		surveys.dispose();
 
 	}

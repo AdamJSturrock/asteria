@@ -26,6 +26,9 @@ export function finish( survey ) {
 
 // Water keeps a fall of a centimetre a cell, even over a filled basin.
 const FALL = 0.01;
+// How far, in metres of height, the order in which a level floor is reached
+// may wander from the order of its filled height.
+const WANDER = 0.15;
 // Upstream area, in square kilometres, that keeps a channel wet all year.
 export const SPRING = 0.85;
 // Banks ease into the surrounding land over this many metres.
@@ -40,9 +43,15 @@ export const depthOf = width => 0.5 + 0.052 * width;
 
 // Cells leave the queue in order of filled height. Each one drains to the
 // lowest neighbour already visited, so every receiver precedes its sources.
+// On a grid that knows its place on the planet (grid.origin), a cell raised
+// to fill a hollow or a flat drains to whichever neighbour reached it first,
+// and reaches its own neighbours in an order drawn from the planet. Water
+// then wanders across a level floor and forks as real channels do, instead
+// of running in straight ranks from the outlet.
 function* flood( grid, heights, filled, receiver, order ) {
 
 	const { n, outlet } = grid;
+	const [ ox, oy ] = grid.origin ?? [ 0, 0 ], wander = grid.origin ? WANDER : 0, seed = grid.seed ?? 0;
 	const total = n * n;
 	const done = new Uint8Array( total );
 	const keys = new Float32Array( total + 1 ), heap = new Int32Array( total + 1 );
@@ -117,9 +126,9 @@ function* flood( grid, heights, filled, receiver, order ) {
 					done[ j ] = 1;
 					receiver[ j ] = i;
 					filled[ j ] = Math.max( heights[ j ], filled[ i ] + FALL );
-					push( j, filled[ j ] );
+					push( j, filled[ j ] > heights[ j ] && wander ? filled[ j ] + wander * hash( u + ox, v + oy, seed ) : filled[ j ] );
 
-				} else if ( ! outlet[ i ] ) {
+				} else if ( ! outlet[ i ] && ! ( wander && filled[ i ] > heights[ i ] ) ) {
 
 					const slope = ( filled[ i ] - filled[ j ] ) * ( dx && dy ? Math.SQRT1_2 : 1 );
 					if ( slope > steepest ) {
@@ -141,9 +150,12 @@ function* flood( grid, heights, filled, receiver, order ) {
 
 }
 
+// Square kilometres draining through each cell, with any that arrive from
+// beyond the grid (grid.inflow).
 function accumulate( grid, receiver, order, area ) {
 
 	area.fill( ( grid.spacing / 1000 ) ** 2 );
+	if ( grid.inflow ) for ( let i = 0; i < area.length; i ++ ) area[ i ] += grid.inflow[ i ];
 	for ( let k = order.length - 1; k >= 0; k -- ) {
 
 		const i = order[ k ];
@@ -240,13 +252,27 @@ function* evolve( grid, ground, rise, passes, guard, work, wear = WET, seed = 0 
 				if ( outlet[ i ] ) continue;
 				// On a dry world a hollow stays a hollow, filling only with what
 				// is washed into it: a playa, not a lake bed.
-				if ( wear !== WET && filled[ i ] > ground[ i ] + 0.5 ) continue;
+				const up = rise[ i ] * ( guard && guard[ i ] > 0 ? 0 : 1 );
+				const hollow = ( wear !== WET || grid.noFill ) && filled[ i ] > ground[ i ] + 0.5;
+				// A grid that only refines leaves hollows and the larger streams as
+				// the wider squares left them. The land still rises evenly, since
+				// which cells those are depends on where this square ends.
+				if ( grid.largest !== undefined && ( hollow || area[ i ] > grid.largest ) ) {
+
+					ground[ i ] += up;
+					work.lifted[ i ] += up;
+					continue;
+
+				}
+
+				if ( hollow ) continue;
 				const down = receiver[ i ];
 				const step = Math.abs( i - down ) === 1 || Math.abs( i - down ) === n ? spacing : spacing * Math.SQRT2;
 				// Soft beds wear away faster than the hard ones above them.
 				const power = 92 * wear.flow * area[ i ] ** 0.48 / step * ( wear.beds > 0 ? 1 + wear.beds * ( 0.7 - 1.3 * hardness( ground[ i ], seed, BED ) ) : 1 );
 				// Silt settles in closed basins, leaving a level valley floor.
-				const h = filled[ i ] + rise[ i ] * ( guard && guard[ i ] > 0 ? 0 : 1 );
+				if ( work.lifted ) work.lifted[ i ] += up;
+				const h = filled[ i ] + up;
 				ground[ i ] = Math.max( ( h + power * ground[ down ] ) / ( 1 + power ), ground[ down ] + FALL, 1 );
 
 			}
@@ -264,6 +290,16 @@ function* evolve( grid, ground, rise, passes, guard, work, wear = WET, seed = 0 
 					const down = receiver[ i ];
 					const step = Math.abs( i - down ) === 1 || Math.abs( i - down ) === n ? spacing : spacing * Math.SQRT2;
 					let load = carried[ i ] + Math.max( 0, settle[ i ] - ground[ i ] );
+					if ( grid.carry !== undefined && area[ i ] > grid.carry ) {
+
+						// A narrower square leaves the larger streams to the wider
+						// ones. What its gullies carry settles as a fan where they meet
+						// one, instead of travelling on to wherever this square ends.
+						ground[ i ] += Math.min( load * 0.5 * wear.deposit, step * 0.04 );
+						continue;
+
+					}
+
 					const room = 620 * Math.sqrt( area[ i ] ) * Math.max( 0, ground[ i ] - ground[ down ] ) / step;
 					if ( load > room ) {
 
@@ -387,21 +423,27 @@ export function hardness( height, seed, thick ) {
  * hills: optional { rough, region } per cell, from noise fixed to the planet.
  * Without it the hills come from the seed and this square alone.
  * wide: optional { m, heights, rough, region } on cells twice as far apart,
- * centred on the same place and wider than this square, where the main
- * valleys settle. Neighbouring squares then agree about them.
- * far: optional, the same on cells four times as far apart and wider again,
- * where the largest basins find the level at which they spill.
- * origin: the planet's own index of the first cell, so that bends and crags
- * belong to the place and not to this square.
+ * centred on the same place and wider than this square.
+ * far: optional, the same on cells four times as far apart and wider again.
+ * Given both, the main valleys are cut on the widest square, where its edge
+ * is too far off to matter, and only refined on the narrower ones, each fed
+ * the water that arrives from beyond it. Neighbouring squares then agree.
+ * origin: the planet's own index of the first cell, so that bends, crags and
+ * the way water crosses a level floor belong to the place, not this square.
  * wear: how this kind of planet wears down (AsteriaWear.js). Wet by default.
+ * outlets: optional 1 for each cell where a river leaves on a course of its
+ * own, such as a trunk the planet carries on. Its height is the river's bed.
  * Returns the new ground for each cell and the river network.
  */
-export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, hills = null, wide = null, far = null, origin = null, wear = WET } ) {
+export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, hills = null, wide = null, far = null, origin = null, wear = WET, outlets = null } ) {
 
 	const total = n * n;
 	const outlet = new Uint8Array( total );
 	const base = Float32Array.from( heights, h => Math.max( 0, h ) );
 	if ( wear.smoothing > 0 ) yield* blur( base, n, wear.smoothing );
+	// The three squares of a survey on a planet, or one square on its own.
+	const layered = !! ( wide && far );
+	const [ ox, oy ] = origin ?? [ 0, 0 ];
 
 	// The planet's own hills are kept above half a kilometre across. Finer
 	// slopes start as plain noise and take their shape from running water.
@@ -411,7 +453,8 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 
 		const x = i % n, y = ( i - x ) / n;
 		const protect = guard ? guard[ i ] : 0;
-		outlet[ i ] = heights[ i ] <= 0 || rimOf( i, n ) === 0 ? 1 : 0;
+		const edge = rimOf( i, n ) === 0;
+		outlet[ i ] = heights[ i ] <= 0 || edge || outlets && outlets[ i ] ? 1 : 0;
 		let rough = 0, region;
 		if ( hills ) {
 
@@ -428,63 +471,75 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 
 		const relief = reliefOf( base[ i ], region );
 		const h = base[ i ] + rough * relief * wear.hills;
-		// Water goes around protected ground instead of through it.
-		ground[ i ] = outlet[ i ] ? heights[ i ] : Math.max( 1, h + 180 * protect );
+		// Water goes around protected ground instead of through it. The edge
+		// of a layered survey starts as the ground beside it does, so water
+		// leaving there finds no step down that a wider square would not.
+		const kept = outlet[ i ] && ! ( layered && edge && heights[ i ] > 0 );
+		ground[ i ] = kept ? heights[ i ] : Math.max( 1, h + 180 * protect );
 		rise[ i ] = 0.034 * relief * ( 1 + 0.7 * rough ) * wear.lift;
 		if ( ( i & 32767 ) === 32767 ) yield;
 
 	}
 
-	// Settle the main valleys on every second cell, where a pass costs a
-	// quarter as much, then let the side valleys find them at full detail.
-	// Cell k of the coarse grid covers fine cells 2 (k - shift) and the next.
+	// The narrower square on every second cell. Cell k covers fine cells
+	// 2 ( k - shift ) and the next.
 	const half = n >> 1, m = wide ? wide.m : half, shift = ( m - half ) / 2, size = m * m;
-	const coarse = { n: m, spacing: spacing * 2, outlet: new Uint8Array( size ) };
+	const coarse = { n: m, spacing: spacing * 2, outlet: new Uint8Array( size ), inflow: null, carry: layered ? CARRY : undefined };
 	const low = new Float32Array( size ), lift = new Float32Array( size );
 	const shield = guard ? new Float32Array( size ) : null;
-	const work = size => ( { filled: new Float32Array( size ), area: new Float32Array( size ), receiver: new Int32Array( size ), order: new Int32Array( size ) } );
-	let settled = null;
-	if ( far && wear === WET ) {
+	const work = size => ( { filled: new Float32Array( size ), area: new Float32Array( size ), receiver: new Int32Array( size ), order: new Int32Array( size ), lifted: new Float32Array( size ) } );
 
-		// Wider still, on every fourth cell: fill the large basins to the
-		// level where they really spill. Cutting valleys here as well would
-		// tie them to where this square ends, so that waits for the next.
+	// The widest square, on every fourth cell, cuts the main valleys.
+	let settled = null, raised = null;
+	if ( layered ) {
+
 		const span = far.m, gap = ( span - ( n >> 2 ) ) / 2, flat = Float32Array.from( far.heights, h => Math.max( 0, h ) );
 		yield* blur( flat, span, 1 );
-		const grid = { n: span, spacing: spacing * 4, outlet: new Uint8Array( span * span ) };
-		settled = new Float32Array( span * span );
+		const grid = { n: span, spacing: spacing * 4, outlet: new Uint8Array( span * span ), origin: [ ( ox >> 2 ) - gap, ( oy >> 2 ) - gap ], seed, carry: CARRY * 4 };
+		const land = new Float32Array( span * span ), up = new Float32Array( span * span );
 		for ( let k = 0; k < span * span; k ++ ) {
 
+			const relief = reliefOf( flat[ k ], far.region[ k ] );
 			grid.outlet[ k ] = far.heights[ k ] <= 0 || rimOf( k, span ) === 0 ? 1 : 0;
-			settled[ k ] = grid.outlet[ k ] ? far.heights[ k ] : Math.max( 1, flat[ k ] + far.rough[ k ] * reliefOf( flat[ k ], far.region[ k ] ) * wear.hills );
+			land[ k ] = far.heights[ k ] <= 0 ? far.heights[ k ] : Math.max( 1, flat[ k ] + far.rough[ k ] * relief * wear.hills );
+			up[ k ] = 2.2 * 0.034 * relief * ( 1 + 0.7 * far.rough[ k ] ) * wear.lift;
 
 		}
 
-		const fill = work( span * span );
-		yield* flood( grid, settled, fill.filled, fill.receiver, fill.order );
-		for ( let k = 0; k < span * span; k ++ ) settled[ k ] = fill.filled[ k ] - settled[ k ];
-		// From a cell of the wider square to the coarsest grid.
-		const fills = settled;
+		const start = land.slice(), widest = work( span * span );
+		yield* evolve( grid, land, up, PASSES.far, null, widest, wear, seed );
+		yield* flood( grid, land, widest.filled, widest.receiver, widest.order );
+		accumulate( grid, widest.receiver, widest.order, widest.area );
+		for ( let k = 0; k < span * span; k ++ ) land[ k ] -= start[ k ];
+		// From a cell of the narrower square to this one.
+		const at = c => ( 2 * ( c - shift ) - 1 ) / 4 + gap;
 		settled = k => {
 
 			const c = k % m, r = ( k - c ) / m;
-			return sampleGrid( fills, span, ( 2 * ( c - shift ) - 1 ) / 4 + gap, ( 2 * ( r - shift ) - 1 ) / 4 + gap );
+			return sampleGrid( land, span, at( c ), at( r ) );
 
 		};
+
+		raised = k => {
+
+			const c = k % m, r = ( k - c ) / m;
+			return sampleGrid( widest.lifted, span, at( c ), at( r ) );
+
+		};
+
+		coarse.inflow = arrivals( grid, widest, m, c => ( ( 4 * ( c - gap ) + 1.5 ) - 0.5 ) / 2 + shift );
 
 	}
 
 	if ( wide ) {
 
-		// The wider square sees where its water leaves for, so its main
-		// valleys no longer depend on where this square happens to end.
 		const flat = Float32Array.from( wide.heights, h => Math.max( 0, h ) );
 		yield* blur( flat, m, 2 );
 		for ( let k = 0; k < size; k ++ ) {
 
-			const relief = reliefOf( flat[ k ], wide.region[ k ] );
-			coarse.outlet[ k ] = wide.heights[ k ] <= 0 || rimOf( k, m ) === 0 ? 1 : 0;
-			low[ k ] = coarse.outlet[ k ] ? wide.heights[ k ] : Math.max( 1, flat[ k ] + wide.rough[ k ] * relief * wear.hills );
+			const relief = reliefOf( flat[ k ], wide.region[ k ] ), edge = rimOf( k, m ) === 0;
+			coarse.outlet[ k ] = wide.heights[ k ] <= 0 || edge ? 1 : 0;
+			low[ k ] = coarse.outlet[ k ] && ! ( layered && edge && wide.heights[ k ] > 0 ) ? wide.heights[ k ] : Math.max( 1, flat[ k ] + wide.rough[ k ] * relief * wear.hills );
 			lift[ k ] = 2.2 * 0.034 * relief * ( 1 + 0.7 * wide.rough[ k ] ) * wear.lift;
 
 		}
@@ -497,33 +552,38 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 
 			const k = ( j + shift ) * m + i + shift, a = 2 * ( j * n + i ), b = a + n;
 			if ( shield ) shield[ k ] = Math.max( guard[ a ], guard[ a + 1 ], guard[ b ], guard[ b + 1 ] );
+			if ( outlets && ( outlets[ a ] || outlets[ a + 1 ] || outlets[ b ] || outlets[ b + 1 ] ) ) coarse.outlet[ k ] = 1;
 			if ( wide ) continue;
 			low[ k ] = ( ground[ a ] + ground[ a + 1 ] + ground[ b ] + ground[ b + 1 ] ) / 4;
 			lift[ k ] = 2.2 * rise[ a ];
 			const sea = outlet[ a ] + outlet[ a + 1 ] + outlet[ b ] + outlet[ b + 1 ];
-			coarse.outlet[ k ] = sea > 1 || rimOf( k, half ) === 0 ? 1 : 0;
+			coarse.outlet[ k ] ||= sea > 1 || rimOf( k, half ) === 0 ? 1 : 0;
 
 		}
 
 	}
 
 	yield;
-	const before = low.slice();
-	if ( settled ) for ( let k = 0; k < size; k ++ ) if ( ! coarse.outlet[ k ] ) low[ k ] = Math.max( 1, low[ k ] + settled( k ) );
-	yield* evolve( coarse, low, lift, 14, shield, work( size ), wear, seed );
+	const before = low.slice(), narrow = work( size );
+	if ( settled ) for ( let k = 0; k < size; k ++ ) if ( wide.heights[ k ] > 0 && ! ( outlets && coarse.outlet[ k ] && rimOf( k, m ) > 0 ) ) low[ k ] = Math.max( 1, low[ k ] + settled( k ) );
+	yield* evolve( coarse, low, lift, layered ? PASSES.wide : 14, shield, narrow, wear, seed );
 	for ( let k = 0; k < size; k ++ ) low[ k ] -= before[ k ];
+	if ( raised ) for ( let k = 0; k < size; k ++ ) narrow.lifted[ k ] += raised( k );
+	const fine = work( total );
+	const grid = { n, spacing, outlet, inflow: layered ? arrivals( coarse, narrow, n, c => 2 * ( c - shift ) + 0.5 ) : null };
+	if ( layered ) Object.assign( grid, { seed, noFill: true, largest: LARGEST, carry: LARGEST } );
 	for ( let i = 0; i < total; i ++ ) {
 
-		if ( outlet[ i ] ) continue;
+		if ( outlet[ i ] && ! ( layered && heights[ i ] > 0 && rimOf( i, n ) === 0 ) ) continue;
 		const x = i % n, y = ( i - x ) / n;
 		ground[ i ] = Math.max( 1, ground[ i ] + sampleGrid( low, m, ( x - 0.5 ) / 2 + shift, ( y - 0.5 ) / 2 + shift ) );
 
 	}
 
 	yield;
-	const fine = work( total );
-	const grid = { n, spacing, outlet };
-	yield* evolve( grid, ground, rise, 5, guard, fine, wear, seed );
+	// The finest square only refines what the wider ones settled. Filling or
+	// cutting much here would tie the ground to where this square ends.
+	yield* evolve( grid, ground, rise, layered ? PASSES.fine : 5, guard, fine, wear, seed );
 	if ( wear !== WET ) {
 
 		// Dry ground goes on slumping long after the last flood.
@@ -533,14 +593,17 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 		// canyons, as deep as the rivers held their beds below the plateau.
 		if ( wear.flow > 0 ) for ( let i = 0; i < total; i ++ ) {
 
-			if ( outlet[ i ] || guard && guard[ i ] > 0 ) continue;
+			if ( outlet[ i ] ) continue;
 			const x = i % n, y = ( i - x ) / n;
-			ground[ i ] = Math.max( 1, ground[ i ] - 5 * rise[ i ] - 14 * sampleGrid( lift, m, ( x - 0.5 ) / 2 + shift, ( y - 0.5 ) / 2 + shift ) );
+			ground[ i ] = Math.max( 1, ground[ i ] - fine.lifted[ i ] - sampleGrid( narrow.lifted, m, ( x - 0.5 ) / 2 + shift, ( y - 0.5 ) / 2 + shift ) );
 
 		}
 
 	}
-	// One more pass settles the channels on the finished ground.
+
+	// One more pass settles the channels on the finished ground. Here water
+	// may wander across level floors, as it did on the wider squares.
+	if ( layered ) grid.origin = [ ox, oy ];
 	yield* flood( grid, ground, fine.filled, fine.receiver, fine.order );
 	accumulate( grid, fine.receiver, fine.order, fine.area );
 
@@ -550,8 +613,9 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 
 		const worn = outlet[ i ] ? 0 : smooth( rimOf( i, n ), 1, 34 ) * ( 1 - ( guard ? guard[ i ] : 0 ) );
 		blend[ i ] = worn;
-		// Wet hollows are filled to their brims. Dry ones stay hollow.
-		surface[ i ] = heights[ i ] + ( Math.max( 1, wear === WET ? fine.filled[ i ] : ground[ i ] ) - heights[ i ] ) * worn;
+		// A single wet square fills its hollows to the brim. The layered ones
+		// were filled by their wider squares, and dry hollows stay hollow.
+		surface[ i ] = heights[ i ] + ( Math.max( 1, wear === WET && ! layered ? fine.filled[ i ] : ground[ i ] ) - heights[ i ] ) * worn;
 
 	}
 
@@ -583,6 +647,38 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 	}
 
 	return survey;
+
+}
+
+// Passes on each square of a layered survey: the widest cuts the main
+// valleys, the narrower ones only refine them.
+const PASSES = { far: 7, wide: 4, fine: 4 };
+// The finest square cuts only side valleys, of up to this many square
+// kilometres. Larger streams take the course the wider squares gave them.
+const LARGEST = 2;
+// What the middle square's streams carry settles once they drain this many
+// square kilometres. Larger ones belong to the widest square.
+const CARRY = 12;
+
+// Square kilometres that drain into a narrower grid from the part of a wider
+// one beyond it, laid on the first cell inside where each stream crosses.
+// to( c ) turns a cell index of the wider grid into one of the narrower.
+function arrivals( grid, { receiver, area }, size, to ) {
+
+	const { n } = grid, inflow = new Float32Array( size * size );
+	const inside = ( x, y ) => x >= 1 && y >= 1 && x <= size - 2 && y <= size - 2;
+	for ( let k = 0; k < n * n; k ++ ) {
+
+		const r = receiver[ k ];
+		if ( r < 0 ) continue;
+		const kx = k % n, rx = r % n, ax = to( kx ), ay = to( ( k - kx ) / n ), bx = to( rx ), by = to( ( r - rx ) / n );
+		if ( inside( ax, ay ) || ! inside( bx, by ) ) continue;
+		const x = clamp( Math.round( bx ), 1, size - 2 ), y = clamp( Math.round( by ), 1, size - 2 );
+		inflow[ y * size + x ] += area[ k ];
+
+	}
+
+	return inflow;
 
 }
 

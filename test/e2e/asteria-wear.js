@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { WET, carve, finish, surveyDrainage } from '../../examples/jsm/asteria/AsteriaDrainage.js';
 import { REPOSE, drift, wearOf, weather } from '../../examples/jsm/asteria/AsteriaWear.js';
 import { transfers } from '../../examples/jsm/asteria/AsteriaSurveys.js';
+import { EDGE, FAR } from '../../examples/jsm/asteria/AsteriaWeathering.js';
 
 // Wet worlds wear exactly as they did. Lava worlds are not surveyed at all.
 assert.equal( wearOf( { surface: 'earth' } ), WET );
@@ -129,8 +130,11 @@ assert( windward < - 0.2 && lee > 0.2, 'Snow should leave the windward side for 
 assert( hollow > 0.2 && crest < hollow, 'Snow should gather in hollows and leave crests: ' + hollow.toFixed( 2 ) + ', ' + crest.toFixed( 2 ) );
 assert.equal( drift( hill, 0.5, 80 ), 0, 'Beyond the worn square nothing drifts' );
 
-// Seen from afar, the edge of the snow widens as its speckle fades, so a
-// distant pixel shows the share of snow that the near ground averages.
+// Seen from afar, the edge of the snow widens by as much as the noise that
+// breaks it into patches near the eye, so a distant pixel shows the share of
+// snow that the near ground averages. Near the eye the patches come from the
+// cover, which the planet's noise moves by up to a third either way, and the
+// material's speckle roughens their edges a little.
 const step = ( a, b, v ) => {
 
 	const t = Math.max( 0, Math.min( 1, ( v - a ) / ( b - a ) ) );
@@ -141,13 +145,19 @@ const step = ( a, b, v ) => {
 let worst = 0;
 for ( let cover = 0; cover <= 1; cover += 0.01 ) {
 
-	let near = 0;
-	for ( let g = - 0.5; g <= 0.5; g += 0.001 ) near += step( 0.32, 0.6, cover + 0.2 * g ) / 1001;
-	worst = Math.max( worst, Math.abs( near - step( 0.32 - 0.046, 0.6 + 0.046, cover ) ) );
+	let near = 0, count = 0;
+	for ( let s = - 0.3; s <= 0.3001; s += 0.01 ) for ( let g = - 0.5; g <= 0.5001; g += 0.05 ) {
+
+		near += step( EDGE[ 0 ], EDGE[ 1 ], cover + s + 0.2 * g );
+		count ++;
+
+	}
+
+	worst = Math.max( worst, Math.abs( near / count - step( EDGE[ 0 ] - FAR, EDGE[ 1 ] + FAR, cover ) ) );
 
 }
 
-assert( worst < 0.016, 'Far snow differs from the near average by ' + worst.toFixed( 3 ) );
+assert( worst < 0.02, 'Far snow differs from the near average by ' + worst.toFixed( 3 ) );
 
 // A worker hands every survey back without copying, airless ones included.
 // Last, because handing a survey over leaves nothing behind.

@@ -3,7 +3,7 @@
 //
 // Original implementation. Every band averages out to nothing, and each one
 // fades before a pixel spans it, so distant ground keeps its mean colour.
-import { attribute, cos, dot, float, floor, fract, fwidth, normalLocal, positionWorld, sin, smoothstep, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cos, dot, float, floor, fract, fwidth, normalLocal, positionWorld, sin, smoothstep, vec2, vec3 } from 'three/tsl';
 
 /**
  * Bands of darker and paler rock by height above the sea, on steep ground.
@@ -69,6 +69,10 @@ function streaks( place, across, size ) {
  * place is metres across the ground, normal the pixel's normal, east and
  * south the ground axes laid flat, pixel the metres under one pixel.
  */
+// Where the cover turns to snow near the eye, and how far its edge widens
+// once the patches are too fine for the rings to carry.
+export const EDGE = [ 0.43, 0.49 ], FAR = 0.39;
+
 export function frost( { cover, grain, close, lean, place, normal, east, south, pixel } ) {
 
 	const fall = vec2( normal.dot( east ), normal.dot( south ) ).toVar();
@@ -76,9 +80,16 @@ export function frost( { cover, grain, close, lean, place, normal, east, south, 
 	const slope = smoothstep( 0.04, 0.22, lean );
 	const fine = smoothstep( 1.5, 4, pixel ).oneMinus(), broad = smoothstep( 6, 16, pixel ).oneMinus();
 	const runs = streaks( place, across, 7 ).mul( fine.mul( 0.16 ) ).add( streaks( place, across, 29 ).mul( broad.mul( 0.2 ) ) ).mul( slope );
-	// The material's speckle repeats every hundred metres, so it only breaks
-	// the edge a little. The cover itself already wanders with the planet.
-	const spread = close.oneMinus().mul( 0.046 ).add( fine.oneMinus().mul( 0.08 ).add( broad.oneMinus().mul( 0.1 ) ).mul( slope ) );
-	return smoothstep( spread.negate().add( 0.32 ), spread.add( 0.6 ), cover.add( grain.mul( 0.2 ) ).add( runs ) ).mul( smoothstep( 0.2, 0.34, lean ).oneMinus() );
+	// Near the eye the snow is there or not: its patches come from the cover,
+	// which wanders with noise fixed to the planet on rings fine enough to
+	// carry it. A wide partial share would let the snow and the ground under
+	// it interlock by their textures, which repeat every few metres and draw
+	// a regular net. Farther off, where the rings are too coarse for that
+	// noise (about 600 m), the edge widens by as much as the noise spread it,
+	// so the distant colour is still the average of the near patches.
+	const away = positionWorld.xz.sub( cameraPosition.xz ).length();
+	const spread = float( 600 ).div( away.max( 1 ) ).min( 1 ).oneMinus().mul( FAR ).add( close.oneMinus().mul( 0.05 ) )
+		.add( fine.oneMinus().mul( 0.08 ).add( broad.oneMinus().mul( 0.1 ) ).mul( slope ) );
+	return smoothstep( spread.negate().add( EDGE[ 0 ] ), spread.add( EDGE[ 1 ] ), cover.add( grain.mul( 0.2 ) ).add( runs ) ).mul( smoothstep( 0.2, 0.34, lean ).oneMinus() );
 
 }

@@ -1472,40 +1472,54 @@ function buildSulfur( count, rng ) {
 	const ringR = dSS * Math.SQRT2 * Math.sin( 54 * Math.PI / 180 );
 	const ringH = 0.5 * Math.sqrt( dSS * dSS - 2 * ringR * ringR * ( 1 - Math.SQRT1_2 ) );
 	const nRings = Math.max( 1, Math.round( count / 8 ) );
-	const side = Math.ceil( Math.cbrt( nRings ) );
-	// Orient the S8 crown planes in XZ with a gentle tilt toward +Z so the
-	// eight-membered puckered crowns read face-on from the default micro camera.
-	const baseTilt = 18 * Math.PI / 180;
+	// The micro camera looks down about 37° off vertical, from whatever
+	// heading the ship landed on, so the crowns lie flat: from any heading
+	// they read as rings only mildly foreshortened. Crowns stacked a few
+	// ångström apart overlap in that close perspective view into a tangle
+	// of bonds, so they sit in sheets one view width deep at the molecule
+	// scale: the focal sheet reads as separate rings, and each deeper sheet
+	// is shifted half a cell so its smaller, dimmer crowns show in the gaps.
+	const baseTilt = 0;
 	const ct0 = Math.cos( baseTilt ), st0 = Math.sin( baseTilt );
+	const cell = 8.4;
+	const sheetGap = 13;
+	const sheets = 3;
+	const perSheet = Math.ceil( nRings / sheets );
+	const side = Math.ceil( Math.sqrt( perSheet ) / 2 ) + 1;
+	const shifts = [ [ 0, 0 ], [ 0.5, 0.5 ], [ 0.5, 0 ] ];
 	const centres = [];
-	for ( let ix = - side; ix <= side; ix ++ ) {
+	for ( let sheet = 0; sheet < sheets; sheet ++ ) {
 
-		for ( let iy = - side; iy <= side; iy ++ ) {
+		const list = [];
+		for ( let iu = - side; iu <= side; iu ++ ) {
 
-			for ( let iz = - side; iz <= side; iz ++ ) {
+			for ( let iv = - side; iv <= side; iv ++ ) {
 
-				const gx = ix * 6.4 + ( iy & 1 ) * 3.2;
-				const gy = iy * 4.4;
-				const gz = iz * 6.4 + ( iy & 1 ) * 3.2;
-				const x = gx;
-				const y = gy * ct0 - gz * st0;
-				const z = gy * st0 + gz * ct0;
-				centres.push( [ x, y, z, x * x + y * y + z * z ] );
+				const u = ( iu + shifts[ sheet ][ 0 ] ) * cell;
+				const v = ( iv + shifts[ sheet ][ 1 ] ) * cell;
+				const w = - sheet * sheetGap;
+				// In-plane axes (1, 0, 0) and (0, -sin, cos); sheet normal (0, cos, sin).
+				const x = u;
+				const y = - v * st0 + w * ct0;
+				const z = v * ct0 + w * st0;
+				list.push( [ x, y, z, u * u + v * v ] );
 
 			}
 
 		}
 
+		list.sort( ( p, q ) => p[ 3 ] - q[ 3 ] );
+		for ( let i = 0; i < perSheet && i < list.length; i ++ ) centres.push( list[ i ] );
+
 	}
 
-	centres.sort( ( p, q ) => p[ 3 ] - q[ 3 ] );
 	const atoms = [];
 	const bondPairs = [];
-	for ( let r = 0; r < nRings; r ++ ) {
+	for ( let r = 0; r < nRings && r < centres.length; r ++ ) {
 
 		const [ cx, cy, cz ] = centres[ r ];
 		const twist = rng() * Math.PI * 0.25;
-		const tilt = baseTilt + ( rng() - 0.5 ) * 0.22;
+		const tilt = baseTilt + ( rng() - 0.5 ) * 0.12;
 		const ct = Math.cos( tilt ), st = Math.sin( tilt );
 		const base = atoms.length;
 		for ( let k = 0; k < 8; k ++ ) {
@@ -1514,7 +1528,6 @@ function buildSulfur( count, rng ) {
 			const lx = ringR * Math.cos( theta );
 			const ly = ( k & 1 ? 1 : - 1 ) * ringH;
 			const lz = ringR * Math.sin( theta );
-			// Tilt lightly about X so neighbouring rings stay comfortably apart.
 			atoms.push( [ cx + lx, cy + ly * ct - lz * st, cz + ly * st + lz * ct, 16 ] );
 			bondPairs.push( [ base + k, base + ( ( k + 1 ) % 8 ) ] );
 
@@ -1957,10 +1970,28 @@ function buildSeawater( count, rng, salt ) {
 	const volume = nWaters * 30.0 + nPairs * 48.0;
 	const radius = Math.cbrt( volume / ( 4 * Math.PI / 3 ) );
 	const minSep = 2.68;
-	const sites = [];
+	const sites = new Array( nSites ).fill( null );
 
+	// At one pair per 110 waters a random ion would rarely land in the few
+	// hundred cubic ångström the molecule view shows, so the first Na+ and
+	// Cl- sit either side of the middle with a shell of water between them,
+	// as solvent-separated ions do.
+	const fixed = [];
+	if ( nPairs > 0 ) {
+
+		fixed[ 0 ] = [ 3.1, 0.4, 1.2 ];
+		fixed[ nPairs ] = [ - 3.5, - 0.3, - 1.6 ];
+
+	}
+
+	fixed.forEach( ( p, i ) => {
+
+		sites[ i ] = p;
+
+	} );
 	for ( let i = 0; i < nSites; i ++ ) {
 
+		if ( fixed[ i ] ) continue;
 		let best = null, bestD2 = - 1;
 		for ( let attempt = 0; attempt < 60; attempt ++ ) {
 
@@ -1968,6 +1999,7 @@ function buildSeawater( count, rng, salt ) {
 			let minD2 = Infinity;
 			for ( const s of sites ) {
 
+				if ( ! s ) continue;
 				const d2 = ( p[ 0 ] - s[ 0 ] ) ** 2 + ( p[ 1 ] - s[ 1 ] ) ** 2 + ( p[ 2 ] - s[ 2 ] ) ** 2;
 				if ( d2 < minD2 ) minD2 = d2;
 
@@ -1989,7 +2021,7 @@ function buildSeawater( count, rng, salt ) {
 
 		}
 
-		sites.push( best );
+		sites[ i ] = best;
 
 	}
 

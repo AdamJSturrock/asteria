@@ -741,6 +741,9 @@ export function createForestField( {
 
 			}
 
+			for ( const pass of [ reset, blocksPass, aim, treesPass, everyPass, finish ] ) pass.dispose();
+			for ( const buffer of [ counters.value, ids.value, work.value, dispatch, blockDispatch, everyDispatch, args ] ) buffer.dispose();
+
 		}
 	};
 

@@ -253,7 +253,7 @@ export function createFlora( { scene, planet, radius, seed, terrain, camera, sun
 		group.add( mesh );
 		canopy.push( mesh );
 
-		forest?.addKind( kinds.length, { parts, proxy, map, geometry } );
+		forest?.addKind( kinds.length, { parts: models, proxy, map, geometry } );
 		kinds.push( { near, crown: mesh } );
 
 	}

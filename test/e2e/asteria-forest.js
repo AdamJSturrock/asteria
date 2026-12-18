@@ -24,11 +24,11 @@ fs.mkdirSync( out, { recursive: true } );
 
 // Each world: its address, then its views as [ name, metres above ground, pitch, turn from the sun, x, z ].
 const WORLDS = {
-	earth: { query: '&here&time=0&planet=2&lat=48.05&lon=8.15', views: [
+	earth: { query: '&here&time=0&planet=2&lat=48.05&lon=8.15', find: 'woods', views: [
 		[ '300m', 300, - 0.2, 2.2 ], [ '1km', 1000, - 0.32, 2.2 ], [ '5km', 5000, - 0.45, 2.2 ],
 		[ '30km', 30000, - 0.6, 2.2 ], [ 'horizon', 120, - 0.015, 2.2 ]
 	] },
-	dry: { query: '&here&time=0&planet=2&lat=11.2&lon=-1.6', views: [ [ '1km', 1000, - 0.32, 2.2 ], [ '5km', 5000, - 0.45, 2.2 ] ] },
+	dry: { query: '&here&time=0&planet=2&lat=11.2&lon=-1.6', find: 'dry', views: [ [ '1km', 1000, - 0.32, 2.2 ], [ '5km', 5000, - 0.45, 2.2 ] ] },
 	pad: { query: '&here&time=0&land=2', views: [ [ '1km', 1000, - 0.9, 2.2 ], [ '3km', 3000, - 1.2, 2.2 ] ] }
 };
 
@@ -147,8 +147,31 @@ try {
 
 		}
 
-		for ( const [ view, height, pitch, turn, x = 0, z = 0 ] of world.views ) {
+		// Look over the most wooded ground nearby, or in a dry belt the driest
+		// ground that still keeps woods along its rivers.
+		const spot = ! world.find ? { x: 0, z: 0 } : await page.evaluate( ( find ) => {
 
+			const t = window.galaxy.site.terrain;
+			let best = { x: 0, z: 0, score: - 1 };
+			for ( let j = - 8; j <= 8; j ++ ) for ( let i = - 8; i <= 8; i ++ ) {
+
+				const x = i * 2500, z = j * 2500, dry = t.drynessAt( x, z );
+				if ( find === 'dry' && dry < 0.35 ) continue;
+				let woods = 0;
+				for ( let k = 0; k < 25; k ++ ) if ( t.biomeAt( x + ( k % 5 - 2 ) * 300, z + ( Math.floor( k / 5 ) - 2 ) * 300 ) === 'Forest' ) woods ++;
+				const score = woods + ( find === 'dry' ? 10 * dry : 0 );
+				if ( woods > 2 && score > best.score ) best = { x, z, score, woods, dry: +dry.toFixed( 2 ) };
+
+			}
+
+			return best;
+
+		}, world.find );
+		console.log( name, mode, 'spot', JSON.stringify( spot ) );
+
+		for ( const [ view, height, pitch, turn, dx = 0, dz = 0 ] of world.views ) {
+
+			const [ x, z ] = [ spot.x + dx, spot.z + dz ];
 			const info = await page.evaluate( async ( height, pitch, turn, x, z ) => {
 
 				const g = window.galaxy, s = g.site, queue = g.renderer.backend.device.queue;
@@ -205,6 +228,35 @@ try {
 			const file = path.join( out, `${ name }-${ view }-${ mode === 'tint' ? 'before' : 'after' }.png` );
 			await page.evaluate( () => document.body.classList.add( 'clean' ) );
 			await page.screenshot( { path: file } );
+			if ( mode === 'field' && name === 'earth' ) {
+
+				// The same view without the far trees' shadows, to judge them.
+				await page.evaluate( async () => {
+
+					const g = window.galaxy, queue = g.renderer.backend.device.queue;
+					g.site.forest.field.group.traverse( ( o ) => {
+
+						if ( o.material?.name.startsWith( 'Distant forest shadow' ) ) o.visible = false;
+
+					} );
+					for ( let i = 0; i < 2; i ++ ) {
+
+						g.renderer._nodes.nodeFrame.update();
+						g.frame( 0.001 );
+						await queue.onSubmittedWorkDone();
+						await new Promise( ( r ) => requestAnimationFrame( r ) );
+
+					}
+
+				} );
+				await page.screenshot( { path: file.replace( '-after', '-after-noshadow' ) } );
+				await page.evaluate( () => window.galaxy.site.forest.field.group.traverse( ( o ) => {
+
+					if ( o.material?.name.startsWith( 'Distant forest shadow' ) ) o.visible = true;
+
+				} ) );
+
+			}
 			const row = { world: name, view, mode, file, ...info };
 			results.push( row );
 			if ( row.same === false ) failed = true;
@@ -215,8 +267,9 @@ try {
 		if ( check ) {
 
 			await page.evaluate( () => window.__check = true );
-			for ( const [ view, height, pitch, turn, x = 0, z = 0 ] of world.views ) {
+			for ( const [ view, height, pitch, turn, dx = 0, dz = 0 ] of world.views ) {
 
+				const [ x, z ] = [ spot.x + dx, spot.z + dz ];
 				const r = await page.evaluate( async ( height, pitch, turn, x, z ) => {
 
 					const g = window.galaxy, s = g.site;

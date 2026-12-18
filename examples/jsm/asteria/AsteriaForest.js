@@ -272,12 +272,13 @@ export function createForest( { scene, camera, planet, radius, seed, terrain, su
 		camera.updateMatrixWorld();
 		eye.setFromMatrixPosition( camera.matrixWorld );
 		const above = Math.max( 0, eye.y - terrain.heightAt( eye.x, eye.z ) );
-		far = reachFrom( renderer, above );
+		// Cell by cell, a wide reach would hold the GPU too long.
+		far = Math.min( reachFrom( renderer, above ), mode === 'every' ? 40000 : Infinity );
 		field.place( renderer, {
 			observer, near, far,
 			// Trees sink away as the ground dissolves into the globe from orbit.
 			fade: THREE.MathUtils.smoothstep( cover, 0.35, 0.8 ),
-			slack: 2 ** - 22 / camera.near,
+			slack: 2 ** - 23 / camera.near,
 			sun, shade: shadeOf(), fog: scene.fog?.isFogExp2 ? scene.fog.density : 0
 		} );
 		const { x: x0, z: z0 } = field.group.position;
@@ -330,6 +331,7 @@ export function createForest( { scene, camera, planet, radius, seed, terrain, su
 		dispose() {
 
 			field.dispose();
+			buffer.dispose();
 
 		}
 	};

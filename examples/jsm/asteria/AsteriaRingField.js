@@ -329,13 +329,18 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	let edge = surface.x+0.3*(grain+0.5*lumps+0.4*(b.z-0.5)*crack)-extra.y;
 	// A block only a few pixels across shows the sheet's colour, as it will once it is part of it.
 	let blue = smoothstep(-1.0,1.0,edge/max(0.02,fwidth(edge)))*(1.0-0.8*smoothstep(0.82,0.92,c.z)*smoothstep(0.35,0.6,c.w)*sharp)*smoothstep(0.3,0.08,foot);
-	// White fracture lines through the ice, where noise crosses its middle,
-	// broken into lengths by another: long ones across a face, and finer
-	// ones close up.
-	let seam = abs(a.w-0.5);
-	let seam2 = abs(b.w-0.5);
-	let line = max((1.0-smoothstep(0.0,0.012+fwidth(seam),seam))*smoothstep(0.45,0.6,a.z)*fold,
-		0.7*(1.0-smoothstep(0.0,0.02+fwidth(seam2),seam2))*smoothstep(0.5,0.62,b.x+0.15)*crack);
+	// White fracture lines through the ice: three planes through each block,
+	// straight across its faces with a slight waver, broken into lengths.
+	var line = 0.0;
+	let k = u32(extra.w*16777216.0);
+	for (var i = 0u; i < 3u; i++) {
+		let g = ringHash(k ^ (i*0x9e3779b9u));
+		let across = normalize(vec3f(f32(g & 255u),f32((g >> 8u) & 255u),f32((g >> 16u) & 255u))/127.5-1.0);
+		let gap = abs(dot(object,across)-(f32(g >> 24u)/255.0-0.5)*0.6+0.012*(b.x-0.5));
+		let w = 0.004+fwidth(gap);
+		line = max(line,(1.0-smoothstep(0.0,w,gap))*smoothstep(0.35,0.55,ringRandom(g,1u)*0.6+a.z*0.7));
+	}
+	line *= fold;
 	let h = (size*(0.05*lumps*fold+0.025*crags+0.01*chips)+0.02*grain+0.006*fine)*(1.0-0.7*blue);
 	let dx = dpdx(at);
 	let dy = dpdy(at);
@@ -395,7 +400,7 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	}
 	return 3.2*(mix(frost,ice,blue)+solar*flash*(1.0-blue));
 }
-`, [ ringHash ] );
+`, [ ringHash, ringRandom ] );
 
 // The sheet's remaining share of its depth at distance d from the eye, all
 // lengths in one unit. reach: how far the smallest blocks are drawn, 0 when
@@ -505,20 +510,20 @@ fn ringSparkle(dir: vec3f, light: vec3f) -> f32 {
 `, [ ringHash ] );
 
 // Where the floor meets the horizon it thins into separate grains instead of
-// ending in a line: cells of the sky two to three pixels across, fixed to the
-// ring, of which fewer are full the closer to the horizon they lie. s: how
-// far below the horizon, as a sine. Returns cover and brightness.
+// ending in a line: cells of the sky about a pixel across, fixed to the ring,
+// which thin and vary the more the closer to the horizon they lie. s: how far
+// below the horizon, as a sine. Returns cover and brightness.
 const ringThin = wgslFn( `
 fn ringThin(dir: vec3f, s: f32) -> vec2f {
 	let t = 1.0-smoothstep(0.003,0.045,s);
 	if (t <= 0.0) { return vec2f(1.0); }
-	let size = max(length(fwidth(dir))*2.6,1e-5);
+	let size = max(length(fwidth(dir))*1.15,1e-5);
 	let a = vec2f(atan2(dir.z,dir.x),asin(clamp(dir.y,-1.0,1.0)));
 	let c = bitcast<vec2u>(vec2i(floor(a/size)));
 	let g = ringHash((c.x*83492791u) ^ (c.y*73856093u) ^ 29u);
 	let u = f32(g >> 8u)/16777216.0;
 	let v = f32(g & 255u)/255.0;
-	return vec2f(1.0-t*0.85*step(u,0.75*t),1.0+t*(0.6*v-0.2));
+	return vec2f(1.0-t*0.75*u*u,1.0+t*(0.5*v-0.15));
 }
 `, [ ringHash ] );
 
@@ -825,6 +830,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 	const ship = new THREE.Vector3(), origin = new THREE.Vector3(), still = new THREE.Quaternion();
 	const trail = new THREE.Vector3(), back = new THREE.Quaternion();
 	const pixels = new THREE.Vector2(), walls = new Float64Array( 24 ), worldTurn = new THREE.Quaternion();
+	const lent = [];
 	let near = false, live = false, close = false, cells = 280, budget = 1, frames = 0, reading = false, sheet = null;
 	if ( ! idling ) idle( work );
 	idling = true;
@@ -861,7 +867,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		map.needsUpdate = true;
 		const rings = texture( map, vec2( 0 ) );
 		const here = uniform( new THREE.Vector3() ), sun = uniform( new THREE.Vector3( 0, 1, 0 ) ), anchor = uniform( new THREE.Vector2() ), drop = uniform( new THREE.Vector3() );
-		const tau = uniform( 0 ), wide = uniform( new THREE.Vector2() ), flight = uniform( 0 );
+		const tau = uniform( 0 ), wide = uniform( new THREE.Vector2() ), flight = uniform( 0 ), flip = uniform( 1 );
 		// The floor's own detail is for an eye down near the layer; it is gone
 		// well before the near sheet hands back to the painted one.
 		const low = float( 1 ).sub( smoothstep( 5000, 15000, drop.y.abs() ) );
@@ -900,7 +906,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		mesh.renderOrder = - 2;
 		// The haze of the ring round the eye, on a sphere, coloured as the floor
 		// just below the horizon so the two meet without a line.
-		const dir = varying( positionGeometry );
+		const dir = varying( positionGeometry.mul( vec3( 1, flip, 1 ) ) );
 		const height = drop.y.negate();
 		const run = height.abs().div( dir.y.abs().max( 1e-4 ) ).min( 2 * PATCH ).div( metres );
 		const ground = here.add( vec3( dir.x, 0, dir.z ).mul( run ) );
@@ -913,14 +919,17 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		// Fine dust glows brightest with the sun behind it.
 		const forward = float( 1 ).add( view.dot( sun ).max( 0 ).pow( 6 ).mul( 1.6 ) );
 		const bright = glow.rgb.mul( mix( float( 1 ), dim, smoothstep( 0.05, 0.4, rise ) ) ).mul( forward );
-		const hazy = ringHaze( { dir: view, height, tau } );
+		// The haze ends a little below the horizon, where it has faded away.
+		const hazy = ringHaze( { dir: view, height, tau } ).mul( smoothstep( - 0.06, - 0.035, rise ) );
 		// Grains catch the sun where the haze is.
 		const spark = ringSparkle( { dir: view, light: sun } ).mul( smoothstep( 0.03, 0.4, hazy ) ).mul( 0.85 );
 		const cover = hazy.max( spark );
 		veil.colorNode = mix( bright, vec3( bright.dot( vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.3 ).mul( 1.15 ).mul( hazy )
 			.add( sunlight.mul( spark ).mul( 7 ) ).div( cover.max( 1e-3 ) ).mul( gain ?? 1 );
 		veil.opacityNode = cover;
-		const dome = new THREE.SphereGeometry( 1, 64, 32 );
+		// Only the half of the sky away from the plane, and a thin band below the
+		// horizon: towards the plane the sheet and blocks stand for the ring.
+		const dome = new THREE.SphereGeometry( 1, 64, 20, 0, Math.PI * 2, 0, Math.PI / 2 + 0.065 );
 		const haze = new THREE.Mesh( dome, veil );
 		haze.name = 'Ring haze near';
 		haze.frustumCulled = false;
@@ -929,7 +938,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		const group = new THREE.Group();
 		group.name = 'Ring sheet near';
 		group.add( mesh, haze );
-		return { group, mesh, haze, here, sun, anchor, drop, tau, wide, flight, dispose() {
+		return { group, mesh, haze, here, sun, anchor, drop, tau, wide, flight, flip, dispose() {
 
 			geometry.dispose();
 			dome.dispose();
@@ -961,6 +970,10 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		 * blocks when low. seconds: the clock of the system.
 		 */
 		prepare( mesh, active, detail = 1, seconds = 0 ) {
+
+			// What was lent to a scene last frame comes back first.
+			for ( const group of lent ) group.removeFromParent();
+			lent.length = 0;
 
 			// A frame on the planet's spin axis that does not turn with the planet,
 			// so blocks stay put while the planet turns beneath them.
@@ -1035,14 +1048,13 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			ship.copy( target?.ship ?? origin ).sub( view.position ).applyQuaternion( hostTurn ).applyQuaternion( toRing );
 			// Everything is placed at the camera, in the axes of the scene it joins.
 			worldTurn.copy( sceneTurn ).multiply( frame );
-			const lend = [];
 			const place = group => {
 
 				group.position.copy( view.position );
 				group.quaternion.copy( worldTurn );
 				group.updateMatrixWorld( true );
 				hull.add( group );
-				lend.push( group );
+				lent.push( group );
 
 			};
 
@@ -1059,6 +1071,8 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 				sheet.flight.value = flying ? 1 : 0;
 				// The halo is out of sight long before the eye is this high.
 				sheet.haze.visible = Math.abs( cy ) < 8 * HALO_HEIGHT;
+				sheet.flip.value = cy >= 0 ? 1 : - 1;
+				sheet.haze.scale.set( 1000, 1000 * sheet.flip.value, 1000 );
 				field.height = cy;
 				sheet.wide.value.set( ( cx % 4194304 + 4194304 ) % 4194304, ( cz % 4194304 + 4194304 ) % 4194304 );
 				place( sheet.group );
@@ -1067,24 +1081,23 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 
 			// In space the lens reaches as far as the blocks, and in chase view starts a
 			// metre out: the hull is a hundred metres away, so depth keeps its
-			// precision. A flight's own lens is left as it is.
-			const lens = { near: view.near, far: view.far };
-			const before = hull.onAfterRender;
-			hull.onAfterRender = function ( ...args ) {
+			// precision. It is put back once the ship's pass is drawn. A flight's
+			// own lens is left as it is: its scene may be drawn more than once.
+			if ( ! flying ) {
 
-				for ( const group of lend ) hull.remove( group );
-				if ( ! flying ) {
+				const lens = { near: view.near, far: view.far };
+				const before = hull.onAfterRender;
+				hull.onAfterRender = function ( ...args ) {
 
 					view.near = lens.near;
 					view.far = lens.far;
 					view.updateProjectionMatrix();
+					hull.onAfterRender = before;
+					before.apply( this, args );
 
-				}
+				};
 
-				hull.onAfterRender = before;
-				before.apply( this, args );
-
-			};
+			}
 
 			if ( ! live ) {
 
@@ -1230,6 +1243,8 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 
 		dispose() {
 
+			for ( const group of lent ) group.removeFromParent();
+			lent.length = 0;
 			bands.clear();
 			dusty.dispose();
 			sheet?.dispose();

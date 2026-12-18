@@ -34,7 +34,7 @@ const COCKPIT = [ 5, 0, 0 ], CHASE = [ 14, 88, 34 ];
 // Grains too fine to draw stay in the sheet, except right around an eye down in the layer.
 const HAZE = 2000;
 // A thin halo of fine dust round the ring: its share of the optical depth and its scale height in metres.
-const HALO_SHARE = 0.02, HALO_HEIGHT = 400;
+const HALO_SHARE = 0.05, HALO_HEIGHT = 400;
 // The field draws the sheet itself out to this far from the eye, in metres.
 const PATCH = 2e6;
 // It does so while the eye is within this many metres of the ring's material,
@@ -489,7 +489,8 @@ fn ringHaze(dir: vec3f, height: f32, tau: f32) -> f32 {
 		let unresolved = mix(${ DUST.toFixed( 3 ) },1.0,1.0-smoothstep(0.0,0.15,up));
 		t += tau*0.5*exp(-h/${ ( 2 * LAYER ).toFixed( 1 ) })*unresolved;
 	}
-	let halo = tau*${ ( HALO_SHARE / 2 ).toFixed( 4 ) };
+	// The painted sheet stands for all of it from higher up: fade before it is dropped.
+	let halo = tau*${ ( HALO_SHARE / 2 ).toFixed( 4 ) }*(1.0-smoothstep(${ ( 4 * HALO_HEIGHT ).toFixed( 1 ) },${ ( 7 * HALO_HEIGHT ).toFixed( 1 ) },h));
 	t += halo*select(1.0-exp(-h/${ HALO_HEIGHT.toFixed( 1 ) }),exp(-h/${ HALO_HEIGHT.toFixed( 1 ) }),up > 0.0);
 	return 0.92*(1.0-exp(-t/s));
 }
@@ -1069,6 +1070,10 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 				// The ring's material beyond the eye, away from the plane.
 				sheet.tau.value = Math.min( 6, depthAt( values, Math.hypot( cx, cz ) / metres ).depth );
 				sheet.flight.value = flying ? 1 : 0;
+				// In a flight's own scene its sky has see-through layers of its own,
+				// drawn late. Sheet and haze are the nearest of all, so they go last.
+				sheet.mesh.renderOrder = flying ? 2000 : - 2;
+				sheet.haze.renderOrder = flying ? 2001 : - 1;
 				// The halo is out of sight long before the eye is this high.
 				sheet.haze.visible = Math.abs( cy ) < 8 * HALO_HEIGHT;
 				sheet.flip.value = cy >= 0 ? 1 : - 1;

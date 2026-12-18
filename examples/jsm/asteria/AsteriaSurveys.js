@@ -139,6 +139,16 @@ export function createLattice( { radius, natural } ) {
 
 		let count = 0, total = 0;
 		const width = BORDER / radius;
+		// Most places lie well inside one face.
+		const ax = Math.abs( p[ 0 ] ), ay = Math.abs( p[ 1 ] ), az = Math.abs( p[ 2 ] );
+		const top = ax > ay && ax > az ? 0 : ay > az ? 1 : 2, size = [ ax, ay, az ][ top ], next = Math.max( top ? ax : 0, top !== 1 ? ay : 0, top !== 2 ? az : 0 );
+		if ( size > next * ( 1 + 3 * width ) ) {
+
+			onFace( top * 2 + ( p[ top ] > 0 ? 1 : 0 ), p, faces[ 0 ] ).weight = 1;
+			return 1;
+
+		}
+
 		for ( let axis = 0; axis < 3; axis ++ ) {
 
 			const size = Math.abs( p[ axis ] );
@@ -571,7 +581,31 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 
 		}
 
+		if ( changed ) changes ++;
 		return changed;
+
+	}
+
+	// The four surveys at the corners of one square of the lattice, kept for
+	// the next place, which is nearly always in the same square.
+	const square = { face: - 1, i: 0, j: 0, version: - 1, corners: [ null, null, null, null ] };
+	let changes = 0;
+	function cornersOf( face, i, j ) {
+
+		if ( square.face !== face || square.i !== i || square.j !== j || square.version !== changes ) {
+
+			for ( let n = 0; n < 4; n ++ ) {
+
+				const entry = entries.get( key( face, i + ( n & 1 ), j + ( n >> 1 ) ) );
+				square.corners[ n ] = entry?.applied ? entry : null;
+
+			}
+
+			Object.assign( square, { face, i, j, version: changes } );
+
+		}
+
+		return square.corners;
 
 	}
 
@@ -596,11 +630,12 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 			const { face, u, v, weight } = lattice.faces[ f ];
 			const s = u / STEP, t = v / STEP, i = Math.floor( s ), j = Math.floor( t );
 			const across = smooth( s - i, 0.5 - band, 0.5 + band ), down = smooth( t - j, 0.5 - band, 0.5 + band );
+			const corners = cornersOf( face, i, j );
 			for ( let n = 0; n < 4; n ++ ) {
 
 				const a = i + ( n & 1 ), b = j + ( n >> 1 );
-				const entry = entries.get( key( face, a, b ) );
-				if ( ! entry?.applied ) continue;
+				const entry = corners[ n ];
+				if ( ! entry ) continue;
 				const cx = u - a * STEP + HALF, cy = v - b * STEP + HALF;
 				const share = ( n & 1 ? across : 1 - across ) * ( n >> 1 ? down : 1 - down );
 				const cover = 1 - smooth( Math.max( Math.abs( cx - HALF ), Math.abs( cy - HALF ) ), 120, 222 );

@@ -2766,7 +2766,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		// The flight's own scene, for drawing things beside the ship. Its axes
 		// are the host's turned by the inverse of inverseNorth, in metres.
-		return world ? { scene: world.scene, camera: world.camera, inverseNorth: world.inverseNorth } : null;
+		return world ? { scene: world.scene, camera: world.camera, inverseNorth: world.inverseNorth, ship: position } : null;
 
 	}, get surfaceObserver() {
 

@@ -878,21 +878,6 @@ export function beltAnchor( belt, system, days, towards ) {
 // Debris close to the camera: the cells and sources that AsteriaDebris draws.
 const AU_M = 149597870700;
 
-/**
- * How full a planetary ring is at r planet radii, 0 to 1, and how icy. The
- * same bands as the painted ring, gaps included, fully resolved.
- */
-export function ringBand( r ) {
-
-	const fine = Math.sin( 96 * r + 1.4 * Math.sin( 27 * r ) ) * 0.12 + Math.sin( 267 * r ) * 0.055;
-	const belt = smooth( r, 1.23, 1.53 ) * ( 1 - smooth( r, 2.16, 2.24 ) );
-	const gap = smooth( Math.abs( r - 1.91 ), 0.019, 0.048 );
-	const outer = smooth( Math.abs( r - 2.12 ), 0.002, 0.014 );
-	const ice = clamp( 0.54 + 0.35 * Math.sin( 17 * r ) + fine, 0, 1 );
-	return { density: clamp( belt * gap * outer * ( 0.83 + fine + 0.095 * Math.sin( 21 * r ) ), 0, 1 ), ice };
-
-}
-
 function cellSeed( i, j, k, seed ) {
 
 	let h = Math.imul( i | 0, 0x8da6b343 ) ^ Math.imul( j | 0, 0xd8163841 ) ^ Math.imul( k | 0, 0xcb1ab31f ) ^ seed;
@@ -934,40 +919,6 @@ export function debrisCells( source, local ) {
 	}
 
 	return { bodies, corner: { x: ci * cell, y: ck * cell, z: cj * cell }, key: ci + ',' + cj + ',' + ck };
-
-}
-
-/** A planet's ring as a debris source. ring: its tint (linear rgb), opacity and temperature. */
-export function ringSource( { key, seed, radius, tint, opacity, temperature } ) {
-
-	const icy = temperature < 200;
-	// Bright water ice, ice dusted with the ring's own colour, and darker grit.
-	const cream = [ 1, 0.86, 0.67 ];
-	const mixTo = ( t, k ) => tint.map( ( c, i ) => c + ( cream[ i ] - c ) * t );
-	const palette = icy ? [ mixTo( 0.85, 0 ).map( c => c * 0.62 ), mixTo( 0.4, 0 ).map( c => c * 0.42 ), tint.map( c => c * 0.16 ) ] :
-		[ [ 0.2, 0.18, 0.16 ], [ 0.12, 0.1, 0.09 ], tint.map( c => c * 0.2 ) ];
-	const cell = 250;
-	return {
-		key, seed, palette, cell, reach: 2000, half: 30, flat: true, unit: radius, glow: 0.35,
-		inside: local => {
-
-			const r = Math.hypot( local.x, local.z ) / radius;
-			return r > 1.18 && r < 2.3 && Math.abs( local.y ) < 2000;
-
-		},
-		at( x, y, z ) {
-
-			const band = ringBand( Math.hypot( x, z ) / radius );
-			const full = 12 * Math.min( 1, 0.35 + opacity );
-			return {
-				count: full * band.density,
-				pick: u => u < band.ice * 0.8 ? 0 : u < 0.93 ? 1 : 2
-			};
-
-		},
-		// Mostly a metre or two, many the size of a car, a few of a house.
-		size: u => Math.min( 30, 0.8 * ( 1 - u ) ** - 0.7 )
-	};
 
 }
 

@@ -864,7 +864,7 @@
 			import { createScaleRuler } from 'three/addons/asteria/AsteriaScaleRuler.js';
 			import { foliageOf } from 'three/addons/asteria/AsteriaPlants.js';
 			import { createGiant, createRings, isGiant } from 'three/addons/asteria/AsteriaCloudTops.js';
-			import { createRingField } from 'three/addons/asteria/AsteriaRingField.js';
+			import { createRingField, ringClearance } from 'three/addons/asteria/AsteriaRingField.js';
 			import { bakeWind, dressGiant, giantProfile, pigment, trace } from 'three/addons/asteria/AsteriaGasGiant.js';
 			import { composePlanet, groundOf, inferPlanet, stellarChemistry, waterShare } from 'three/addons/asteria/AsteriaElements.js';
 			import { createAssay } from 'three/addons/asteria/AsteriaAssay.js';
@@ -872,7 +872,7 @@
 			import { BELT_MODES, denseBeltSource, smallBodiesFor } from 'three/addons/asteria/AsteriaSmallBodies.js';
 			import { createBeltField } from 'three/addons/asteria/AsteriaBeltField.js';
 			import { createSmallBodies } from 'three/addons/asteria/AsteriaBelts.js';
-			import { beltSource, createDebris, ringSource } from 'three/addons/asteria/AsteriaDebris.js';
+			import { beltSource, createDebris } from 'three/addons/asteria/AsteriaDebris.js';
 			import { MOTION_MODES, discTurn, driftRandom, driftScale, flatSpeed, galacticAxes as galacticFrame, galacticVelocity, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
 			import { createTrails } from 'three/addons/asteria/AsteriaTrails.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
@@ -8233,17 +8233,11 @@
 				for ( const body of planetary.bodies ) {
 
 					if ( ! body.planet.rings ) continue;
-					const e = body.localEye.value, r = Math.hypot( e.x, e.z );
-					if ( r < 1.18 || r > 2.3 || Math.abs( e.y ) * body.size * AU_KM > 2 ) continue;
-					const { planet } = body;
-					body.debris ??= ringSource( {
-						key: 'ring:' + planet.name, seed: planet.seed ^ 0x5157, radius: planet.radius * 6371000,
-						tint: new THREE.Color( planet.color ).toArray(), opacity: planet.ringOpacity ?? 0.8, temperature: planet.temperature
-					} );
-					source = Object.assign( body.debris, { origin: body.mesh.position, quaternion: body.mesh.quaternion } );
-					// The planet's shadow falls across its rings.
-					const l = body.localLight.value;
-					shade = THREE.MathUtils.smoothstep( ringPoint.copy( e ).addScaledVector( l, Math.max( 0, - e.dot( l ) ) ).length(), 0.94, 1.055 );
+					// A ring's own ice is drawn by its field: here, in the flight's own
+					// scene during free flight, and in the ship's pass in space.
+					const flight = body === hiddenBody ? expedition.frame : null;
+					const turn = flight && flightTurn.copy( flight.inverseNorth ).invert();
+					if ( ! flight || ! body.field.draw( renderer, flight.camera, { scene: flight.scene, eye: flight.camera.position, turn, ship: flight.ship } ) ) continue;
 					break;
 
 				}
@@ -8323,7 +8317,7 @@
 					planetInverse.copy( mesh.quaternion ).invert();
 					localEye.value.subVectors( eye, mesh.position ).applyQuaternion( planetInverse ).divideScalar( size );
 					clearance = Math.min( clearance, eye.distanceTo( mesh.position ) - size );
-					if ( field ) clearance = Math.min( clearance, field.prepare( mesh, expedition.cruising, quality, planetary.days * 86400 ) * size );
+					field?.prepare( mesh, expedition.cruising || !! hiddenBody, quality, planetary.days * 86400 );
 					for ( const moon of moons ) clearance = Math.min( clearance, eye.distanceTo( moon.mesh.position ) - moon.mesh.scale.x );
 
 				}
@@ -8343,8 +8337,7 @@
 					// Keep the near plane short of a ring, but not so short that distant
 					// depths run together. The sheet fades out before that distance.
 					if ( ! planet.rings ) continue;
-					const e = localEye.value, r = Math.hypot( e.x, e.z );
-					clearance = Math.min( clearance, Math.max( Math.hypot( e.y, r - THREE.MathUtils.clamp( r, 1.22, 2.25 ) ) * size, 5 / AU_KM ) );
+					clearance = Math.min( clearance, ringClearance( planet, localEye.value, 5 / AU_KM / size ) * size );
 
 				}
 				orbitalCamera.near = Math.max( 1e-12, clearance * 0.08 );
@@ -10662,7 +10655,7 @@
 							return planetary?.bodies;
 
 						},
-						renderer, timer, frame, expedition, countBins, orbitPoint, camera, regionCentre, regionCount, universeRadius, diameterOf, worldToDisc, scaleFactor, webOrigin, bins, localBins, localOrigin, fineCage, positions, colorData, count, smoothing,
+						renderer, timer, frame, countBins, orbitPoint, camera, regionCentre, regionCount, universeRadius, diameterOf, worldToDisc, scaleFactor, webOrigin, bins, localBins, localOrigin, fineCage, positions, colorData, count, smoothing,
 						get regionId() {
 
 							return regionId;

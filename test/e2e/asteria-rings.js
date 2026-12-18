@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { ringProfile } from '../../examples/jsm/asteria/AsteriaGasGiant.js';
 import {
-	CAP, DUST, OCTAVES, PERIOD, SHAPES, SPACING, TILE, bandFill, blockAt, blockShapes, column, fill, octave, resolved, tileAt, tileOf
+	CAP, DUST, OCTAVES, PERIOD, SHAPES, SPACING, TILE, bandFill, blockAt, blockShapes, column, fill, octave, resolved, ringExtent, tileAt, tileOf
 } from '../../examples/jsm/asteria/AsteriaRingBlocks.js';
 
 const giant = ( seed, options = {} ) => ( {
@@ -150,6 +150,17 @@ assert( blocks( saturn, tile( 2, 2.5 ), table ).every( b => b === null ) );
 	let most = 0;
 	for ( let r = 1.25; r < 1.85; r += 0.002 ) most = Math.max( most, fill( list, r ) );
 	assert( most < 0.01, 'Dust is drawn as blocks' );
+
+}
+
+// Each ring's own extent, which the near plane keeps clear: Saturn's run
+// from the D ring to the F ring, Neptune's out to the Adams ring at 2.54 radii.
+{
+
+	const saturnRings = ringExtent( table ), neptune = ringExtent( ringProfile( giant( 8, { name: 'Neptune', radius: 3.86 } ) ) );
+	assert( saturnRings.inner < 1.12 && saturnRings.outer > 2.32 && saturnRings.outer < 2.36 );
+	assert( neptune.inner > 1.6 && neptune.outer > 2.53, 'The Adams ring is outside the extent: ' + neptune.outer.toFixed( 3 ) );
+	assert.deepEqual( ringExtent( new Float32Array( table.length ) ), { inner: 0, outer: 0 } );
 
 }
 

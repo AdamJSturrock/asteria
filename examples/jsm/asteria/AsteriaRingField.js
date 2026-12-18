@@ -20,7 +20,7 @@ import {
 } from 'three/tsl';
 import { RING_INNER, RING_OUTER, RING_SAMPLES, ringProfile } from './AsteriaGasGiant.js';
 import { giantRing } from './AsteriaCloudTops.js';
-import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, column, depthAt, grooves, noising, octave, shaping } from './AsteriaRingBlocks.js';
+import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, column, depthAt, grooves, noising, octave, ringExtent, shaping } from './AsteriaRingBlocks.js';
 
 const TAU = Math.PI * 2;
 // Coarsest first: an octahedron, then an icosahedron split up to four times.
@@ -651,6 +651,22 @@ function createEngine( renderer ) {
 
 }
 
+// Each planet's field, for the near plane of the planets' pass.
+const fields = new WeakMap();
+
+/**
+ * How near the planets' pass may set its near plane for a planet's rings,
+ * in planet radii: the distance from eye (planet radii, the planet's own
+ * frame) to the ring's material, at least floor, or while its field draws the
+ * sheet beside the eye, the distance at which the painted sheet resumes.
+ */
+export function ringClearance( planet, eye, floor = 0 ) {
+
+	const field = fields.get( planet );
+	return field ? field.clearance( eye, floor ) : Infinity;
+
+}
+
 /**
  * The inside of one planet's rings.
  *
@@ -660,27 +676,21 @@ function createEngine( renderer ) {
 export function createRingField( { planet, eye, light, sunlight, gain = null } ) {
 
 	const values = ringProfile( planet ), metres = planet.radius * 6371000, seed = planet.seed >>> 0;
+	const frame = new THREE.Quaternion(), axisX = new THREE.Vector3(), axisY = new THREE.Vector3(), axisZ = new THREE.Vector3(), basis = new THREE.Matrix4();
 	// The table's share of fine dust, for the sheet: dust never becomes blocks.
 	const dusty = new THREE.DataTexture( Uint16Array.from( { length: RING_SAMPLES * 4 }, ( _, i ) => THREE.DataUtils.toHalfFloat( values[ i - i % 4 + 3 ] ) ), RING_SAMPLES, 1, THREE.RGBAFormat, THREE.HalfFloatType );
 	dusty.magFilter = dusty.minFilter = THREE.LinearFilter;
 	dusty.needsUpdate = true;
 	const body = new THREE.Color( planet.color );
 	// The ring's material lies between these radii, in planet radii.
-	let inner = Infinity, outer = - Infinity;
-	for ( let i = 0; i < RING_SAMPLES; i ++ ) {
-
-		if ( values[ i * 4 ] <= 0.0005 ) continue;
-		const r = RING_INNER + ( i + 0.5 ) / RING_SAMPLES * ( RING_OUTER - RING_INNER );
-		inner = Math.min( inner, r );
-		outer = Math.max( outer, r );
-
-	}
+	const { inner, outer } = ringExtent( values );
 
 	// The pilot's camera in the sheet's frame. It trails the ship in chase view.
 	const reach = uniform( 0 ), side = uniform( 1 ), seat = uniform( new THREE.Vector3() ), radius = uniform( 0 ), dim = uniform( 1 );
 	const bands = new Map();
 	const ringEye = new THREE.Vector3(), ringLight = new THREE.Vector3(), up = new THREE.Vector3( 0, 1, 0 );
-	const toRing = new THREE.Quaternion(), spin = new THREE.Quaternion(), turn = new THREE.Quaternion(), offset = new THREE.Vector3();
+	const toRing = new THREE.Quaternion(), turn = new THREE.Quaternion(), offset = new THREE.Vector3(), hostTurn = new THREE.Quaternion(), sceneTurn = new THREE.Quaternion();
+	const ship = new THREE.Vector3(), origin = new THREE.Vector3(), still = new THREE.Quaternion();
 	const trail = new THREE.Vector3(), back = new THREE.Quaternion();
 	const pixels = new THREE.Vector2(), walls = new Float64Array( 24 ), worldTurn = new THREE.Quaternion();
 	let near = false, live = false, close = false, cells = 280, budget = 1, frames = 0, reading = false, sheet = null;
@@ -770,19 +780,27 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 
 		},
 
+		/** The ring's own frame, which does not turn with the planet, as a turn from it to the planet's parent. */
+		frame,
+
 		/**
 		 * Called before the planets are drawn. mesh: the planet. active: the
-		 * pilot is flying in space. detail: 0.32 to 1, fewer blocks when low.
-		 * seconds: the clock of the system. Returns how near the near plane may
-		 * come, as a distance in planet radii.
+		 * pilot is flying, in space or over a planet. detail: 0.32 to 1, fewer
+		 * blocks when low. seconds: the clock of the system.
 		 */
 		prepare( mesh, active, detail = 1, seconds = 0 ) {
 
-			// The same frame the sheet's eye was measured in, without the planet's turn.
-			toRing.copy( mesh.quaternion );
-			toRing.multiply( spin.setFromAxisAngle( up, - mesh.rotation.y ) ).invert();
-			ringEye.copy( eye.value ).applyAxisAngle( up, mesh.rotation.y );
-			ringLight.copy( light.value ).applyAxisAngle( up, mesh.rotation.y ).normalize();
+			// A frame on the planet's spin axis that does not turn with the planet,
+			// so blocks stay put while the planet turns beneath them.
+			axisY.copy( up ).applyQuaternion( mesh.quaternion );
+			axisX.set( 1, 0, 0 );
+			if ( Math.abs( axisX.dot( axisY ) ) > 0.9 ) axisX.set( 0, 0, 1 );
+			axisX.addScaledVector( axisY, - axisX.dot( axisY ) ).normalize();
+			axisZ.crossVectors( axisX, axisY );
+			frame.setFromRotationMatrix( basis.makeBasis( axisX, axisY, axisZ ) );
+			toRing.copy( frame ).invert();
+			ringEye.copy( eye.value ).applyQuaternion( mesh.quaternion ).applyQuaternion( toRing );
+			ringLight.copy( light.value ).applyQuaternion( mesh.quaternion ).applyQuaternion( toRing ).normalize();
 			const r = Math.hypot( ringEye.x, ringEye.z ), gap = Math.max( 0, inner - r, r - outer );
 			const clearance = Math.hypot( gap, ringEye.y );
 			// The largest octave reaches furthest. Beyond it, and its layer, nothing is drawn.
@@ -803,29 +821,48 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			dim.value = Math.exp( - Math.min( depth, 6 ) * over / ( 0.18 + 0.82 * Math.abs( ringLight.y ) ) );
 			field.phase = ( seconds % PERIOD ) / PERIOD;
 			field.detail = detail;
-			// The near sheet spares the planets' pass a near plane closer than this.
-			return active ? close ? 5 * PATCH / metres : clearance : Infinity;
 
 		},
 
-		/** Called in space just before the ship is drawn, with its camera: adds the near sheet and the blocks to that pass. */
-		draw( renderer, view ) {
+		/** See ringClearance. Call after prepare. */
+		clearance( at, floor = 0 ) {
+
+			// The far sheet resumes beyond three quarters of the near sheet's reach.
+			if ( close ) return 5 * PATCH / metres;
+			const r = Math.hypot( at.x, at.z );
+			return Math.max( Math.hypot( at.y, r - THREE.MathUtils.clamp( r, inner, outer ) ), floor );
+
+		},
+
+		/**
+		 * Adds the near sheet and the blocks to the next draw of a scene, seen
+		 * from view. In space that is the ship's own pass, whose scene holds
+		 * the ship at its origin in the host's axes, and target is left out. In
+		 * free flight it is the flight's own scene: target gives the scene, eye
+		 * (where the eye the planets were measured from sits in it), turn (from
+		 * the host's axes to the scene's) and ship. Returns whether it drew.
+		 */
+		draw( renderer, view, target = null ) {
 
 			const began = performance.now();
-			trail.copy( view.position );
+			const flying = !! target, hull = target?.scene ?? view.parent;
+			sceneTurn.copy( target?.turn ?? still );
+			hostTurn.copy( sceneTurn ).invert();
+			// The camera from the eye, in the host's axes.
+			trail.copy( view.position ).sub( target?.eye ?? origin ).applyQuaternion( hostTurn );
 			if ( near && ! engine ) engine = createEngine( renderer );
-			if ( ! close && ! live ) return;
+			if ( ! close && ! live ) return false;
 
 			// The camera, in the ring's frame and relative to itself.
 			view.updateMatrixWorld();
-			offset.copy( view.position ).applyQuaternion( toRing );
+			offset.copy( trail ).applyQuaternion( toRing );
 			const cx = ringEye.x * metres + offset.x, cy = ringEye.y * metres + offset.y, cz = ringEye.z * metres + offset.z;
-			turn.copy( toRing ).multiply( view.quaternion );
-			const cockpit = view.position.lengthSq() < 1;
-			// Everything here is drawn in the ship's own pass, in the frame of the
-			// scene that holds it: the ship at the origin and world axes.
-			const hull = view.parent;
-			worldTurn.copy( toRing ).invert();
+			turn.copy( toRing ).multiply( hostTurn ).multiply( view.quaternion );
+			const cockpit = ! flying && view.position.lengthSq() < 1;
+			// The ship from the camera, in the ring's frame.
+			ship.copy( target?.ship ?? origin ).sub( view.position ).applyQuaternion( hostTurn ).applyQuaternion( toRing );
+			// Everything is placed at the camera, in the axes of the scene it joins.
+			worldTurn.copy( sceneTurn ).multiply( frame );
 			const lend = [];
 			const place = group => {
 
@@ -849,16 +886,22 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 
 			}
 
-			// The lens reaches as far as the blocks, and in chase view starts a metre
-			// out: the hull is a hundred metres away, so depth keeps its precision.
+			// In space the lens reaches as far as the blocks, and in chase view starts a
+			// metre out: the hull is a hundred metres away, so depth keeps its
+			// precision. A flight's own lens is left as it is.
 			const lens = { near: view.near, far: view.far };
 			const before = hull.onAfterRender;
 			hull.onAfterRender = function ( ...args ) {
 
 				for ( const group of lend ) hull.remove( group );
-				view.near = lens.near;
-				view.far = lens.far;
-				view.updateProjectionMatrix();
+				if ( ! flying ) {
+
+					view.near = lens.near;
+					view.far = lens.far;
+					view.updateProjectionMatrix();
+
+				}
+
 				hull.onAfterRender = before;
 				before.apply( this, args );
 
@@ -867,7 +910,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			if ( ! live ) {
 
 				field.cpu = performance.now() - began;
-				return;
+				return true;
 
 			}
 
@@ -885,8 +928,8 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			engine.plan();
 			const focal = renderer.getDrawingBufferSize( pixels ).y * camera.projectionMatrix.elements[ 5 ] / 2;
 			// Fewer cells on a smaller budget. A larger picture needs more to keep blocks below two pixels where they grow in.
-			const target = THREE.MathUtils.lerp( 4.5, 2, THREE.MathUtils.clamp( ( field.detail - 0.32 ) / 0.68, 0, 1 ) );
-			cells = THREE.MathUtils.clamp( 0.58 * focal / target * budget, 40, 340 );
+			const sharp = THREE.MathUtils.lerp( 4.5, 2, THREE.MathUtils.clamp( ( field.detail - 0.32 ) / 0.68, 0, 1 ) );
+			cells = THREE.MathUtils.clamp( 0.58 * focal / sharp * budget, 40, 340 );
 
 			// Tiles near enough to hold a block that could be seen. Plain numbers
 			// only: this loop runs over thousands of tiles every frame.
@@ -964,7 +1007,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			u.light.value.copy( ringLight );
 			u.focal.value = focal;
 			u.reach.value = cells * octave( 0 ).cell;
-			u.ship.value.copy( offset ).negate();
+			u.ship.value.copy( ship );
 			u.bubble.value.fromArray( cockpit ? COCKPIT : CHASE );
 			u.sunlight.value.copy( sunlight.value );
 			u.body.value.copy( body );
@@ -973,11 +1016,17 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			field.tiles = count;
 			engine.draw( count );
 			place( engine.group );
-			view.near = cockpit ? view.near : 1;
-			view.far = Math.max( view.far, camera.far );
-			view.updateProjectionMatrix();
-			// The knee lies past everything of the ship's: the cabin, or the hull in chase view.
-			u.lens.value.set( view.near, cockpit ? COCKPIT[ 0 ] : 420, view.far );
+			if ( flying ) u.lens.value.set( 0, 0, 0 );
+			else {
+
+				view.near = cockpit ? view.near : 1;
+				view.far = Math.max( view.far, camera.far );
+				view.updateProjectionMatrix();
+				// The knee lies past everything of the ship's: the cabin, or the hull in chase view.
+				u.lens.value.set( view.near, cockpit ? COCKPIT[ 0 ] : 420, view.far );
+
+			}
+
 			field.cpu = performance.now() - began;
 			// Pull the reach in before a level fills up, and let it out again slowly.
 			if ( count > 0.85 * MAX_TILES ) budget = Math.max( 0.3, budget * 0.95 );
@@ -995,6 +1044,8 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 				} );
 
 			}
+
+			return true;
 
 		},
 
@@ -1014,6 +1065,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		}
 	};
 
+	fields.set( planet, field );
 	return field;
 
 }

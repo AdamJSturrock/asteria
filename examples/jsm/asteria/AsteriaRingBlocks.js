@@ -71,6 +71,23 @@ export function sampleRing( table, r ) {
 
 }
 
+/** Where a ring's material begins and ends, in planet radii, from its table. Both 0 if it has none. */
+export function ringExtent( table ) {
+
+	let inner = Infinity, outer = - Infinity;
+	for ( let i = 0; i < RING_SAMPLES; i ++ ) {
+
+		if ( table[ i * 4 ] <= 0.0005 ) continue;
+		const r = RING_INNER + ( i + 0.5 ) / RING_SAMPLES * ( RING_OUTER - RING_INNER );
+		inner = min( inner, r );
+		outer = max( outer, r );
+
+	}
+
+	return inner < outer ? { inner, outer } : { inner: 0, outer: 0 };
+
+}
+
 /** Optical depth straight through, from the share of light blocked. */
 export const depthOf = blocked => max( 0, - log( max( 1e-4, 1 - blocked ) ) );
 

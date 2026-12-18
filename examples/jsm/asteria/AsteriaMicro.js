@@ -11,6 +11,12 @@ const { clamp, smoothstep } = THREE.MathUtils;
 const UP = new THREE.Vector3( 0, 1, 0 );
 const DEFAULT_SUN = new THREE.Vector3( 0.45, 0.82, 0.35 ).normalize();
 const DEFAULT_SUN_COLOUR = new THREE.Color( 0xfff0d7 );
+const DAY_SKY = new THREE.Color( 0xddeeff );
+const NIGHT_SKY = new THREE.Color( 0x8f9dbd );
+const DAY_GROUND = new THREE.Color( 0x3a3844 );
+const NIGHT_GROUND = new THREE.Color( 0x101420 );
+const LAMP_COLOUR = new THREE.Color( 0xf2f6ff );
+const INSTRUMENT_SUN_POS = new THREE.Vector3( 3.2, 8.6, 3.8 );
 const SEM_BACKDROP = new THREE.Color( 0x05070b );
 const QUANTUM_BACKDROP = new THREE.Color( 0x020307 );
 const WHITE = new THREE.Color( 0xffffff );
@@ -61,11 +67,27 @@ export function createMicro( renderer ) {
 	const keyLight = new THREE.DirectionalLight( 0xfff0d7, 2.2 );
 	keyLight.position.copy( DEFAULT_SUN ).multiplyScalar( 10 );
 	const fillLight = new THREE.HemisphereLight( 0xddeeff, 0x3a3844, 0.85 );
-	scene.add( keyLight, fillLight );
+	const lampLight = new THREE.DirectionalLight( 0xf2f6ff, 0 );
+	lampLight.position.set( 0, 5.2, 3.2 );
+	scene.add( keyLight, fillLight, lampLight );
 
 	// Pre-allocated scratch objects so draw() never allocates per frame.
 	const sunVec = DEFAULT_SUN.clone();
 	const sunColor = DEFAULT_SUN_COLOUR.clone();
+	const skyColor = DAY_SKY.clone();
+	const groundFillColor = DAY_GROUND.clone();
+	const lampColor = LAMP_COLOUR.clone();
+	const lampDir = new THREE.Vector3( 0, 0.85, 0.53 ).normalize();
+	const lighting = {
+		daylight: 1,
+		skylight: 1,
+		lampIntensity: 0,
+		lampSpread: 3.0,
+		instrument: 0,
+		skyColor,
+		lampColor,
+		lampDir
+	};
 	const upVec = UP.clone();
 	const toMicroUp = new THREE.Quaternion();
 	const euler = new THREE.Euler( 0, 0, 0, 'YXZ' );
@@ -80,6 +102,7 @@ export function createMicro( renderer ) {
 		pan: { x: 0, z: 0 },
 		sun: sunVec,
 		sunColour: sunColor,
+		lighting,
 		camera
 	};
 
@@ -159,15 +182,44 @@ export function createMicro( renderer ) {
 
 	}
 
-	function syncLighting( col ) {
+	function syncLighting( col, activeScale = scale ) {
+
+		// Follow the sun's real elevation at the site (+Y is up) so night landings
+		// stay dim night under bluish sky/starlight with a soft white ship lamp,
+		// while instrument views (microscope, electron, molecular) bring their own light.
+		const elev = sunVec.y;
+		const daylight = smoothstep( elev, - 0.015, 0.08 );
+		const skylight = smoothstep( elev, - 0.20, 0.16 );
+		const instrument = Math.max( col.grey, col.labels, smoothstep( - activeScale, 3.4, 4.1 ) );
+		const depth = clamp( - activeScale, 0, 4 );
+		// Gentle work-lamp ramp from metre scale into macro so night sites stay
+		// continuous with the ground at s = 1 and hand smoothly into the microscope.
+		const nightLamp = ( 1 - daylight ) * ( 1 - instrument ) * ( 0.042 * Math.pow( 1.58, depth ) );
+		const lampSpread = THREE.MathUtils.lerp( 2.6, 0.32, smoothstep( depth, 0.4, 3.2 ) );
 
 		keyLight.position.copy( sunVec ).multiplyScalar( 10 );
-		// Keep starlight tints in true-colour views, then settle to neutral
-		// white once colour becomes SEM greyscale or scientific labels.
-		const neutral = Math.max( col.grey, col.labels );
-		keyLight.color.copy( sunColor ).lerp( WHITE, neutral );
-		keyLight.intensity = 2.2 * ( 1 - 0.35 * neutral );
-		fillLight.intensity = 0.85 * ( 1 - 0.3 * neutral );
+		if ( instrument > 0.001 ) keyLight.position.lerp( INSTRUMENT_SUN_POS, instrument );
+		keyLight.color.copy( sunColor ).lerp( WHITE, instrument );
+		keyLight.intensity = THREE.MathUtils.lerp( 2.2 * daylight, 1.45, instrument );
+
+		skyColor.copy( NIGHT_SKY ).lerp( DAY_SKY, skylight ).lerp( WHITE, instrument );
+		groundFillColor.copy( NIGHT_GROUND ).lerp( DAY_GROUND, skylight ).lerp( DAY_GROUND, instrument );
+		fillLight.color.copy( skyColor );
+		fillLight.groundColor.copy( groundFillColor );
+		fillLight.intensity = THREE.MathUtils.lerp( THREE.MathUtils.lerp( 0.18, 0.85, skylight ), 0.60, instrument );
+
+		lampDir.copy( camera.position );
+		if ( lampDir.lengthSq() > 1e-6 ) lampDir.normalize();
+		else lampDir.set( 0, 0.85, 0.53 ).normalize();
+		lampLight.position.copy( lampDir ).multiplyScalar( 6 );
+		lampLight.color.copy( lampColor );
+		lampLight.intensity = nightLamp * 4.5;
+
+		lighting.daylight = daylight;
+		lighting.skylight = skylight;
+		lighting.lampIntensity = nightLamp;
+		lighting.lampSpread = lampSpread;
+		lighting.instrument = instrument;
 
 	}
 
@@ -242,9 +294,11 @@ export function createMicro( renderer ) {
 			layerFrame.time = 0;
 			layerFrame.weight = 1;
 			layerFrame.colour = colourAt( mid );
+			syncLighting( layerFrame.colour, mid );
 			layerFrame.pan = entry.pan;
 			layerFrame.sun = sunVec;
 			layerFrame.sunColour = sunColor;
+			layerFrame.lighting = lighting;
 			layerFrame.camera = camera;
 			layer.update( layerFrame );
 
@@ -307,8 +361,6 @@ export function createMicro( renderer ) {
 		if ( frame.sunColour ) sunColor.copy( frame.sunColour );
 		else sunColor.copy( DEFAULT_SUN_COLOUR );
 
-		syncLighting( col );
-
 		// Keep one micro-scene unit equal to the view width at the origin.
 		const dom = activeRenderer.domElement;
 		const aspect = frame.camera?.aspect ?? ( dom ? dom.width / Math.max( 1, dom.height ) : camera.aspect );
@@ -336,6 +388,9 @@ export function createMicro( renderer ) {
 
 		camera.updateProjectionMatrix();
 		camera.updateMatrixWorld();
+
+		// Sync scene lights and shader lighting after camera pose so the ship lamp follows the ship.
+		syncLighting( col, scale );
 
 		// Pan delta in view widths for this frame.
 		let driftX = 0, driftZ = 0;
@@ -407,6 +462,7 @@ export function createMicro( renderer ) {
 			layerFrame.pan = entry.pan;
 			layerFrame.sun = sunVec;
 			layerFrame.sunColour = sunColor;
+			layerFrame.lighting = lighting;
 			layerFrame.camera = camera;
 
 			layer.update( layerFrame );

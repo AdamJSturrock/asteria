@@ -1092,11 +1092,10 @@ function createMoleculeLayer( shared ) {
 	const uBulkLuma = uniform( 0.45 );
 	const uScale = uniform( 1 );
 	const uOuterR = uniform( 35 );
-	const uDepthMin = uniform( - 14 );
-	const uDepthMax = uniform( 14 );
 	const uBillboard = uniform( new THREE.Matrix3() );
 	const uViewForward = uniform( new THREE.Vector3( 0, 1, 0 ) );
 	const uCamWorld = uniform( new THREE.Vector3( 0, 1, 0 ) );
+	const uCamAxis = uniform( new THREE.Vector4( 0, - 1, 0, 1 ) ); // look dir xyz, distance to origin w
 
 	// Fixed-capacity buffers written once per site change.
 	const atomPosData = new Float32Array( MAX_ATOMS * 4 );
@@ -1129,19 +1128,30 @@ function createMoleculeLayer( shared ) {
 		const aAtom = attribute( 'aAtom', 'vec4' );
 		const aTint = attribute( 'aTint', 'vec4' );
 		const centre = aAtom.xyz.add( thermalOffset( aTint.w, uTime, uThermal ) );
-		const radius = aAtom.w;
+
+		// Measure depth along the camera's optical axis in view-width units so
+		// atoms approaching the near plane shrink and vanish instead of looming
+		// over the focal lattice, while deep layers recede gently into dark space.
+		const worldPos = modelWorldMatrix.mul( vec4( centre, 1 ) ).xyz;
+		const zView = worldPos.sub( uCamWorld ).dot( uCamAxis.xyz );
+		const zRatio = zView.div( uCamAxis.w );
+		const dzView = zView.sub( uCamAxis.w );
+		const nearScale = smoothstep( float( 0.72 ), float( 0.82 ), zRatio );
+		const nearFade = smoothstep( float( 0.72 ), float( 0.86 ), zRatio );
+		const farFade = smoothstep( float( 0.45 ), float( 1.65 ), dzView ).oneMinus();
+		const depthShade = farFade.mul( 0.78 ).add( 0.22 );
+
+		// Collapse clipped atoms to zero radius in the vertex stage so they emit
+		// no fragments and never write depth-buffer cutouts over bonds behind them.
+		const radius = aAtom.w.mul( nearScale );
 		coreMat.positionNode = centre.add( uBillboard.mul( positionGeometry ).mul( radius ) );
 
-		const worldPos = modelWorldMatrix.mul( vec4( centre, 1 ) ).xyz;
 		const radial = vec2( worldPos.x, worldPos.z ).div( uScale.max( 1e-6 ) ).length();
 		const edgeFade = smoothstep( uOuterR.mul( 0.62 ), uOuterR, radial ).oneMinus();
-		const camDist = worldPos.sub( uCamWorld ).length();
-		const nearFade = smoothstep( float( 0.02 ), float( 0.14 ), camDist );
-		const depthShade = smoothstep( uDepthMin, uDepthMax, centre.y ).mul( 0.58 ).add( 0.42 );
 
 		const vTint = varying( aTint.rgb );
 		const vShade = varying( depthShade );
-		const vEdge = varying( edgeFade.mul( nearFade ) );
+		const vEdge = varying( edgeFade.mul( nearFade ).mul( farFade ) );
 
 		const r2 = uv().dot( uv() );
 		const nz = sqrt( max( float( 0 ), float( 1 ).sub( r2 ) ) );
@@ -1165,36 +1175,43 @@ function createMoleculeLayer( shared ) {
 
 	}
 
-	// Soft outer ptychography halo around every atom.
+	// Soft outer ptychography halo around every atom, depth-tested against
+	// foreground atom cores so background halos never bleed through them.
 	const haloGeo = instancedFrom( pointTriangle() );
 	haloGeo.setAttribute( 'aAtom', atomPosAttr );
 	haloGeo.setAttribute( 'aTint', atomColAttr );
 	haloGeo.instanceCount = 1;
 
-	const haloMat = additive( new THREE.MeshBasicNodeMaterial(), false );
+	const haloMat = additive( new THREE.MeshBasicNodeMaterial(), true );
 	{
 
 		const aAtom = attribute( 'aAtom', 'vec4' );
 		const aTint = attribute( 'aTint', 'vec4' );
 		const centre = aAtom.xyz.add( thermalOffset( aTint.w, uTime, uThermal ) );
-		const radius = aAtom.w.mul( 2.45 );
-		haloMat.positionNode = centre.add( uBillboard.mul( positionGeometry ).mul( radius ) );
-
 		const worldPos = modelWorldMatrix.mul( vec4( centre, 1 ) ).xyz;
+		const zView = worldPos.sub( uCamWorld ).dot( uCamAxis.xyz );
+		const zRatio = zView.div( uCamAxis.w );
+		const dzView = zView.sub( uCamAxis.w );
+		const nearFade = smoothstep( float( 0.76 ), float( 0.90 ), zRatio );
+		const farFade = smoothstep( float( 0.30 ), float( 1.20 ), dzView ).oneMinus();
+
+		// Sit slightly behind the atom's own core billboard so the glow wraps the
+		// rim cleanly instead of washing out the sphere shading or foreground atoms.
+		const radius = aAtom.w.mul( 1.85 ).mul( smoothstep( float( 0.74 ), float( 0.84 ), zRatio ) );
+		const haloOrigin = centre.sub( uViewForward.mul( aAtom.w.mul( 0.15 ) ) );
+		haloMat.positionNode = haloOrigin.add( uBillboard.mul( positionGeometry ).mul( radius ) );
+
 		const radial = vec2( worldPos.x, worldPos.z ).div( uScale.max( 1e-6 ) ).length();
 		const edgeFade = smoothstep( uOuterR.mul( 0.62 ), uOuterR, radial ).oneMinus();
-		const camDist = worldPos.sub( uCamWorld ).length();
-		const nearFade = smoothstep( float( 0.02 ), float( 0.14 ), camDist );
-		const depthShade = smoothstep( uDepthMin, uDepthMax, centre.y ).mul( 0.62 ).add( 0.38 );
 
 		const vTint = varying( aTint.rgb );
-		const vFade = varying( edgeFade.mul( nearFade ).mul( depthShade ) );
+		const vFade = varying( edgeFade.mul( nearFade ).mul( farFade ) );
 
 		const r2 = uv().dot( uv() );
-		const soft = exp( r2.mul( - 3.3 ) ).mul( smoothstep( 0.72, 1.0, r2 ).oneMinus() );
+		const soft = exp( r2.mul( - 3.6 ) ).mul( smoothstep( 0.72, 1.0, r2 ).oneMinus() );
 		const mono = vec3( uBulkLuma.max( 0.24 ) );
 		const col = mix( mono, vTint, uLabels );
-		haloMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( soft ).mul( vFade ).mul( uWeight ).mul( uCloseFade.z ).mul( 0.13 );
+		haloMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( soft ).mul( vFade ).mul( uWeight ).mul( uCloseFade.z ).mul( 0.085 );
 
 	}
 
@@ -1224,26 +1241,48 @@ function createMoleculeLayer( shared ) {
 		const fallback = uBillboard.mul( vec3( 1, 0, 0 ) );
 		const sideways = sideLen.greaterThan( 0.002 ).select( rawSide.div( sideLen.max( 0.002 ) ), fallback );
 
-		const pos = mix( pA, pB, along ).add( sideways.mul( across ).mul( 0.145 ) );
+		// Clip any bond whose nearer endpoint approaches the camera so no white
+		// flare streaks or orphaned half-bonds ever cross the viewport.
+		const worldA = modelWorldMatrix.mul( vec4( pA, 1 ) ).xyz;
+		const worldB = modelWorldMatrix.mul( vec4( pB, 1 ) ).xyz;
+		const zA = worldA.sub( uCamWorld ).dot( uCamAxis.xyz );
+		const zB = worldB.sub( uCamWorld ).dot( uCamAxis.xyz );
+		const zMin = zA.min( zB );
+		const zMid = zA.add( zB ).mul( 0.5 );
+		const zRatioMin = zMin.div( uCamAxis.w );
+		const dzMid = zMid.sub( uCamAxis.w );
+		const nearFade = smoothstep( float( 0.76 ), float( 0.90 ), zRatioMin );
+		const farFade = smoothstep( float( 0.30 ), float( 1.25 ), dzMid ).oneMinus();
+
+		// Negative aBondCol.w marks ice Ih hydrogen-bond bridges, rendered slimmer
+		// and softly beaded so they read distinctly from covalent O-H bonds.
+		const isHBond = float( 0 ).greaterThan( aBondCol.w );
+		const bondStrength = aBondCol.w.abs();
+		const halfWidth = isHBond.select( float( 0.088 ), float( 0.112 ) )
+			.mul( smoothstep( float( 0.74 ), float( 0.82 ), zRatioMin ) );
+
+		const pos = mix( pA, pB, along ).add( sideways.mul( across ).mul( halfWidth ) );
 		bondMat.positionNode = pos;
 
 		const worldPos = modelWorldMatrix.mul( vec4( pos, 1 ) ).xyz;
 		const radial = vec2( worldPos.x, worldPos.z ).div( uScale.max( 1e-6 ) ).length();
 		const edgeFade = smoothstep( uOuterR.mul( 0.62 ), uOuterR, radial ).oneMinus();
-		const depthShade = smoothstep( uDepthMin, uDepthMax, pos.y ).mul( 0.68 ).add( 0.32 );
 		const foreshorten = sideLen.clamp( 0.0, 1.0 );
 
 		const vAlong = varying( along );
 		const vAcross = varying( across );
 		const vCol = varying( aBondCol.rgb );
-		const vFade = varying( edgeFade.mul( depthShade ).mul( foreshorten ).mul( aBondCol.w ) );
+		const vKind = varying( isHBond.select( float( 1 ), float( 0 ) ) );
+		const vFade = varying( edgeFade.mul( nearFade ).mul( farFade ).mul( foreshorten ).mul( bondStrength ) );
 
-		const profile = exp( vAcross.mul( vAcross ).mul( - 5.4 ) );
-		const endCap = smoothstep( 0.0, 0.16, vAlong ).mul( smoothstep( 0.84, 1.0, vAlong ).oneMinus() );
+		const profile = exp( vAcross.mul( vAcross ).mul( - 6.0 ) );
+		const endCap = smoothstep( 0.0, 0.14, vAlong ).mul( smoothstep( 0.86, 1.0, vAlong ).oneMinus() );
+		const dashWave = sin( vAlong.mul( Math.PI * 3.0 ) );
+		const dash = mix( float( 1 ), dashWave.mul( dashWave ).mul( 0.55 ).add( 0.45 ), vKind );
 		const mono = vec3( uBulkLuma.mul( 0.55 ).add( 0.45 ) );
-		const labelCol = mix( vCol, vec3( 0.94, 0.97, 1.0 ), 0.56 );
+		const labelCol = mix( vCol, vec3( 0.92, 0.96, 1.0 ), mix( float( 0.32 ), float( 0.18 ), vKind ) );
 		const col = mix( mono, labelCol, uLabels );
-		bondMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( profile ).mul( endCap ).mul( vFade ).mul( uWeight ).mul( uCloseFade.y ).mul( 0.72 );
+		bondMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( profile ).mul( endCap ).mul( dash ).mul( vFade ).mul( uWeight ).mul( uCloseFade.y ).mul( 0.54 );
 
 	}
 
@@ -1346,7 +1385,6 @@ function createMoleculeLayer( shared ) {
 
 			const rand = seeded( seed ^ 0x3b4d2a11 );
 			let minX = Infinity, maxX = - Infinity;
-			let minY = Infinity, maxY = - Infinity;
 			let minZ = Infinity, maxZ = - Infinity;
 
 			for ( let i = 0; i < atomCount; i ++ ) {
@@ -1356,13 +1394,13 @@ function createMoleculeLayer( shared ) {
 				const z = srcPos[ i * 3 + 2 ] - oz;
 				if ( x < minX ) minX = x;
 				if ( x > maxX ) maxX = x;
-				if ( y < minY ) minY = y;
-				if ( y > maxY ) maxY = y;
 				if ( z < minZ ) minZ = z;
 				if ( z > maxZ ) maxZ = z;
 
 				const Z = srcZ[ i ] || 1;
-				const radius = THREE.MathUtils.clamp( ( atomRadius( Z ) || 70 ) * 0.0042, 0.18, 0.72 );
+				// Use a gentle sub-linear radius curve so large cations (Ca, Na, Mg, Fe)
+				// stay larger than O, C and H without visually swallowing covalent bonds.
+				const radius = THREE.MathUtils.clamp( Math.pow( ( atomRadius( Z ) || 70 ) / 100, 0.72 ) * 0.35, 0.16, 0.50 );
 				const base = i * 4;
 				atomPosData[ base ] = x;
 				atomPosData[ base + 1 ] = y;
@@ -1381,8 +1419,17 @@ function createMoleculeLayer( shared ) {
 			spanX = Math.max( 12, ( Number.isFinite( maxX - minX ) ? maxX - minX : 24 ) + pad );
 			spanZ = Math.max( 12, ( Number.isFinite( maxZ - minZ ) ? maxZ - minZ : 24 ) + pad );
 			uOuterR.value = Math.min( spanX, spanZ ) * 1.42;
-			uDepthMin.value = Number.isFinite( minY ) ? minY - 2 : - 14;
-			uDepthMax.value = Number.isFinite( maxY ) ? maxY + 2 : 14;
+
+			// Temper per-bond glow in high-coordination metallic and ionic lattices
+			// (8-coord BCC iron, 6-coord rocksalt halite) so aligned rows never stack
+			// additively into white flare streaks.
+			const baseBondStrength =
+				latticeKind === 'bcc' ? 0.52 :
+				latticeKind === 'rocksalt' ? 0.58 :
+				materialId === 'hematite' ? 0.68 :
+				materialId === 'olivine' ? 0.74 :
+				materialId === 'calcite' ? 1.05 :
+				latticeKind === 'ice-ih' ? 1.00 : 0.90;
 
 			// Copy valid short bonds, ignoring any wraparound edges across the block.
 			const pairCount = Math.floor( srcBonds.length / 2 );
@@ -1413,8 +1460,79 @@ function createMoleculeLayer( shared ) {
 				bondColData[ o ] = ( atomColData[ ia ] + atomColData[ ib ] ) * 0.5;
 				bondColData[ o + 1 ] = ( atomColData[ ia + 1 ] + atomColData[ ib + 1 ] ) * 0.5;
 				bondColData[ o + 2 ] = ( atomColData[ ia + 2 ] + atomColData[ ib + 2 ] ) * 0.5;
-				bondColData[ o + 3 ] = 1;
+				bondColData[ o + 3 ] = baseBondStrength;
 				bondCount ++;
+
+			}
+
+			// Ice Ih covalent bonds only connect O-H (0.96 Å). Add the matching
+			// H···O hydrogen-bond bridges (1.80 Å) so the puckered hexagonal rings
+			// read unmistakably as an ordered crystal rather than free liquid water.
+			if ( latticeKind === 'ice-ih' && bondCount < MAX_BONDS ) {
+
+				const oList = [];
+				const hList = [];
+				for ( let i = 0; i < atomCount; i ++ ) {
+
+					if ( srcZ[ i ] === 8 ) oList.push( i );
+					else if ( srcZ[ i ] === 1 ) hList.push( i );
+
+				}
+
+				for ( let hi = 0; hi < hList.length && bondCount < MAX_BONDS; hi ++ ) {
+
+					const h = hList[ hi ];
+					const ih = h * 4;
+					const hx = atomPosData[ ih ];
+					const hy = atomPosData[ ih + 1 ];
+					const hz = atomPosData[ ih + 2 ];
+					let bestO = - 1;
+					let bestD2 = 2.10 * 2.10;
+					for ( let oi = 0; oi < oList.length; oi ++ ) {
+
+						const oIdx = oList[ oi ];
+						const io = oIdx * 4;
+						const dx = atomPosData[ io ] - hx;
+						if ( dx > 2.10 || dx < - 2.10 ) continue;
+						const dy = atomPosData[ io + 1 ] - hy;
+						if ( dy > 2.10 || dy < - 2.10 ) continue;
+						const dz = atomPosData[ io + 2 ] - hz;
+						if ( dz > 2.10 || dz < - 2.10 ) continue;
+						const d2 = dx * dx + dy * dy + dz * dz;
+						// Exclude the covalent donor O (0.96 Å) and accept the unique H-bond acceptor (1.80 Å).
+						if ( d2 > 1.50 * 1.50 && d2 < bestD2 ) {
+
+							bestD2 = d2;
+							bestO = oIdx;
+
+						}
+
+					}
+
+					if ( bestO >= 0 ) {
+
+						const io = bestO * 4;
+						const o = bondCount * 4;
+						bondAData[ o ] = hx;
+						bondAData[ o + 1 ] = hy;
+						bondAData[ o + 2 ] = hz;
+						bondAData[ o + 3 ] = atomColData[ ih + 3 ];
+
+						bondBData[ o ] = atomPosData[ io ];
+						bondBData[ o + 1 ] = atomPosData[ io + 1 ];
+						bondBData[ o + 2 ] = atomPosData[ io + 2 ];
+						bondBData[ o + 3 ] = atomColData[ io + 3 ];
+
+						// Pale ice-blue hydrogen-bond bridge; negative w selects the H-bond style.
+						bondColData[ o ] = 0.46;
+						bondColData[ o + 1 ] = 0.80;
+						bondColData[ o + 2 ] = 1.0;
+						bondColData[ o + 3 ] = - 0.72;
+						bondCount ++;
+
+					}
+
+				}
 
 			}
 
@@ -1458,16 +1576,27 @@ function createMoleculeLayer( shared ) {
 			uGrey.value = col.grey ?? 0;
 			uScale.value = scale;
 
-			// Dissolve solid billiard-ball cores cleanly as the volumetric atom
-			// cloud takes over below s = -9.35, leaving s = -9 untouched.
-			const coreFade = THREE.MathUtils.smoothstep( frame.s, - 9.80, - 9.32 );
-			const bondFade = THREE.MathUtils.smoothstep( frame.s, - 9.88, - 9.38 );
-			const haloFade = THREE.MathUtils.smoothstep( frame.s, - 9.95, - 9.42 );
+			// Dissolve solid billiard-ball cores, bonds and halos cleanly as the
+			// volumetric atom cloud takes over below s = -9.32, leaving s = -9 untouched.
+			const coreFade = THREE.MathUtils.smoothstep( frame.s, - 9.76, - 9.32 );
+			const bondFade = THREE.MathUtils.smoothstep( frame.s, - 9.78, - 9.34 );
+			const haloFade = THREE.MathUtils.smoothstep( frame.s, - 9.80, - 9.36 );
 			uCloseFade.value.set( coreFade, bondFade, haloFade );
 
 			cameraInLocal( frame.camera, group, scale, _tmpVec, uBillboard.value, uViewForward.value );
-			if ( frame.camera ) uCamWorld.value.copy( frame.camera.position );
-			else uCamWorld.value.set( 0, 1, 0 );
+			if ( frame.camera ) {
+
+				uCamWorld.value.copy( frame.camera.position );
+				const camDist = Math.max( frame.camera.position.length(), 0.05 );
+				_tmpVec.set( 0, 0, - 1 ).applyQuaternion( frame.camera.quaternion ).normalize();
+				uCamAxis.value.set( _tmpVec.x, _tmpVec.y, _tmpVec.z, camDist );
+
+			} else {
+
+				uCamWorld.value.set( 0, 1, 0 );
+				uCamAxis.value.set( 0, - 1, 0, 1 );
+
+			}
 
 			const px = wrap( frame.pan?.x ?? 0, spanX );
 			const pz = wrap( frame.pan?.z ?? 0, spanZ );
@@ -1486,6 +1615,7 @@ function createMoleculeLayer( shared ) {
 
 			const ox = _rayOrigin.x, oy = _rayOrigin.y, oz = _rayOrigin.z;
 			const dx = _rayDir.x, dy = _rayDir.y, dz = _rayDir.z;
+			const nearCut = Math.hypot( ox, oy, oz ) * 0.74;
 			const px = frame.pan?.x ?? 0;
 			const pz = frame.pan?.z ?? 0;
 
@@ -1502,7 +1632,7 @@ function createMoleculeLayer( shared ) {
 
 				const vx = ax - ox, vy = ay - oy, vz = az - oz;
 				const t = vx * dx + vy * dy + vz * dz;
-				if ( t <= 0 ) continue;
+				if ( t <= nearCut ) continue;
 				const v2 = vx * vx + vy * vy + vz * vz;
 				const perp2 = Math.max( 0, v2 - t * t );
 				if ( perp2 <= r * r ) {

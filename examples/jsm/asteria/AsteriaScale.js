@@ -949,12 +949,29 @@ function pickMaterial( site, rng ) {
 
 	if ( biome === 'Beach' ) {
 
-		const material = ( makeup.Ca ?? 0 ) > 0.035 ? 'calcite' : 'quartz';
+		if ( ( makeup.Ca ?? 0 ) > 0.035 ) return { material: 'calcite', salt: 0, hot: false, biome };
+		// Shell sand (calcite) builds up on a share of beaches on living worlds,
+		// while salt crusts (halite) form along dry shores of salty seas.
+		const roll = rng();
+		const saltySea = ( Boolean( site.wet ) || surface === 'earth' || surface === 'ocean' || ( layers.water ?? 0 ) > 1e-4 ) && ( site.salt ?? 1 ) > 0;
+		const shellShare = life ? 0.35 : 0;
+		const saltShare = saltySea && temperature >= 265 ? ( life ? 0.15 : 0.25 ) : 0;
+		const material = roll < shellShare ? 'calcite' : roll < shellShare + saltShare ? 'halite' : 'quartz';
 		return { material, salt: 0, hot: false, biome };
 
 	}
 
 	if ( biome === 'Desert' ) {
+
+		// Salt pans (halite) form in desert basins on worlds with seas or enough
+		// water to have held ancient lakes and seas (such as Mars).
+		const hadWater = Boolean( site.wet ) || surface === 'earth' || surface === 'ocean' ||
+			( ( layers.water ?? 0 ) > 1.2e-6 && surface !== 'cloud' && temperature < 500 );
+		if ( hadWater && ( site.salt ?? 1 ) > 0 && rng() < 0.22 ) {
+
+			return { material: 'halite', salt: 0, hot: false, biome };
+
+		}
 
 		const material = ( makeup.Fe ?? 0 ) >= 0.18 && isOxidising( site.air ) ? 'hematite' : 'quartz';
 		return { material, salt: 0, hot: false, biome };
@@ -1044,6 +1061,9 @@ export function descent( site = {} ) {
 		material === 'ice' ? 'Snow and ice' :
 		material === 'basalt-glass' ? ( hot ? 'Cooling lava crust' : 'Volcanic crust' ) :
 		material === 'leaf' ? 'Leaves and ground' :
+		material === 'halite' && biome === 'Desert' ? 'Salt pan' :
+		material === 'halite' && biome === 'Beach' ? 'Salt crust' :
+		material === 'calcite' && biome === 'Beach' && info.life ? 'Shell sand' :
 		biome === 'Desert' || biome === 'Beach' ? 'Sand and pebbles' : 'Rock and grains';
 
 	const grainLabel =
@@ -1306,7 +1326,20 @@ function buildIce( count, rng ) {
 		[ 2 / 3, 1 / 3, 15 / 16 ]
 	];
 
-	const toCart = ( u, v, w ) => [ ( u - 0.5 * v ) * a, 0.5 * s3 * v * a, w * c ];
+	// Place the hexagonal basal plane in XZ with a gentle 22° tilt toward +Z so
+	// the default micro view looks ~15° off the c-axis: open hexagonal rings read
+	// immediately while the chair puckering and bilayer bridges stay clear in 3D.
+	const tilt = 22 * Math.PI / 180;
+	const ct = Math.cos( tilt ), st = Math.sin( tilt );
+	const toCart = ( u, v, w ) => {
+
+		const bx = ( u - 0.5 * v ) * a;
+		const by = w * c;
+		const bz = 0.5 * s3 * v * a;
+		return [ bx, by * ct - bz * st, by * st + bz * ct ];
+
+	};
+
 	const wrap = ( i, m ) => ( ( i % m ) + m ) % m;
 	const idxOf = ( ix, iy, iz, k ) => ( ( wrap( ix, nx ) * ny + wrap( iy, ny ) ) * nz + wrap( iz, nz ) ) * 4 + k;
 
@@ -1440,6 +1473,10 @@ function buildSulfur( count, rng ) {
 	const ringH = 0.5 * Math.sqrt( dSS * dSS - 2 * ringR * ringR * ( 1 - Math.SQRT1_2 ) );
 	const nRings = Math.max( 1, Math.round( count / 8 ) );
 	const side = Math.ceil( Math.cbrt( nRings ) );
+	// Orient the S8 crown planes in XZ with a gentle tilt toward +Z so the
+	// eight-membered puckered crowns read face-on from the default micro camera.
+	const baseTilt = 18 * Math.PI / 180;
+	const ct0 = Math.cos( baseTilt ), st0 = Math.sin( baseTilt );
 	const centres = [];
 	for ( let ix = - side; ix <= side; ix ++ ) {
 
@@ -1447,9 +1484,12 @@ function buildSulfur( count, rng ) {
 
 			for ( let iz = - side; iz <= side; iz ++ ) {
 
-				const x = ix * 6.4 + ( iz & 1 ) * 3.2;
-				const y = iy * 6.4 + ( iz & 1 ) * 3.2;
-				const z = iz * 4.4;
+				const gx = ix * 6.4 + ( iy & 1 ) * 3.2;
+				const gy = iy * 4.4;
+				const gz = iz * 6.4 + ( iy & 1 ) * 3.2;
+				const x = gx;
+				const y = gy * ct0 - gz * st0;
+				const z = gy * st0 + gz * ct0;
 				centres.push( [ x, y, z, x * x + y * y + z * z ] );
 
 			}
@@ -1465,15 +1505,15 @@ function buildSulfur( count, rng ) {
 
 		const [ cx, cy, cz ] = centres[ r ];
 		const twist = rng() * Math.PI * 0.25;
-		const tilt = ( rng() - 0.5 ) * 0.25;
+		const tilt = baseTilt + ( rng() - 0.5 ) * 0.22;
 		const ct = Math.cos( tilt ), st = Math.sin( tilt );
 		const base = atoms.length;
 		for ( let k = 0; k < 8; k ++ ) {
 
 			const theta = k * Math.PI / 4 + twist;
 			const lx = ringR * Math.cos( theta );
-			const ly = ringR * Math.sin( theta );
-			const lz = ( k & 1 ? 1 : - 1 ) * ringH;
+			const ly = ( k & 1 ? 1 : - 1 ) * ringH;
+			const lz = ringR * Math.sin( theta );
 			// Tilt lightly about X so neighbouring rings stay comfortably apart.
 			atoms.push( [ cx + lx, cy + ly * ct - lz * st, cz + ly * st + lz * ct, 16 ] );
 			bondPairs.push( [ base + k, base + ( ( k + 1 ) % 8 ) ] );
@@ -1492,7 +1532,12 @@ function buildCalcite( count, rng ) {
 
 	const a = 4.99, c = 17.06, dCO = 1.284;
 	const s3 = Math.sqrt( 3 );
-	const toCart = ( u, v, w ) => [ ( u - 0.5 * v ) * a, 0.5 * s3 * v * a, w * c ];
+	// Orient the planar CO3 triangles nearly face-on to the default micro view
+	// so carbonate triangles and alternating Ca layers both read sharply.
+	const tilt = 18 * Math.PI / 180;
+	const ct = Math.cos( tilt ), st = Math.sin( tilt );
+	const orient = ( bx, by, bz ) => [ bx, by * ct - bz * st, by * st + bz * ct ];
+	const toCart = ( u, v, w ) => orient( ( u - 0.5 * v ) * a, w * c, 0.5 * s3 * v * a );
 	const shifts = [ [ 0, 0, 0 ], [ 2 / 3, 1 / 3, 1 / 3 ], [ 1 / 3, 2 / 3, 2 / 3 ] ];
 	const nUnits = Math.max( 1, Math.round( count / 5 ) );
 	const needVol = ( nUnits / 6 ) * ( a * a * 0.5 * s3 * c );
@@ -1500,7 +1545,7 @@ function buildCalcite( count, rng ) {
 	const nxy = Math.max( 1, Math.ceil( radius * 1.6 / ( a * 0.85 ) ) + 1 );
 	const nz = Math.max( 1, Math.ceil( radius * 1.4 / c ) + 1 );
 
-	const ox = ( rng() - 0.5 ) * a, oy = ( rng() - 0.5 ) * a, oz = ( rng() - 0.5 ) * c * 0.5;
+	const [ ox, oy, oz ] = orient( ( rng() - 0.5 ) * a, ( rng() - 0.5 ) * c * 0.5, ( rng() - 0.5 ) * a );
 	const groups = [];
 
 	// Keep each CO3 triangle intact as a unit alongside its paired Ca ion.
@@ -1514,13 +1559,17 @@ function buildCalcite( count, rng ) {
 
 					for ( const half of [ 0, 0.5 ] ) {
 
-						const ca = toCart( ix + s0, iy + s1, iz + s2 + half );
-						const carb = toCart( ix + s0, iy + s1, iz + s2 + half + 0.25 );
+						const u = ix + s0, v = iy + s1, w = iz + s2 + half;
+						const ca = toCart( u, v, w );
+						const cxB = ( u - 0.5 * v ) * a;
+						const cyB = ( w + 0.25 ) * c;
+						const czB = 0.5 * s3 * v * a;
+						const carb = orient( cxB, cyB, czB );
 						const angle0 = half === 0 ? 0 : Math.PI / 3;
 						const os = [ 0, 1, 2 ].map( k => {
 
 							const ang = angle0 + k * 2 * Math.PI / 3;
-							return [ carb[ 0 ] + dCO * Math.cos( ang ), carb[ 1 ] + dCO * Math.sin( ang ), carb[ 2 ] ];
+							return orient( cxB + dCO * Math.cos( ang ), cyB, czB + dCO * Math.sin( ang ) );
 
 						} );
 						const mx = 0.5 * ( ca[ 0 ] + carb[ 0 ] );

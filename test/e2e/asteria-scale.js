@@ -240,6 +240,77 @@ function checkPlanShape( plan, label ) {
 	assert.equal( lavaWorld.target.Z, 14 );
 	assert.equal( lavaWorld.target.A, 28 );
 
+	// Earth-like beaches on worlds with life give shell sand (calcite), quartz
+	// sand and coastal salt crusts (halite) deterministically by site seed.
+	let beachCalcite = 0, beachHalite = 0, beachQuartz = 0;
+	let firstCalciteSeed = - 1;
+	for ( let seed = 0; seed < 80; seed ++ ) {
+
+		const plan = descent( { ...earthBody, surface: 'earth', biome: 'Beach', life: true, wet: true, seed } );
+		checkPlanShape( plan, 'Earth beach ' + seed );
+		if ( plan.material === 'calcite' ) {
+
+			beachCalcite ++;
+			if ( firstCalciteSeed < 0 ) firstCalciteSeed = seed;
+
+		} else if ( plan.material === 'halite' ) beachHalite ++;
+		else if ( plan.material === 'quartz' ) beachQuartz ++;
+
+	}
+
+	assert( beachCalcite > 0, 'some Earth-like beach seeds give calcite shell sand' );
+	assert( beachQuartz > 0, 'some Earth-like beach seeds give quartz sand' );
+	assert( beachHalite > 0, 'some salty Earth-like beach seeds give halite' );
+	assert.deepEqual(
+		descent( { ...earthBody, surface: 'earth', biome: 'Beach', life: true, wet: true, seed: firstCalciteSeed } ),
+		descent( { ...earthBody, surface: 'earth', biome: 'Beach', life: true, wet: true, seed: firstCalciteSeed } )
+	);
+
+	// Lifeless salty beaches still form halite crusts without biogenic shell sand,
+	// while freshwater beaches on living worlds never form halite.
+	let lifelessCalcite = 0, lifelessHalite = 0, freshHalite = 0;
+	for ( let seed = 0; seed < 80; seed ++ ) {
+
+		const deadBeach = descent( { ...earthBody, surface: 'earth', biome: 'Beach', life: false, wet: true, seed } );
+		if ( deadBeach.material === 'calcite' ) lifelessCalcite ++;
+		if ( deadBeach.material === 'halite' ) lifelessHalite ++;
+		const freshBeach = descent( { ...earthBody, surface: 'earth', biome: 'Beach', life: true, wet: true, salt: 0, seed } );
+		if ( freshBeach.material === 'halite' ) freshHalite ++;
+
+	}
+
+	assert.equal( lifelessCalcite, 0, 'lifeless low-Ca beaches do not give calcite shell sand' );
+	assert( lifelessHalite > 0, 'some lifeless salty beaches give halite' );
+	assert.equal( freshHalite, 0, 'freshwater beaches do not give halite' );
+
+	// Desert sites on a once-wet world (like Mars) yield halite salt pans for a
+	// share of seeds while bone-dry deserts do not.
+	let desertHalite = 0, desertHematite = 0, dryHalite = 0;
+	let firstHaliteSeed = - 1;
+	for ( let seed = 0; seed < 80; seed ++ ) {
+
+		const wetDesert = descent( { ...marsBody, surface: 'desert', biome: 'Desert', seed } );
+		checkPlanShape( wetDesert, 'Mars desert ' + seed );
+		if ( wetDesert.material === 'halite' ) {
+
+			desertHalite ++;
+			if ( firstHaliteSeed < 0 ) firstHaliteSeed = seed;
+
+		} else if ( wetDesert.material === 'hematite' ) desertHematite ++;
+
+		const boneDry = descent( { ...marsBody, layers: { ...marsBody.layers, water: 1e-7 }, surface: 'desert', biome: 'Desert', seed } );
+		if ( boneDry.material === 'halite' ) dryHalite ++;
+
+	}
+
+	assert( desertHalite > 0, 'some desert seeds on a once-wet world give halite salt pans' );
+	assert( desertHematite > 0, 'most desert seeds on Mars still give hematite' );
+	assert.equal( dryHalite, 0, 'bone-dry deserts do not give halite salt pans' );
+	assert.deepEqual(
+		descent( { ...marsBody, surface: 'desert', biome: 'Desert', seed: firstHaliteSeed } ),
+		descent( { ...marsBody, surface: 'desert', biome: 'Desert', seed: firstHaliteSeed } )
+	);
+
 	// Determinism and graceful handling of missing fields / unknown surfaces.
 	assert.deepEqual(
 		descent( { ...earthBody, surface: 'earth', biome: 'Rock', seed: 77, x: 12.5, z: - 8.2 } ),

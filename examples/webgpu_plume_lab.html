@@ -220,17 +220,18 @@
 
 			// Atmospheric and surface palettes paired with each plume kind.
 			const WORLDS = {
+				// A hazy golden sky over brown ground, as on Titan.
 				ice: {
-					zenith: 0x4b3a27,
-					horizon: 0xb78b4b,
-					ground: 0x261e16,
-					skyFill: 0x9e7d4a,
-					sun: 0xffe9c7,
-					haze: 0xb68a4c,
-					hazeDensity: 0.000026,
-					fogDensity: 0.000011,
-					cone: 0x1f1b17,
-					plain: 0x1b1713,
+					zenith: 0x9a7843,
+					horizon: 0xdcc08a,
+					ground: 0x6a5236,
+					skyFill: 0xb59a6c,
+					sun: 0xfff1dc,
+					haze: 0xcaa86e,
+					hazeDensity: 0.000022,
+					fogDensity: 0.000016,
+					cone: 0x3a2f24,
+					plain: 0x4a3a28,
 					lavaGlow: false
 				},
 				ash: {
@@ -419,6 +420,7 @@
 					strength: parseNumber( 'strength', preset.strength ),
 					gravity: parseNumber( 'gravity', preset.gravity ),
 					temperature: parseNumber( 'temperature', preset.temperature ),
+					resolution: parseNumber( 'resolution', 0.5 ),
 					wind: {
 						x: Math.sin( windRad ) * state.wind,
 						z: Math.cos( windRad ) * state.wind

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-	PLUME_PRESETS, columnCenter, columnRadius, createPlume, plumeBend, plumeBounds,
+	PLUME_PRESETS, columnCenter, columnRadius, createPlume, plumeBend, plumeBounds, plumeHull,
 	plumeNoiseTables, plumeRiseSpeed, plumeSeed, plumeSpread, plumeStepCount,
 	plumeThermalGlow, windCurve
 } from '../../examples/jsm/asteria/AsteriaPlume.js';
@@ -216,6 +216,76 @@ test( 'plumeBounds tightly encloses the bent column and shifts asymmetrically do
 	const windy = plumeBounds( PLUME_PRESETS.ice, { x: 22, z: 0 } );
 	assert.ok( windy.max.x > calm.max.x * 1.4 );
 	assert.ok( windy.max.x > Math.abs( windy.min.x ) * 2.0, 'Windy box expanded symmetrically instead of tracking downwind' );
+
+} );
+
+test( 'the hull is convex, holds the column, keeps its size in any wind and faces outward', () => {
+
+	const sides = 20;
+	const counts = new Set();
+	for ( const preset of [ PLUME_PRESETS.ice, PLUME_PRESETS.ash ] ) {
+
+		for ( const wind of [ { x: 0, z: 0 }, { x: 6, z: 0 }, { x: 24, z: - 14 } ] ) {
+
+			const { rings, positions, index } = plumeHull( preset, wind, sides );
+			counts.add( positions.length + ':' + index.length );
+
+			// Rings climb, sit on one straight axis and have a concave profile: the solid is convex.
+			for ( let j = 1; j < rings.length; j ++ ) assert.ok( rings[ j ].y >= rings[ j - 1 ].y );
+			const axis = rings[ rings.length - 1 ];
+			for ( const ring of rings ) {
+
+				const t = ring.y / axis.y;
+				assert.ok( Math.abs( ring.x - axis.x * t ) < 1e-6 && Math.abs( ring.z - axis.z * t ) < 1e-6 );
+
+			}
+
+			const distinct = rings.filter( ( r, j ) => j === 0 || r.y > rings[ j - 1 ].y );
+			for ( let j = 1; j < distinct.length - 1; j ++ ) {
+
+				const a = distinct[ j - 1 ], b = distinct[ j ], c = distinct[ j + 1 ];
+				const chord = a.radius + ( c.radius - a.radius ) * ( b.y - a.y ) / ( c.y - a.y );
+				assert.ok( b.radius >= chord - 1e-6, 'Hull profile is not concave' );
+
+			}
+
+			// Every point of the column, widened by its billows, lies inside the polygon at its height.
+			const radiusAt = y => {
+
+				for ( let j = 1; j < distinct.length; j ++ ) {
+
+					const a = distinct[ j - 1 ], b = distinct[ j ];
+					if ( y <= b.y ) return a.radius + ( b.radius - a.radius ) * ( y - a.y ) / ( b.y - a.y );
+
+				}
+
+				return 0;
+
+			};
+			for ( let i = 0; i <= 50; i ++ ) {
+
+				const y = ( i / 50 ) * preset.height;
+				const c = columnCenter( y, preset, wind );
+				const t = y / axis.y;
+				const offset = Math.hypot( c.x - axis.x * t, c.z - axis.z * t );
+				const inscribed = radiusAt( y ) * Math.cos( Math.PI / sides );
+				assert.ok( offset + columnRadius( y, preset ) * 1.36 <= inscribed + 1e-6, 'Column pokes out of its hull' );
+
+			}
+
+			// The first side triangle faces away from the axis.
+			const v = k => [ positions[ index[ k ] * 3 ], positions[ index[ k ] * 3 + 1 ], positions[ index[ k ] * 3 + 2 ] ];
+			const [ a, b, c ] = [ v( 0 ), v( 1 ), v( 2 ) ];
+			const e1 = [ b[ 0 ] - a[ 0 ], b[ 1 ] - a[ 1 ], b[ 2 ] - a[ 2 ] ], e2 = [ c[ 0 ] - a[ 0 ], c[ 1 ] - a[ 1 ], c[ 2 ] - a[ 2 ] ];
+			const n = [ e1[ 1 ] * e2[ 2 ] - e1[ 2 ] * e2[ 1 ], e1[ 2 ] * e2[ 0 ] - e1[ 0 ] * e2[ 2 ], e1[ 0 ] * e2[ 1 ] - e1[ 1 ] * e2[ 0 ] ];
+			const out = [ a[ 0 ] - rings[ 0 ].x, 0, a[ 2 ] - rings[ 0 ].z ];
+			assert.ok( n[ 0 ] * out[ 0 ] + n[ 2 ] * out[ 2 ] > 0, 'Hull faces inward' );
+
+		}
+
+	}
+
+	assert.equal( counts.size, 1, 'Hull vertex count changed with the wind' );
 
 } );
 

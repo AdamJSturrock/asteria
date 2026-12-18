@@ -17,8 +17,8 @@
 // in its own pass. Needs a WebGPU renderer.
 import * as THREE from 'three/webgpu';
 import {
-	Fn, instanceIndex, positionGeometry, rtt, sampler, screenCoordinate, screenUV, texture3D, textureStore, uniform,
-	varying, vec2, vec3, wgslFn
+	Fn, instanceIndex, mix, positionGeometry, rtt, sampler, screenCoordinate, screenUV, smoothstep, texture3D,
+	textureStore, uniform, varying, vec2, vec3, vec4, wgslFn
 } from 'three/tsl';
 
 const { abs, exp, floor, hypot, imul, log2, max, min, pow, round, sqrt } = Math;
@@ -39,7 +39,7 @@ export const PLUME_PRESETS = Object.freeze( {
 		ventWidth: 280,
 		strength: 1.0,
 		gravity: 1.35,
-		colour: 0xf2ece1,
+		colour: 0xfbfaf7,
 		temperature: 170,
 		wind: Object.freeze( { x: 6, z: 0 } )
 	} ),
@@ -572,15 +572,21 @@ function make3DTexture( data, size ) {
 
 }
 
-// A random number per pixel, fixed to the screen so the jitter it adds never crawls. A hash rather than
-// a gradient pattern: without temporal filtering the eye catches any regular pattern.
+// The ray's starting offset for a pixel, fixed to the screen so it never crawls: the four pixels of each 2 x 2
+// block start a quarter step apart, plus a little randomness. The composite averages each 2 x 2 block, so
+// together they sample the step four times as finely.
 const plumeHash = wgslFn( `
 fn plumeHash( pixel: vec2f ) -> f32 {
-	var h = u32( pixel.x ) * 1973u + u32( pixel.y ) * 9277u + 26699u;
+	let x = u32( pixel.x );
+	let y = u32( pixel.y );
+	var h = x * 1973u + y * 9277u + 26699u;
 	h = ( h ^ ( h >> 16u ) ) * 0x7feb352du;
 	h = ( h ^ ( h >> 15u ) ) * 0x846ca68bu;
 	h = h ^ ( h >> 16u );
-	return f32( h & 0xffffffu ) / 16777216.0;
+	let bx = f32( x & 1u );
+	let by = f32( y & 1u );
+	// 0, 1/2, 3/4 and 1/4 across the block.
+	return 0.5 * bx + 0.75 * by - bx * by + 0.25 * f32( h & 0xffffffu ) / 16777216.0;
 }
 ` );
 
@@ -699,8 +705,10 @@ fn plumeDensity( p: vec3f, env: vec4f, warp: vec4f, bend: vec4f, flow: vec4f, sc
 	}
 	// Squared, the cells round into domes instead of cones: florets, not pits.
 	cells = cells * cells * 2.4;
-	// The middle of the column is thin, so from inside it the lit walls and drifting lobes show through.
-	let hollow = mix( 0.15, 1.0, smoothstep( 0.3, 0.8, r ) );
+	// The middle of the column is thin, so from inside it the lit walls show through, and what vapour there
+	// is gathers into wisps around the medium and fine cells.
+	let wisp = 0.08 + 3.2 * smoothstep( 0.5, 0.15, 0.6 * w1.g + 0.4 * w1.b );
+	let hollow = mix( 0.15 * wisp, 1.0, smoothstep( 0.3, 0.8, r ) );
 	return vec2f( base - look.y * cells, hollow );
 }
 `, [ plumeDrift ] );
@@ -766,13 +774,31 @@ fn plumeRay( uv: vec2f, projInv: mat4x4f, viewToLocal: mat4x4f ) -> vec3f {
 }
 ` );
 
+// The finest cells, carved into the edge of the vapour at march time where a pixel can resolve them: the
+// density minus cellular noise moved with the flow. It only erodes, and only near the edge, so it sharpens
+// florets without adding vapour.
+const plumeFine = wgslFn( `
+fn plumeFine( p: vec3f, field: f32, footprint: f32, shape: vec4f, bend: vec4f, flow: vec4f, scale: vec4f,
+		look: vec4f, strength: f32, worleyTex: texture_3d<f32>, worleySampler: sampler ) -> f32 {
+	if ( field <= 0.0 || field >= look.z + 1.2 * strength ) { return field; }
+	let period = 1.0 / scale.y;
+	let show = 1.0 - smoothstep( period * 0.02, period * 0.05, footprint );
+	if ( show < 0.01 ) { return field; }
+	let d = plumeDrift( clamp( p.y / shape.x, 0.0, 1.0 ) );
+	let q = vec3f( p.x - bend.x * d, p.y, p.z - bend.y * d ) * scale.y + vec3f( 0.31, 0.17 - flow.y, 0.53 );
+	let c = textureSampleLevel( worleyTex, worleySampler, q, 0.0 ).b;
+	return field - strength * show * c * c * 2.2;
+}
+`, [ plumeDrift ] );
+
 // The ray march through the baked volumes. Returns premultiplied ( radiance, alpha ). Built twice, with and
 // without the glow of a hot vent: a cold plume's shader is smaller, so more of it runs at once.
 const plumeMarchSource = `
 fn plumeMarch( eye: vec3f, rayDir: vec3f, pixel: vec2f, boxMin: vec3f, boxMax: vec3f,
 		shape: vec4f, bend: vec4f, flow: vec4f, look: vec4f, quality: vec4f, light: vec4f,
 		sunDir: vec3f, sunColor: vec3f, skyColor: vec3f, haze: vec4f, pigment: vec4f,
-		volTex: texture_3d<f32>, volSampler: sampler, lightTex: texture_3d<f32>, lightSampler: sampler ) -> vec4f {
+		scale: vec4f, view: vec4f, volTex: texture_3d<f32>, volSampler: sampler,
+		lightTex: texture_3d<f32>, lightSampler: sampler, worleyTex: texture_3d<f32>, worleySampler: sampler ) -> vec4f {
 
 	// Ray against the box, which also works with the eye inside it.
 	let safeDir = select( rayDir, vec3f( 1e-6 ), abs( rayDir ) < vec3f( 1e-6 ) );
@@ -839,6 +865,15 @@ fn plumeMarch( eye: vec3f, rayDir: vec3f, pixel: vec2f, boxMin: vec3f, boxMax: v
 	let ventTemp = pigment.a;
 	let heatOn = smoothstep( 650.0, 880.0, ventTemp );
 	let nearSoft = min( 18.0, span * 0.06 );
+	// Sky light drawn toward its own brightness and a little cooler: shaded vapour is grey, not the sky's hue.
+	let cool = vec3f( 0.93, 0.98, 1.06 );
+	let skyLight = mix( skyColor, vec3f( dot( skyColor, vec3f( 0.2126, 0.7152, 0.0722 ) ) ) * cool, 0.7 );
+	let hazeLight = mix( haze.rgb, vec3f( dot( haze.rgb, vec3f( 0.2126, 0.7152, 0.0722 ) ) ) * cool, 0.7 );
+	let iso = 0.07957747;
+	let share = light.z * albedoLuma;
+	// The volumes were baked view.y seconds of rise ago; looking them up that far down keeps the vapour
+	// moving smoothly between bakes.
+	let lag = vec3f( 0.0, view.y, 0.0 );
 
 	var lit = vec3f( 0.0 );
 	var transmittance = 1.0;
@@ -856,8 +891,10 @@ fn plumeMarch( eye: vec3f, rayDir: vec3f, pixel: vec2f, boxMin: vec3f, boxMax: v
 		let reach = min( dsFar, max( 2.0, t * 0.4 ) );
 		var ds = min( select( dsFar, dsDense, touched ), reach );
 		let p = eye + rayDir * t;
-		let uvw = ( p - boxMin ) * invExtent;
-		let v = textureSampleLevel( volTex, volSampler, uvw, 0.0 );
+		let uvw = ( p - lag - boxMin ) * invExtent;
+		let footprint = max( t, 1.0 ) * view.x;
+		var v = textureSampleLevel( volTex, volSampler, uvw, 0.0 );
+		v.x = plumeFine( p, v.x, footprint, shape, bend, flow, scale, look, view.z, worleyTex, worleySampler );
 		// Fade in the vapour right at the eye, so flying into the plume never pops.
 		let density = plumeShape( v, look ) * smoothstep( 0.0, max( 0.5, nearSoft ), t );
 		if ( density > 0.004 && ! touched && lastDs > dsDense * 1.5 ) {
@@ -870,26 +907,33 @@ fn plumeMarch( eye: vec3f, rayDir: vec3f, pixel: vec2f, boxMin: vec3f, boxMax: v
 			touched = true;
 			let u = max( v.z, 0.0 );
 			let sky = textureSampleLevel( lightTex, lightSampler, uvw, 0.0 );
-			// The light volume is coarse; one look a voxel toward the sun puts back the shading of each lobe.
+			// The light volume is coarse. One look a voxel toward the sun puts back the shading of each lobe, and
+			// one twenty metres toward it the lit top and shaded underside of each floret, both with the fine cells.
 			let voxel = extent.y / f32( textureDimensions( volTex ).y );
-			let lobe = plumeShape( textureSampleLevel( volTex, volSampler, uvw + sunDir * ( voxel * invExtent ), 0.0 ), look );
+			var w = textureSampleLevel( volTex, volSampler, uvw + sunDir * ( voxel * invExtent ), 0.0 );
+			w.x = plumeFine( p + sunDir * voxel, w.x, footprint, shape, bend, flow, scale, look, view.z, worleyTex, worleySampler );
+			var near = plumeShape( w, look ) * voxel;
+			if ( view.z > 0.0 && footprint < 0.05 / scale.y ) {
+				var f = textureSampleLevel( volTex, volSampler, uvw + sunDir * ( 20.0 * invExtent ), 0.0 );
+				f.x = plumeFine( p + sunDir * 20.0, f.x, footprint, shape, bend, flow, scale, look, view.z, worleyTex, worleySampler );
+				near += plumeShape( f, look ) * 20.0;
+			}
 			// The cone shades the bottom of the column when the sun is low.
-			let shadowTau = sky.x + quality.w * lobe * voxel * sigmaT * 1.2
+			let shadowTau = sky.x + quality.w * near * sigmaT * 1.2
 				+ 2.8 * ( 1.0 - smoothstep( -80.0, 40.0, p.y + sunDir.y * 150.0 ) );
 
-			// Several orders of scattering (Wrenninge): bright ice carries light deep inside, dark ash does not.
-			let beer0 = exp( -shadowTau );
-			let beer1 = exp( -shadowTau * 0.38 );
-			let beer2 = exp( -shadowTau * 0.14 );
+			// Four orders of scattering (Wrenninge): each carries a share of the light on, is dimmed half as much
+			// and scatters more evenly. The share follows the albedo, so ice glows deep inside and ash does not.
 			let rim = look.w * backlit * exp( -shadowTau * 0.65 ) * ( 0.6 + 0.4 * ( 1.0 - min( density, 1.0 ) ) );
-			let single = beer0 * ( phase.x + rim * 0.07957747 );
-			let bounce1 = beer1 * ( 0.25 * albedoLuma ) * phase.y * light.z;
-			let bounce2 = beer2 * ( 0.13 * albedoLuma * albedoLuma ) * 0.07957747 * light.z;
-			let direct = sunGain * ( single + bounce1 + bounce2 );
+			let order0 = ( phase.x + rim * iso ) * exp( -shadowTau );
+			let order1 = mix( phase.x, iso, 0.5 ) * exp( -shadowTau * 0.5 );
+			let order2 = mix( phase.x, iso, 0.75 ) * exp( -shadowTau * 0.25 );
+			let order3 = mix( phase.x, iso, 0.875 ) * exp( -shadowTau * 0.125 );
+			let direct = sunGain * ( order0 + share * ( order1 + share * ( order2 + share * order3 ) ) );
 
 			// Sky light from above, haze light from below the cap, less of both under vapour.
 			let ao = light.w + ( 1.05 - light.w ) * exp( -sky.y * 0.6 );
-			let hemi = mix( haze.rgb * 0.34, skyColor, clamp( 0.28 + 0.72 * u, 0.0, 1.0 ) );
+			let hemi = mix( hazeLight * 0.34, skyLight, clamp( 0.28 + 0.72 * u, 0.0, 1.0 ) );
 			var radiance = albedo * ( direct + hemi * ( light.y * ao ) );
 
 			// A hot vent glows in its throat and lights the ash just above it.
@@ -933,7 +977,7 @@ fn plumeMarch( eye: vec3f, rayDir: vec3f, pixel: vec2f, boxMin: vec3f, boxMax: v
 	return vec4f( lit, 1.0 - transmittance );
 }
 `;
-const marchIncludes = [ plumeHash, plumePhase, plumePreDist, plumeShape ];
+const marchIncludes = [ plumeHash, plumePhase, plumePreDist, plumeShape, plumeFine ];
 const plumeMarchHot = wgslFn( plumeMarchSource, marchIncludes );
 const plumeMarchCold = wgslFn( plumeMarchSource.replace( /\/\/ glow \{[\s\S]*?\/\/ \} glow/, '' ), marchIncludes );
 
@@ -951,8 +995,9 @@ function setColor( target, value, fallback ) {
  * volumes with compute passes when it is drawn.
  *
  * @param {Object} [options] - seed, height, ventWidth, strength, wind, gravity, colour, temperature;
- * resolution (fraction of the screen to march at, default 0.4), volume ([ x, y, z ] voxels, default
- * [ 96, 112, 96 ]) and smooth (soften the stretched result, default true).
+ * resolution (fraction of the screen to march at, default 0.4), insideResolution (when the eye is in the
+ * column, default 0.25), volume ([ x, y, z ] voxels, default [ 80, 96, 80 ]), detail (how deep the finest
+ * cells carve, default 0.15) and smooth (soften and sharpen the stretched result, default true).
  * @returns {{ mesh: THREE.Mesh, update: Function, dispose: Function, setResolution: Function,
  * look: THREE.Vector4, quality: THREE.Vector4 }}
  */
@@ -997,14 +1042,17 @@ export function createPlume( options = {} ) {
 	// Cost: x scales the step budget, y is the transmittance at which a ray stops, z is the number of steps
 	// toward the sun in the light bake, w weights the extra look toward the sun on each lit step.
 	const uQuality = uniform( new THREE.Vector4( 1, 0.03, 14, 1 ) );
-	// Light: x the sun's strength, y the sky's, z light scattered more than once, w the least sky light
-	// that reaches deep inside.
-	const uLight = uniform( new THREE.Vector4( 16, 0.28, 2.5, 0.4 ) );
+	// Light: x the sun's strength, y the sky's, z the share of light each order of scattering passes on
+	// (times the albedo), w the least sky light that reaches deep inside.
+	const uLight = uniform( new THREE.Vector4( 20, 0.4, 0.6, 0.4 ) );
+	// View: x the angle of one marched pixel, y how far the vapour has risen since the last bake, z how deep
+	// the finest cells carve.
+	const uView = uniform( new THREE.Vector4( 0.001, 0, Number( options.detail ?? 0.15 ), 0 ) );
 
 	// Each frame two compute passes bake the vapour into volumes over the box: its density (with the eddies
 	// and cells already applied), then the light that reaches each voxel from the sun and from the sky. The
 	// march then reads one texel per step.
-	const [ NX, NY, NZ ] = options.volume ?? [ 96, 112, 96 ];
+	const [ NX, NY, NZ ] = options.volume ?? [ 80, 96, 80 ];
 	const [ LX, LY, LZ ] = [ NX, NY, NZ ].map( n => Math.ceil( n / 2 ) );
 	const makeVolume = ( name, x, y, z ) => {
 
@@ -1079,10 +1127,14 @@ export function createPlume( options = {} ) {
 		skyColor: uSkyColor,
 		haze: uHaze,
 		pigment: uPigment,
+		scale: uScale,
+		view: uView,
 		volTex: densityNode,
 		volSampler: sampler( densityNode ),
 		lightTex: lightNode,
-		lightSampler: sampler( lightNode )
+		lightSampler: sampler( lightNode ),
+		worleyTex: worleyNode,
+		worleySampler: sampler( worleyNode )
 	} );
 
 	// Below full resolution the march runs in its own pass over a smaller target, which the hull then
@@ -1090,6 +1142,11 @@ export function createPlume( options = {} ) {
 	let colour = march;
 	let volume = null;
 	const uTexel = uniform( new THREE.Vector2( 0.001, 0.001 ) );
+	// Inside the column the vapour is soft fog, so the march drops toward insideResolution there.
+	const insideResolution = clamp( Number( options.insideResolution ) || 0.25, 0.2, 1 );
+	let applied = resolution;
+	// The shortest time between bakes, in seconds (0: as often as the motion on screen needs).
+	const bakeInterval = max( 0, Number( options.bakeInterval ) || 0 );
 	if ( resolution < 1 ) {
 
 		volume = rtt( march, null, null, { resolutionScale: resolution, depthBuffer: false } );
@@ -1101,11 +1158,14 @@ export function createPlume( options = {} ) {
 		} else {
 
 			// Four taps half a marched pixel apart, a small tent over the stretched target, soften the grain
-			// the jitter leaves without blurring the plume's shape.
+			// the jitter leaves. Then the stretched edge is steepened around half cover, so the outline of
+			// each lobe is as crisp as the screen's pixels rather than the marched ones.
 			volume.uvNode = screenUV.add( uTexel );
-			colour = volume.add( volume.sample( screenUV.sub( uTexel ) ) )
+			const soft = volume.add( volume.sample( screenUV.sub( uTexel ) ) )
 				.add( volume.sample( screenUV.add( vec2( uTexel.x, uTexel.y.negate() ) ) ) )
 				.add( volume.sample( screenUV.add( vec2( uTexel.x.negate(), uTexel.y ) ) ) ).mul( 0.25 );
+			const cover = mix( soft.a, smoothstep( 1 / 3, 2 / 3, soft.a ), 0.7 );
+			colour = vec4( soft.rgb.mul( cover.div( soft.a.max( 1e-4 ) ) ), cover );
 
 		}
 
@@ -1131,15 +1191,36 @@ export function createPlume( options = {} ) {
 		uProjInv.value.copy( camera.projectionMatrixInverse );
 		uViewToLocal.value.multiplyMatrices( toLocal, camera.matrixWorld );
 
-		// Bake when the sun, wind or look has changed, and as time passes as often as the nearest vapour
-		// would move half a pixel on screen: every frame from inside, a few times a second far away.
-		renderer.getDrawingBufferSize( buffer );
-		uTexel.value.set( 0.5 / max( 1, buffer.x * resolution ), 0.5 / max( 1, buffer.y * resolution ) );
-		const fov = ( camera.isPerspectiveCamera ? camera.getEffectiveFOV() : 50 ) * Math.PI / 180;
+		// The deeper the eye is in the column, the lower the resolution, in steps of 0.05 so the target is
+		// rarely resized.
 		const e = uEye.value, lo = uBoxMin.value, hi = uBoxMax.value;
+		if ( volume ) {
+
+			const axis = columnCenter( e.y, config, { x: lastWindX, z: lastWindZ } );
+			const depth = hypot( e.x - axis.x, e.z - axis.z ) / max( 1, columnRadius( e.y, config ) );
+			const deep = e.y > 0 && e.y < config.height ? smooth( depth, 1.4, 0.9 ) : 0;
+			const target = round( lerp( resolution, min( resolution, insideResolution ), deep ) * 20 ) / 20;
+			if ( target !== applied ) {
+
+				applied = target;
+				volume.setResolutionScale( applied );
+
+			}
+
+		}
+
+		renderer.getDrawingBufferSize( buffer );
+		uTexel.value.set( 0.5 / max( 1, buffer.x * applied ), 0.5 / max( 1, buffer.y * applied ) );
+		const fov = ( camera.isPerspectiveCamera ? camera.getEffectiveFOV() : 50 ) * Math.PI / 180;
+		uView.value.x = 2 * Math.tan( fov / 2 ) / max( 1, buffer.y * applied );
+
+		// Bake when the sun, wind or look has changed, and as time passes. Between bakes the march looks the
+		// volumes up lower by the distance the vapour has risen, which is exact for the cells and close for
+		// the eddies; bake often enough that what is left moves under half a pixel. That is every frame from
+		// inside, a few times a second far away.
 		const away = hypot( max( lo.x - e.x, 0, e.x - hi.x ), max( lo.y - e.y, 0, e.y - hi.y ), max( lo.z - e.z, 0, e.z - hi.z ) );
 		const pixelsPerMetre = buffer.y / ( 2 * Math.tan( fov / 2 ) * max( 30, away ) );
-		const interval = min( 1, 0.5 / ( riseSpeed * pixelsPerMetre ) );
+		const interval = min( 1, max( bakeInterval, 1.5 / ( riseSpeed * pixelsPerMetre ) ) );
 		if ( ! bakedLook.equals( uLook.value ) || bakedSteps !== uQuality.value.z ) stale = true;
 		if ( stale || ( elapsed !== bakedTime && ! ( abs( elapsed - bakedTime ) < interval ) ) ) {
 
@@ -1151,6 +1232,8 @@ export function createPlume( options = {} ) {
 			stale = false;
 
 		}
+
+		uView.value.y = riseSpeed * ( elapsed - bakedTime );
 
 	};
 
@@ -1291,12 +1374,11 @@ export function createPlume( options = {} ) {
 
 	}
 
-	// Fraction of the screen's resolution to march at, for scaling cost (half resolution path only).
+	// Fraction of the screen's resolution to march at outside the column, for scaling cost (applied on the
+	// next frame; reduced resolution path only).
 	function setResolution( scale ) {
 
-		if ( ! volume ) return;
 		resolution = clamp( Number( scale ) || 0.4, 0.25, 1 );
-		volume.setResolutionScale( resolution );
 
 	}
 

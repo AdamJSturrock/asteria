@@ -81,7 +81,7 @@ for ( const build in builds ) {
 	if ( ! flight.includes( call ) ) throw Error( 'Cannot time the ' + build + ' terrain' );
 	flight = flight.replace( call, 'globalThis.auditStart = performance.now(); terrain.update( x, z, altitude, time ); globalThis.auditTime?.( \'terrain\', performance.now() - globalThis.auditStart );' );
 	const html = ( await readFile( builds[ build ] + '/index.html', 'utf8' ) ).replace( 'window.galaxy = {', `window.auditHost = {
-	get flight() { return systemFlight; } };
+	get flight() { return expedition; } };
 	window.galaxy = {` );
 	if ( ! html.includes( 'auditHost' ) ) throw Error( 'Could not expose the ' + build + ' flight' );
 	patched[ build ] = { 'AsteriaRivers.js': rivers.replace( find, replace ), 'AsteriaFlight.js': flight, 'index.html': html };

@@ -354,10 +354,16 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		camera.updateProjectionMatrix();
 		// Size the shadow ranges again only when the lens changes. Resizing them
 		// as the near plane moves would change their texels and make edges crawl.
+		// They start at the eye, wherever the near plane is: kilometres out in
+		// orbit, where the first frame is drawn.
 		if ( cascades.camera && ( lens.x !== camera.fov || lens.y !== camera.aspect ) ) {
 
+			const near = camera.near;
 			lens.set( camera.fov, camera.aspect );
+			camera.near = 0.1;
 			cascades.updateFrustums();
+			camera.near = near;
+			camera.updateProjectionMatrix();
 
 		}
 
@@ -392,15 +398,17 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		if ( unbuilt.length > 0 ) build( altitude );
 		sky.update( x, z, altitude, time );
-		// Above the far range there is nothing near enough to shade.
-		key.shadow.autoUpdate = altitude < reach && elevation > - 0.015;
+		// Above the far range there is nothing near enough to shade. Measure from
+		// the ground, not the sea, or shadows on high land never move.
+		const below = ground( x, z );
+		key.shadow.autoUpdate = y - below < reach && elevation > - 0.015;
 		for ( const { shadow } of cascades.lights ) shadow.autoUpdate = key.shadow.autoUpdate;
 		// The open sky still lights the land at sunset and fades after it.
 		skylight = lerp( daylight, smoothstep( elevation, - 0.21, 0.17 ), haze );
 		fill.color.copy( nightTint ).lerp( dayTint, skylight );
 		fill.intensity = lerp( 0.15, openSky, skylight );
 		redden( key.color, elevation );
-		key.target.position.set( x, ground( x, z ), z );
+		key.target.position.set( x, below, z );
 		key.position.copy( key.target.position ).addScaledVector( sun, 480 );
 		key.intensity = smoothstep( elevation, - 0.015, 0.045 ) * sunlight * ( scene.fog.density > 0.00019 ? 0.2 : 1 );
 		const cover = 1 - smoothstep( altitude, 17000, 88000 );

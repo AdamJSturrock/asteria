@@ -220,11 +220,13 @@ function describeOrbitals( Z ) {
 
 	}
 
-	// Map empirical atomRadius (25..260 pm) onto an orbital scale (0.086..0.16 Å)
-	// so the whole atom with neighbours reads cleanly near s = -9.8 while its
-	// radial nodes and inner lobes fill the frame cleanly at s = -10.3.
+	// The cloud keeps the atom's real size (empirical radius, in ångström), so
+	// the ruler stays true and the molecule's ball grows into its cloud instead
+	// of shrinking away. The whole atom shows as the molecule hands over; deeper
+	// in, behindFade drops the shells the camera has passed, leaving the inner
+	// shells and the core ahead.
 	const pm = atomRadius( Z ) || 70;
-	const rAtom = THREE.MathUtils.clamp( 0.080 + pm * 0.00033, 0.086, 0.160 );
+	const rAtom = THREE.MathUtils.clamp( pm / 100, 0.25, 2.7 );
 
 	// Outer shell is spherical s for alkali / alkaline earth / transition metals
 	// (Mg 3s2, Fe 4s2), or sculpted p lobes when valence p electrons are present.
@@ -280,8 +282,12 @@ fn atomVolume(
 	let distToBack = length( dVec );
 	let rd = dVec / max( distToBack, 1e-6 );
 
+	// Inside the cloud, shells beyond the camera are faded out (behindFade),
+	// so march only the ball the camera can still see. At the atom's real
+	// size that keeps the inner shells finely sampled instead of smeared.
+	let marchR = min( boundR, max( length( ro ) * 1.3, atomR * 0.12 ) );
 	let b = dot( ro, rd );
-	let c = dot( ro, ro ) - boundR * boundR;
+	let c = dot( ro, ro ) - marchR * marchR;
 	let disc = max( 0.0, b * b - c );
 	let sq = sqrt( disc );
 	let tNear = max( 0.0, - b - sq );

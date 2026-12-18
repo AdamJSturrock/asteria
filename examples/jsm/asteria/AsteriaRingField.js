@@ -493,7 +493,8 @@ fn ringHaze(dir: vec3f, height: f32, tau: f32) -> f32 {
 		t += tau*0.5*exp(-h/${ ( 2 * LAYER ).toFixed( 1 ) })*unresolved;
 	}
 	// The painted sheet stands for all of it from higher up: fade before it is dropped.
-	let halo = tau*${ ( HALO_SHARE / 2 ).toFixed( 4 ) }*(1.0-smoothstep(${ ( 4 * HALO_HEIGHT ).toFixed( 1 ) },${ ( 7 * HALO_HEIGHT ).toFixed( 1 ) },h));
+	// Thin, dusty rings keep a halo too, so their edge never ends in a line; gaps have none.
+	let halo = max(tau,0.6)*smoothstep(0.0,0.05,tau)*${ ( HALO_SHARE / 2 ).toFixed( 4 ) }*(1.0-smoothstep(${ ( 4 * HALO_HEIGHT ).toFixed( 1 ) },${ ( 7 * HALO_HEIGHT ).toFixed( 1 ) },h));
 	t += halo*select(1.0-exp(-h/${ HALO_HEIGHT.toFixed( 1 ) }),exp(-h/${ HALO_HEIGHT.toFixed( 1 ) }),up > 0.0);
 	return 0.92*(1.0-exp(-t/s));
 }
@@ -552,6 +553,26 @@ fn ringGrain(at: vec3f, anchor: vec2f, wide: vec2f) -> vec2f {
 	return vec2f((1.0+0.7*(a-0.5)*amount)*(1.0+0.5*drift),(1.0+0.5*(b-0.5)*amount)*(1.0+0.35*drift));
 }
 `, [ ringCell, ringClump ] );
+
+// How far blocks were cleared from in front of a point of the sheet, 0 to 1:
+// the space round the eye and the ship, and the line between them, is empty,
+// so what the sheet would leave to blocks there must be its own again.
+// at: the sheet point from the eye. ship: from the eye. bubble: as ringClear.
+const ringCleared = wgslFn( `
+fn ringCleared(at: vec3f, ship: vec3f, bubble: vec4f) -> f32 {
+	let d = length(at);
+	let dir = at/max(d,1e-3);
+	// Rays that pass through the clearing round the ship on their way out.
+	let t = dot(ship,dir);
+	let miss = length(ship-dir*clamp(t,0.0,d));
+	let round = (1.0-smoothstep(0.6*bubble.y,1.2*bubble.y,miss))*step(0.0,t);
+	// Rays that leave along the line from the eye to the ship.
+	let far = max(length(ship),1e-3);
+	let off = length(cross(dir,ship/far))*min(d,far);
+	let line = (1.0-smoothstep(0.6*bubble.z,1.2*bubble.z,off))*step(0.0,t);
+	return max(round,line)*step(1.0,bubble.y);
+}
+` );
 
 // Close in, the field draws the sheet itself. The two halves share its depth across a band.
 const ringHalf = wgslFn( `
@@ -872,6 +893,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		const rings = texture( map, vec2( 0 ) );
 		const here = uniform( new THREE.Vector3() ), sun = uniform( new THREE.Vector3( 0, 1, 0 ) ), anchor = uniform( new THREE.Vector2() ), drop = uniform( new THREE.Vector3() );
 		const tau = uniform( 0 ), wide = uniform( new THREE.Vector2() ), flight = uniform( 0 ), flip = uniform( 1 );
+		const hull = uniform( new THREE.Vector3() ), bubble = uniform( new THREE.Vector4() );
 		// The floor's own detail is for an eye down near the layer; it is gone
 		// well before the near sheet hands back to the painted one.
 		const low = float( 1 ).sub( smoothstep( 5000, 15000, drop.y.abs() ) );
@@ -892,7 +914,8 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		} )();
 		material.vertexNode = behind( 0.0019 );
 		const d = rel.length();
-		const left = ringLeft( { d, reach: reach.mul( metres ), side, haze: float( HAZE ), dust: dustAt( vec2( point.x, point.z ).length() ) } );
+		const open = ringLeft( { d, reach: reach.mul( metres ), side, haze: float( HAZE ), dust: dustAt( vec2( point.x, point.z ).length() ) } );
+		const left = mix( open, side, ringCleared( { at: rel, ship: hull, bubble } ) );
 		const grain = mix( vec2( 1 ), ringGrain( { at: rel, anchor, wide } ), low );
 		// From inside the layer the material near the eye lies in the shade of what is above it, as the blocks do.
 		const shade = mix( float( 1 ), dim, float( 1 ).sub( smoothstep( HAZE * 0.5, HAZE, d ) ) );
@@ -944,7 +967,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		const group = new THREE.Group();
 		group.name = 'Ring sheet near';
 		group.add( mesh, haze );
-		return { group, mesh, haze, here, sun, anchor, drop, tau, wide, flight, flip, dispose() {
+		return { group, mesh, haze, here, sun, anchor, drop, tau, wide, flight, flip, hull, bubble, dispose() {
 
 			geometry.dispose();
 			dome.dispose();
@@ -1075,6 +1098,8 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 				// The ring's material beyond the eye, away from the plane.
 				sheet.tau.value = Math.min( 6, depthAt( values, Math.hypot( cx, cz ) / metres ).depth );
 				sheet.flight.value = flying ? 1 : 0;
+				sheet.hull.value.copy( ship );
+				sheet.bubble.value.fromArray( live ? cockpit ? COCKPIT : CHASE : [ 0, 0, 0 ] );
 				// In a flight's own scene its sky has see-through layers of its own,
 				// drawn late. Sheet and haze are the nearest of all, so they go last.
 				sheet.mesh.renderOrder = flying ? 2000 : - 2;
@@ -1084,7 +1109,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 				sheet.flip.value = cy >= 0 ? 1 : - 1;
 				sheet.haze.scale.set( 1000, 1000 * sheet.flip.value, 1000 );
 				// For measurements.
-				field.debug = { height: cy, side: side.value, dim: dim.value, light: ringLight.toArray(), sheet: sheet.group, haze: sheet.haze };
+				field.debug = { height: cy, radius: Math.hypot( cx, cz ) / metres, depth: sheet.tau.value, side: side.value, dim: dim.value, light: ringLight.toArray(), sheet: sheet.group, haze: sheet.haze };
 				sheet.wide.value.set( ( cx % 4194304 + 4194304 ) % 4194304, ( cz % 4194304 + 4194304 ) % 4194304 );
 				place( sheet.group );
 

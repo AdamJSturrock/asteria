@@ -428,13 +428,50 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	haze.renderOrder = 0;
 	frame.add( haze );
 
-	// A large body in the orbital scene hides the field behind it.
-	const occluder = new THREE.Mesh( undefined, new THREE.MeshBasicNodeMaterial( { colorWrite: false } ) );
-	occluder.matrixAutoUpdate = false;
-	occluder.visible = false;
-	occluder.renderOrder = - 1;
-	occluder.raycast = () => {};
-	root.add( occluder );
+	// Bodies in the orbital scene, such as the large rock a belt view centres
+	// on and its swarm, hide the field behind them. Each gets a copy here that
+	// only writes depth, sharing its shape and instances.
+	const hidden = new THREE.MeshBasicNodeMaterial( { colorWrite: false } );
+	const proxies = new Map();
+	function proxyOf( body ) {
+
+		let proxy = proxies.get( body );
+		if ( proxy ) return proxy;
+		proxy = body.isInstancedMesh ? new THREE.InstancedMesh( body.geometry, hidden, body.count ) : new THREE.Mesh( body.geometry, hidden );
+		if ( body.isInstancedMesh ) proxy.instanceMatrix = body.instanceMatrix;
+		proxy.matrixAutoUpdate = false;
+		proxy.frustumCulled = false;
+		proxy.renderOrder = - 1;
+		proxy.raycast = () => {};
+		proxies.set( body, proxy );
+		root.add( proxy );
+		return proxy;
+
+	}
+
+	function placeProxies( list, eye ) {
+
+		for ( const proxy of proxies.values() ) proxy.visible = false;
+		for ( const body of list ?? [] ) {
+
+			let shown = body.visible;
+			body.traverseAncestors( parent => shown &&= parent.visible );
+			if ( ! shown ) continue;
+			const proxy = proxyOf( body );
+			proxy.visible = true;
+			if ( body.isInstancedMesh ) proxy.count = body.count;
+			body.updateWorldMatrix( true, false );
+			// From AU round the star to metres round the eye, subtracting before
+			// the matrix reaches the GPU's single precision.
+			const e = proxy.matrix.copy( body.matrixWorld ).elements;
+			for ( let i = 0; i < 12; i ++ ) if ( i % 4 !== 3 ) e[ i ] *= AU_M;
+			e[ 12 ] = ( e[ 12 ] - eye.x ) * AU_M;
+			e[ 13 ] = ( e[ 13 ] - eye.y ) * AU_M;
+			e[ 14 ] = ( e[ 14 ] - eye.z ) * AU_M;
+
+		}
+
+	}
 
 	// CPU state.
 	const plane = new THREE.Vector3(), local = new THREE.Vector3(), last = new THREE.Vector3(), toStar = new THREE.Vector3();
@@ -489,10 +526,10 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		/**
 		 * eye: the camera in AU. source: from denseBeltSource, with quaternion
 		 * placing the belt's plane, or null. view: the orbital camera. dt:
-		 * seconds since the last frame. occluder: a mesh in the orbital scene
-		 * that hides the field behind it, or null.
+		 * seconds since the last frame. occluders: meshes in the orbital scene
+		 * (AU) that hide the field behind them, or null.
 		 */
-		update( eye, source, { star, irradiance, luminosity, days, view: lens, dt = 0, occluder: body = null } ) {
+		update( eye, source, { star, irradiance, luminosity, days, view: lens, dt = 0, occluders = null } ) {
 
 			if ( ! source ) return hide();
 			plane.copy( eye ).applyQuaternion( inverse.copy( source.quaternion ).invert() );
@@ -571,19 +608,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			hazeScale.value = source.hazeScale;
 			hazeLight.value = source.edge( plane.x, plane.y, plane.z );
 
-			// Hide the field behind a large body.
-			occluder.visible = !! body;
-			if ( body ) {
-
-				body.updateWorldMatrix( true, false );
-				occluder.geometry = body.geometry;
-				const m = occluder.matrix.copy( body.matrixWorld ), e = m.elements;
-				for ( let i = 0; i < 12; i ++ ) if ( i % 4 !== 3 ) e[ i ] *= AU_M;
-				e[ 12 ] = ( e[ 12 ] - eye.x ) * AU_M;
-				e[ 13 ] = ( e[ 13 ] - eye.y ) * AU_M;
-				e[ 14 ] = ( e[ 14 ] - eye.z ) * AU_M;
-
-			}
+			placeProxies( occluders, eye );
 
 			active = true;
 			sourceKey = source.key;
@@ -629,7 +654,8 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			speckMaterial.dispose();
 			haze.geometry.dispose();
 			hazeMaterial.dispose();
-			occluder.material.dispose();
+			for ( const proxy of proxies.values() ) proxy.dispose?.();
+			hidden.dispose();
 			bodies.value.dispose?.();
 			root.removeFromParent();
 

@@ -8174,7 +8174,7 @@
 				const light = { star: planetary.lightOrigin, irradiance: planetary.irradiance, luminosity: planetary.luminosity, shade };
 				const shown = debris.update( eye, source, light );
 				// The large body a belt view centres on hides the rock behind it.
-				const crowd = beltField.update( eye, hiddenBody ? null : dense, { ...light, days: planetary.days, view: orbitalCamera, dt, occluder: smallTarget()?.mesh ?? null } );
+				const crowd = beltField.update( eye, hiddenBody ? null : dense, { ...light, days: planetary.days, view: orbitalCamera, dt, occluders: smallTarget()?.occluders } );
 				const flight = shown && hiddenBody ? expedition.frame : null;
 				if ( flight ) debris.flight( flight.scene, flight.camera.position, flightTurn.copy( flight.inverseNorth ).invert() );
 				else if ( shown || crowd ) debris.nearPass( orbitalCamera );

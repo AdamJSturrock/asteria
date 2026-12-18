@@ -273,7 +273,9 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt } ) 
 	}
 
 	return {
-		group, hero, anchor, heroMesh,
+		group, hero, anchor,
+		// What hides rock behind it: the large body and its swarm.
+		occluders: [ heroMesh, ...meshes ],
 		update( days, origin ) {
 
 			day = days;
@@ -550,7 +552,7 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 
 			const { hero } = field, own = field;
 			return {
-				kind, index, body: belt, name: belt.name, track: true, hero, mesh: own.heroMesh,
+				kind, index, body: belt, name: belt.name, track: true, hero, occluders: own.occluders,
 				get position() {
 
 					return toGalaxy( own.group.position, at );

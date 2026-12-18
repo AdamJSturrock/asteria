@@ -4,7 +4,7 @@ Labels: **[code]** read in source. **[paper]** read in the paper or slides. **[r
 **[est]** arithmetic, not timed. **[memory]** not checked. **[audit]** measured by the audit agent: Chrome 159 headless, M4, `captures/audit/audit.json`.
 I ran no GPU work myself.
 
-> **Later, from the prototype** (`examples/webgpu_planet_tiles.html`, numbers in `captures/prototype/measurements.json`): a 133-texel tile with height, normal and colour takes 0.03 to 0.23 ms on this M4, so the parent chain is not needed for speed. Real shader heights match JavaScript within 3.6 mm, except exactly on cube edges, where the prototype's map borders differ by up to 46 m. No frame-to-frame jump showed between 120 and 2 km.
+> **Later, from the prototype** (`examples/webgpu_planet_tiles.html`, numbers in `captures/prototype/measurements.json`): a 133-texel tile with height, normal and colour takes 0.03 to 0.46 ms on this M4, so the parent chain is not needed for speed. Real shader heights match JavaScript within 4 mm from level 12 down, except exactly on cube edges, where the prototype's map borders differ by up to 55 m. No frame-to-frame jump showed between 120 and 2 km. On the ground, 768 map slots proved too few; the plan now uses 1,024, 768 and 512 (plan, section 2.5).
 
 ## 1. The answer
 

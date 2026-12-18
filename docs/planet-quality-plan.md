@@ -54,7 +54,7 @@ seed ─► planetsFor ─► worker: plates, climate, erosion, river graph     
 ### 2.2 Terrain tiles
 
 - A cube-sphere with six quadtrees, levels 1 to about 19. The finest grid is 0.6 m at Earth size.
-- The CPU picks the tiles each frame: 0.01 to 0.8 ms, timed on this Mac. Compute shaders fill them. One instanced draw shows them.
+- The CPU picks the tiles each frame: 0.01 to 1.1 ms, timed on this Mac. Compute shaders fill them. One instanced draw shows them.
 - **Split by screen pixels with the real lens**, not by a fixed distance. Orbit uses a 41 degree lens, so a fixed rule would look softer than today's map. Aim for 1 pixel a texel in orbit and under 2 on foot. The pixel shader adds the finer bumps that fall between texels.
 - Vertices slide onto the parent tile's shape before a level changes, so nothing pops. A late tile keeps its parent's picture.
 - Positions: the CPU sends each tile's centre exactly and shaders only handle small offsets. Error is about 1/100,000 of a grid step. Plain 32-bit positions would be about a metre out.
@@ -75,7 +75,7 @@ Rejected: building each tile from its parent. It is cheaper, but then JavaScript
 
 The line is **14.5 ms**, not 16.7, to leave room for a warm laptop. A governor lowers resolution above it.
 
-All at 1920 x 1200 on a base M4. "Measured" means timed on this Mac on 17 December 2026.
+All at 1920 x 1200 on a base M4. "Measured" means timed on this Mac on 17 or 18 December 2026.
 
 | Standing on the ground | ms | Basis |
 |---|---|---|
@@ -85,7 +85,7 @@ All at 1920 x 1200 on a base M4. "Measured" means timed on this Mac on 17 Decemb
 | The plan, on the ground | ms | Basis |
 |---|---|---|
 | Frozen galaxy, sun and moons | 0.5 | Estimate |
-| Terrain tiles with 4x antialiasing | 4.7, likely more | **Measured** with too few tiles. See the correction in section 4 |
+| Terrain tiles with 4x antialiasing | 4.8 | **Measured** with every tile loaded and the coarse mesh, on a busy Mac. The fine mesh took 12.2 |
 | Ground materials on top | 1 to 2 | Estimate |
 | Air, from tables | 0.5 | Estimate. The prototype's plain march costs 4.9 |
 | Clouds at half size, no history | 4.4 | **Measured** in the prototype |
@@ -95,24 +95,28 @@ All at 1920 x 1200 on a base M4. "Measured" means timed on this Mac on 17 Decemb
 | **Total** | **about 16 to 20** | Over the 14.5 line at full size |
 | **The same at 1536 x 960** | **about 10 to 13** | 64% of the pixels, and most of the cost follows pixels. Make this the base M4 default |
 
-Item 18 should take about 2 ms off clouds. Baking new tiles while moving costs 0.03 to 0.23 ms each (**measured**), so 12 a frame is under 3 ms.
+Terrain was timed on a busy Mac (load average 48 to 79), with tiles 1.45 times softer than asked so they fit 1,024 tile slots. In the same run the old build, timed beside it as a control, took 1.8 times as long as when first measured, so 4.8 is probably high. The cloud figure comes from the first, faster run.
+
+Item 18 should take about 2 ms off clouds. Baking new tiles while moving costs 0.03 to 0.46 ms each (**measured**), so 6 a frame stays under 3 ms.
 
 ### 2.5 Memory
 
-All estimates, except tile maps, which the prototype allocated at 207 MB in a less compact format.
+All estimates, except tile maps: the prototype allocates 276 MB for 1,024 slots, in a less compact format than planned.
 
 | Part | High | Medium | Low |
 |---|---|---|---|
 | Already there: galaxy and orbital passes with antialiasing | 170 | 110 | 60 |
 | Ground screen targets with antialiasing | 130 | 75 | 35 |
 | Tile heights | 19 | 19 | 19 |
-| Tile maps (768, 512, 256 layers) | 172 | 115 | 57 |
+| Tile maps (1,024, 768, 512 slots) | 229 | 172 | 115 |
 | Global height, both copies, and climate | 55 | 30 | 14 |
 | Weather map, noise, cloud targets, cloud shadow | 75 | 45 | 20 |
 | Ground layers (8 at 1024, 512, 512 px) and masks | 92 | 28 | 23 |
 | Shadow maps and terrain light | 38 | 22 | 10 |
 | Grass, stones and tree buffers | 50 | 30 | 10 |
-| **Total, MB** | **about 800** | **about 475** | **about 250** |
+| **Total, MB** | **about 860** | **about 530** | **about 305** |
+
+Fewer slots than these do not fit. Standing on the ground (CPU simulation), 1,024 slots leave tiles 1.5 times softer than asked at 1920 x 1200 and 1.2 times at 1536 x 960. 768 leave them 1.6 times softer at 1536 x 960, and 512 never finish loading there. At 600 pixels high even 512 never finish on the ground, so Low needs a looser distance rule, not yet tested.
 
 Medium is the default on a base M4. Low is for phones and integrated graphics.
 
@@ -149,7 +153,7 @@ One encouraging find: the scripted landing sites look far better than free fligh
 
 ## 4. What the prototype showed
 
-> **Correction, 17 December, evening.** The terrain figures below are too low and are being measured again. In every captured view the prototype's tile cache was too small, so some tiles never loaded: about 470 were drawn on the ground where the settings called for 1,800. So the ground was softer than intended, and the 4.7 ms in section 2.4 covers too little. Three faults caused it: a plain cube mapping that makes tiles up to 3.7 times too small near cube corners, a cache that dropped finished tiles waiting for their neighbours, and culling that kept tiles behind you. With all three fixed, the same view needs about 800 tiles at 1440 x 900 and 1,080 at 1920 x 1200, counted on the CPU. Tile baking time, height agreement and the cloud and air figures are not affected.
+> **Updated 18 December.** The first prototype loaded too few tiles, so its ground was softer than it should have been and timed too fast. The pictures and terrain figures below come from the fixed build, which loads every tile.
 
 ![The prototype's four worlds](planet-quality/captures/prototype-grid.jpg)
 
@@ -157,17 +161,21 @@ Full numbers and conditions: [measurements.json](planet-quality/captures/prototy
 
 | Question reading could not settle | Answer |
 |---|---|
-| Can our three.js fill planet tiles on the GPU fast enough? | Yes. 0.03 to 0.23 ms a tile, with every octave worked out from scratch |
-| Do the shader and JavaScript agree on height? | Within 3.6 mm over 16 places on three worlds. **Except on cube edges**, where my simple map borders differ by up to 46 m. The real build must share border texels |
-| Is there any pop between orbit and ground? | No. Over 240 frames from 120 km to 2 km, no frame changed more than 2.5% more than its neighbours |
+| Can our three.js fill planet tiles on the GPU fast enough? | Yes. 0.03 to 0.46 ms a tile, with every octave worked out from scratch |
+| Do the shader and JavaScript agree on height? | Within 4 mm from tile level 12 down to the finest, and within 3 cm at level 3, the coarsest tested. **Except on cube edges**, where my simple map borders differ by up to 55 m. The real build must share border texels |
+| Is there any pop between orbit and ground? | No. Over 240 frames from 120 km to 2 km, no frame changed more than 2.3% more than its neighbours, with either mesh. At most one tile was ever waiting |
+| Does a coarser tile mesh look worse? | Not that I can see. 16 x 16 cells a tile against 32 x 32, in the same views on four worlds: no difference in skylines, relief or the pop test, even with skylines magnified 4 times. It takes a third to a half of the terrain time, so it is now the default (picture below). Shimmer while moving sideways was not tested |
+| What does the terrain cost with every tile loaded? | On the ground, 4.8 ms with the coarse mesh and 12.2 with the fine at 1920 x 1200; 2.9 and 8.5 at 1536 x 960. Timed on a busy Mac, so probably high (section 2.4) |
 | Can one cloud field work from space to inside the deck? | Yes. One function drew every cloud in these pictures. It needs few steps from space (30.7 ms falls to 5.6 ms) and soft edges there, or it looks speckled |
 | How long does the global stage take? | 0.55 s for plates, climate and rain; 1.5 s with air tables, cloud map and noise. On the main thread, so it must move to a worker |
-| Is 1 pixel a texel affordable from orbit? | It costs 11.6 ms at whole-planet distance against 7.1 ms at 1.6 pixels. Use about 1.4 with fine bumps added in the pixel shader |
+| Is 1 pixel a texel affordable from orbit? | Whole-planet distance is the costliest view for terrain: 10.1 ms with the coarse mesh and 21.8 with the fine, at 1920 x 1200 on a busy Mac. Use about 1.4 pixels a texel there, with fine bumps added in the pixel shader, and time it again |
 | Can feet use heights read back from the GPU? | Not alone. Read-back takes 21.8 ms typically and 37.5 ms at worst. JavaScript takes 2 to 3 microseconds a height |
+
+![The fine mesh above, the coarse mesh below, at 3 km, 300 m and on the ground](planet-quality/captures/mesh-compare.jpg)
 
 What it does not show: rivers, trees, water waves, shadows, real ground materials, the ship, or Earth's own data. Its worlds are simple noise and plates, and its bare ground proves that the structure alone is not enough.
 
-To look around in it, run this from the repository folder, then open <http://localhost:8123/examples/webgpu_planet_tiles.html> in Chrome. Drag to look, WASD to move, wheel for altitude. The menu also offers two worlds I have not captured, Pelagia and Cinder.
+To look around in it, run this from the repository folder, then open <http://localhost:8123/examples/webgpu_planet_tiles.html> in Chrome. Drag to look, WASD to move, wheel for altitude. The menu also offers two worlds I have not captured, Pelagia and Cinder. Add `?grid=32` to the address for the fine mesh.
 
 ```bash
 python3 -m http.server 8123
@@ -311,7 +319,7 @@ Total: about 40 to 57 hours in series. Item 15 ranks low per hour, but it is the
 - **Approach:** section 2.2. `terrain` and `geography` keep their names and calls as an adapter, so ship, trees, water, reef, outpost and creatures keep working. Includes the river survey baked into tiles (about 110 lines ported to WGSL), Earth's real elevation, the frame fixed to the planet, and reversed depth.
 - **Source:** web-planet (MIT), [CDLOD](https://github.com/fstrugar/CDLOD) (MIT), InertialRef's rules (Apache-2.0), and our prototype, which already has the tile picker, the compute baking, the blending and the agreement test.
 - **Files:** new `AsteriaPlanetTiles.js` and `AsteriaPlanetHeight.js`; rewritten `AsteriaTerrain.js` and `AsteriaGeography.js`; `surfaceFrame`. About half of `test/e2e/asteria-terrain.js` reads today's meshes and must be rewritten.
-- **Traps:** share texels across cube edges, where the prototype was up to 46 m out. Leave room for parents: the prototype's 768 tiles were all in use on the ground, and after a very fast plunge about 1,900 more were queued, with coarser parents standing in. Keep 2,048 small height tiles, as note 02 says, and ask for the nearest first. Use the tangent cube mapping, keep finished tiles while they wait for their neighbours, and cull each tile by its own ground height. When the cache is still too small, soften every tile a little instead of loading and dropping the same ones for ever. Ask the graphics card before requesting 768 texture layers. Write layers with `.depth()` before `.store()`.
+- **Traps:** share texels across cube edges, where the prototype was up to 55 m out. Leave room for parents: use 1,024, 768 and 512 tile-map slots (section 2.5), because 512 never finish loading on the ground at 1536 x 960, and give Low a looser distance rule. Keep 2,048 small height tiles, as note 02 says, and ask for the nearest first. Use the tangent cube mapping, keep finished tiles while they wait for their neighbours, and cull each tile by its own ground height. When the cache is still too small, soften every tile a little instead of loading and dropping the same ones for ever. Use 16 x 16 cells a tile: it looked the same as 32 x 32 in every capture and took a third to a half of the time. Check it again on cliffs and canyons, which the test worlds lack. Ask the graphics card before requesting 1,024 texture layers. Write layers with `.depth()` before `.store()`.
 - **Proof:** it ships behind `?tiles` and becomes the default only when it beats the old path in every audit view, stays under 14.5 ms, and a 60-frame descent from 120 km to 2 km shows no jump between frames.
 
 ### 16. Mountain shadows and light from the sky
@@ -356,7 +364,7 @@ With three agents side by side:
 | **Look** | | | | your call | Compare the two terrains on the same route, and choose |
 | **C** | 13, 14 | 16, 17 | 18, 19, 20 | 4 to 6 h | Grass, long shadows, shores, shafts of light |
 
-About 17 to 24 hours of working time with three agents, plus the GPU queue. Every "proof" line needs a turn on the GPU. Today one turn took over 70 minutes to come round, so batch captures and reserve a block of GPU time for phase B.
+About 17 to 24 hours of working time with three agents, plus the GPU queue. Every "proof" line needs a turn on the GPU. Turns have taken 70 to 92 minutes to come round, so batch captures and reserve a block of GPU time for phase B.
 
 Rebuild the audit grid at the end of each phase with [capture-audit.mjs](planet-quality/capture-audit.mjs). It took 7 minutes on the GPU.
 
@@ -376,7 +384,7 @@ Asteria is public and MIT. I or the research team opened the licence file of eac
 
 | Risk | What we do |
 |---|---|
-| It does not hold 60 fps on a base M4 | Item 1 first. Default to 1536 x 960. A governor. Three quality levels. Measure at every phase |
+| It does not hold 60 fps on a base M4 | Item 1 first. The coarse tile mesh. Default to 1536 x 960. A governor. Three quality levels. Measure at every phase |
 | Consistent but dull | Look work is phase A, not last. Every phase ends with the grid in front of you |
 | The new terrain breaks ships, trees, water or creatures | It sits behind the same calls, and behind `?tiles`, until it wins |
 | Ground changes as one river survey replaces another | Item 4a, with a CPU test. Later the planet's graph gives every survey the same trunk rivers |
@@ -388,6 +396,7 @@ Asteria is public and MIT. I or the research team opened the licence file of eac
 2. Do clouds look clean at half size without history, with the ship in front? The prototype shows some grain at cloud edges.
 3. How long is worldsmith's full bake on a base M4? Its author quotes 3 s as a target on a much faster M4 Max.
 4. Does the worker give the same planet in Chrome, Safari and Firefox?
+5. Does the coarse tile mesh still look the same on cliffs and canyons, and while flying sideways?
 
 **What changed after the critic.** A separate agent argued against my first draft ([note 07](planet-quality/notes/07-critic.md)). I accepted: ground and light first; giants early; Sol, moons, cloud worlds and seas added; the global height baked once and read back, not written in two languages; tiles split by pixels; a tighter frame line; honest hours. I kept one thing it wanted to leave open. It said to build the new terrain only if the cheap fixes leave a visible swap. The prototype and the hand-over pictures convince me they will, so item 15 goes ahead in parallel, behind a switch, and you make the final choice by eye.
 

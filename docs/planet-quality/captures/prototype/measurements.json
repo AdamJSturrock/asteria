@@ -1,341 +1,1116 @@
 {
+	"about": "Planet prototype (examples/webgpu_planet_tiles.html) on an Apple M4 (10-core CPU), headless Chrome, 18 December 2026, fixed build that loads every tile. The Mac was busy with other work throughout. g32 is the fine tile mesh (32 x 32 cells), g16 the coarse one (16 x 16), now the default. old is the first build, which loads too few tiles; it is timed only as a control for machine load.",
 	"agree": {
+		"about": "Shader heights against the JavaScript version, in metres, fixed build. Summary figures; the per-level detail of this run was not kept.",
+		"levels12to19WorstMetres": 0.004,
+		"coarsestTestedLevel": 3,
+		"coarsestLevelWorstMetresAwayFromCubeEdges": 0.03,
+		"cubeEdgesWorstMetres": 55,
+		"note": "Cube edges still differ until the real build shares border texels."
+	},
+	"pops": {
+		"about": "241 frames from 120 km to 2 km over the Earth-like world at 1440 x 900, both meshes. Change is the mean colour change per channel between frames, out of 255. worstSpikeVsNeighbours is the largest frame change divided by the mean of its two neighbours.",
+		"g16": {
+			"medianChange": 4.31,
+			"maxChange": 4.98,
+			"worstSpikeVsNeighbours": 1.022,
+			"mostTilesWaiting": 1
+		},
+		"g32": {
+			"medianChange": 4.31,
+			"maxChange": 4.96,
+			"worstSpikeVsNeighbours": 1.023,
+			"mostTilesWaiting": 1
+		}
+	},
+	"views": {
+		"about": "The captured pictures: 1440 x 900, four worlds, eight altitudes. tiles drawn, tiles still waiting, frames to settle. Identical for both meshes.",
 		"terra": {
-			"3": {
-				"worst": 45.63937022169847,
-				"mean": 0.021048811168787956,
-				"cpu": 0.4314121770381294,
-				"at": [
-					130,
-					83,
-					-133.84247233351488,
-					-88.2031021118164,
-					1,
-					0.658203125
-				]
+			"space": {
+				"tiles": 159,
+				"waiting": 0,
+				"frames": 21
 			},
-			"6": {
-				"worst": 0.1837183363377335,
-				"mean": 0.0004413032555813218,
-				"cpu": 0.6886341796652053,
-				"at": [
-					0,
-					131,
-					-5611.750124586338,
-					-5611.56640625,
-					-0.34423828125,
-					1.000244140625
-				]
+			"orbit": {
+				"tiles": 312,
+				"waiting": 0,
+				"frames": 38
 			},
-			"9": {
-				"worst": 0.1443993169532405,
-				"mean": 0.00048343881483895314,
-				"cpu": 0.9684691051778009,
-				"at": [
-					0,
-					132,
-					-5345.428842870547,
-					-5345.5732421875,
-					-0.32037353515625,
-					1.00006103515625
-				]
+			"100km": {
+				"tiles": 292,
+				"waiting": 0,
+				"frames": 17
 			},
-			"12": {
-				"worst": 0.003096472208198975,
-				"mean": 0.00040722585910417104,
-				"cpu": 1.2504239922273666,
-				"at": [
-					25,
-					99,
-					-5635.178544152792,
-					-5635.181640625,
-					-0.4603614807128906,
-					-0.14757919311523438
-				]
+			"30km": {
+				"tiles": 289,
+				"waiting": 0,
+				"frames": 11
 			},
-			"15": {
-				"worst": 0.003179890863975743,
-				"mean": 0.0004073337200337478,
-				"cpu": 1.520719090981544,
-				"at": [
-					64,
-					51,
-					-4818.116937296636,
-					-4818.1201171875,
-					0.1253957748413086,
-					0.718346118927002
-				]
+			"10km": {
+				"tiles": 368,
+				"waiting": 0,
+				"frames": 15
 			},
-			"19": {
-				"worst": 0.0035024086500925478,
-				"mean": 0.00043892691353221056,
-				"cpu": 1.8917123636368662,
-				"at": [
-					131,
-					82,
-					-4731.2030405601,
-					-4731.20654296875,
-					0.5342331230640411,
-					-0.25367116928100586
-				]
+			"3km": {
+				"tiles": 455,
+				"waiting": 0,
+				"frames": 16
+			},
+			"300m": {
+				"tiles": 639,
+				"waiting": 0,
+				"frames": 27
+			},
+			"ground": {
+				"tiles": 661,
+				"waiting": 4,
+				"frames": 22
 			}
 		},
 		"rust": {
-			"3": {
-				"worst": 7.959258574312116,
-				"mean": 0.008368098649379749,
-				"cpu": 0.5738029286052246,
-				"at": [
-					130,
-					14,
-					4505.489532011812,
-					4497.5302734375,
-					1,
-					0.5234375
-				]
+			"space": {
+				"tiles": 160,
+				"waiting": 0,
+				"frames": 21
 			},
-			"6": {
-				"worst": 2.1775039102799383,
-				"mean": 0.001513070347784158,
-				"cpu": 0.9472694898080958,
-				"at": [
-					30,
-					131,
-					1557.759263667845,
-					1559.936767578125,
-					-0.3369140625,
-					1.000244140625
-				]
+			"orbit": {
+				"tiles": 273,
+				"waiting": 0,
+				"frames": 33
 			},
-			"9": {
-				"worst": 1.2766527507958472,
-				"mean": 0.0013044269667434984,
-				"cpu": 1.368435185540153,
-				"at": [
-					132,
-					131,
-					1383.7902025554833,
-					1382.5135498046875,
-					-0.31634521484375,
-					1.000030517578125
-				]
+			"100km": {
+				"tiles": 253,
+				"waiting": 0,
+				"frames": 14
 			},
-			"12": {
-				"worst": 0.003389555927242327,
-				"mean": 0.00037015702694762336,
-				"cpu": 1.78889422830405,
-				"at": [
-					83,
-					68,
-					6705.137235444073,
-					6705.140625,
-					0.24737930297851562,
-					-0.14281463623046875
-				]
+			"30km": {
+				"tiles": 283,
+				"waiting": 0,
+				"frames": 14
 			},
-			"15": {
-				"worst": 0.003528907979671203,
-				"mean": 0.0003656296847140296,
-				"cpu": 2.2075866356991587,
-				"at": [
-					23,
-					10,
-					6690.99891249827,
-					6691.00244140625,
-					0.24744653701782227,
-					-0.14300155639648438
-				]
+			"10km": {
+				"tiles": 335,
+				"waiting": 0,
+				"frames": 12
 			},
-			"19": {
-				"worst": 0.0035541615607144195,
-				"mean": 0.00038709069749278736,
-				"cpu": 2.789516083546987,
-				"at": [
-					129,
-					48,
-					6422.460801307189,
-					6422.46435546875,
-					-0.3939094841480255,
-					-0.5835633873939514
-				]
+			"3km": {
+				"tiles": 439,
+				"waiting": 0,
+				"frames": 17
+			},
+			"300m": {
+				"tiles": 625,
+				"waiting": 0,
+				"frames": 28
+			},
+			"ground": {
+				"tiles": 634,
+				"waiting": 0,
+				"frames": 21
 			}
 		},
 		"selene": {
-			"3": {
-				"worst": 1.6673442040081454,
-				"mean": 0.0020101892802069222,
-				"cpu": 1.115806433629394,
-				"at": [
-					87,
-					2,
-					-886.2659770165081,
-					-884.5986328125,
-					-0.583984375,
-					-1
-				]
+			"space": {
+				"tiles": 167,
+				"waiting": 0,
+				"frames": 22
 			},
-			"6": {
-				"worst": 0.9878448843832075,
-				"mean": 0.0006215739336626528,
-				"cpu": 1.5002261293170964,
-				"at": [
-					0,
-					131,
-					-286.56595760585117,
-					-287.5538024902344,
-					-0.34423828125,
-					1.000244140625
-				]
+			"orbit": {
+				"tiles": 183,
+				"waiting": 0,
+				"frames": 20
 			},
-			"9": {
-				"worst": 0.8200715888897321,
-				"mean": 0.000799418499241159,
-				"cpu": 1.9160919213646765,
-				"at": [
-					132,
-					131,
-					-1046.6507600654522,
-					-1045.8306884765625,
-					-0.31634521484375,
-					1.000030517578125
-				]
+			"100km": {
+				"tiles": 227,
+				"waiting": 0,
+				"frames": 17
 			},
-			"12": {
-				"worst": 0.0009631446996536397,
-				"mean": 0.00012065501619216397,
-				"cpu": 2.3284244441488733,
-				"at": [
-					35,
-					93,
-					-1149.7564831443628,
-					-1149.7574462890625,
-					-0.3172569274902344,
-					0.9993705749511719
-				]
+			"30km": {
+				"tiles": 263,
+				"waiting": 0,
+				"frames": 14
 			},
-			"15": {
-				"worst": 0.0011001472621501307,
-				"mean": 0.0001230417384838439,
-				"cpu": 2.7485301596915934,
-				"at": [
-					49,
-					12,
-					-1128.1741928214878,
-					-1128.17529296875,
-					-0.31723833084106445,
-					0.999028205871582
-				]
+			"10km": {
+				"tiles": 327,
+				"waiting": 0,
+				"frames": 14
 			},
-			"19": {
-				"worst": 0.0010231460605609755,
-				"mean": 0.000127468379701364,
-				"cpu": 3.3071400305274468,
-				"at": [
-					71,
-					70,
-					-1126.128249314877,
-					-1126.1292724609375,
-					-0.3172167241573334,
-					0.9990521669387817
-				]
+			"3km": {
+				"tiles": 412,
+				"waiting": 0,
+				"frames": 17
+			},
+			"300m": {
+				"tiles": 584,
+				"waiting": 0,
+				"frames": 27
+			},
+			"ground": {
+				"tiles": 636,
+				"waiting": 0,
+				"frames": 22
+			}
+		},
+		"rime": {
+			"space": {
+				"tiles": 166,
+				"waiting": 0,
+				"frames": 22
+			},
+			"orbit": {
+				"tiles": 253,
+				"waiting": 0,
+				"frames": 29
+			},
+			"100km": {
+				"tiles": 257,
+				"waiting": 0,
+				"frames": 18
+			},
+			"30km": {
+				"tiles": 271,
+				"waiting": 0,
+				"frames": 11
+			},
+			"10km": {
+				"tiles": 349,
+				"waiting": 0,
+				"frames": 16
+			},
+			"3km": {
+				"tiles": 434,
+				"waiting": 0,
+				"frames": 16
+			},
+			"300m": {
+				"tiles": 621,
+				"waiting": 0,
+				"frames": 27
+			},
+			"ground": {
+				"tiles": 641,
+				"waiting": 0,
+				"frames": 23
 			}
 		}
 	},
-	"pops": {
-		"medianChange": 3.790111111111111,
-		"maxChange": 4.239061728395062,
-		"worstSpikeVsNeighbours": 1.025217092724097
-	},
-	"full": {
-		"space": {
-			"size": "1920x1200",
-			"reach": 12.537288252781986,
-			"tiles": 553,
-			"triangles": 1278536,
-			"selectMs": 0.09000000059604644,
-			"ground": 11.473033,
-			"cloud": 30.654283,
-			"compose": 2.485628,
-			"bakePerTile": 0.03404466666666667,
-			"resident": 768,
-			"tileMB": 207.29296875,
-			"macroTime": 540,
-			"bakeTime": 1498.7000000178814,
-			"note": "56 cloud steps and 5 sun steps from every distance"
+	"timings": {
+		"about": "GPU milliseconds for one pass, Earth-like world: the median of 12 timings, then the median of 3 rounds, builds timed in turn, order reversed every other round. terrain is the ground pass with 4x antialiasing, air the sky and composite. softer is how much coarser than asked tiles had to be to fit 1,024 tile slots.",
+		"conditions": {
+			"loadAverage": {
+				"1920x1200": [
+					48,
+					78.7
+				],
+				"1536x960": [
+					30.7,
+					42.6
+				]
+			},
+			"loadAverageByRound": {
+				"1920x1200": [
+					75.8,
+					75.5,
+					78.7,
+					75.6,
+					73.3,
+					74,
+					68.4,
+					64.4,
+					61.7,
+					58.8,
+					58.7,
+					59.6,
+					61.6,
+					61.9,
+					61.5,
+					56.8,
+					53.6,
+					48
+				],
+				"1536x960": [
+					42.6,
+					41.9,
+					38.8,
+					37.6,
+					36.1,
+					33.7,
+					33.4,
+					32.7,
+					32.6,
+					32.3,
+					31.6,
+					31,
+					30.7,
+					30.7,
+					31.7,
+					32.4,
+					32,
+					31.8
+				]
+			},
+			"control": "The old build read slower here than in either earlier run (ground 8.56 ms against 4.73 on 17 December and 6.4 in the busy run, at 1920 x 1200), though the load average was lower, so these times are probably high. Ratios between builds agree with the busy run."
 		},
-		"orbit": {
-			"size": "1920x1200",
-			"reach": 6.80722316560296,
-			"tiles": 498,
-			"triangles": 1151376,
-			"selectMs": 0.10499999970197678,
-			"ground": 9.995181,
-			"cloud": 8.331248,
-			"compose": 2.860122,
-			"bakePerTile": 0.08490841666666667,
-			"resident": 768,
-			"tileMB": 207.29296875,
-			"macroTime": 540,
-			"bakeTime": 1498.7000000178814
+		"1920x1200": {
+			"space": {
+				"old": {
+					"terrain": 20.76,
+					"cloud": 9.85,
+					"air": 3.66,
+					"tiles": 553,
+					"triangles": 1278536,
+					"bakePerTile": 0.046,
+					"selectMs": 0.33,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 21.82,
+					"cloud": 11.03,
+					"air": 3.96,
+					"tiles": 507,
+					"triangles": 1172184,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.055,
+					"selectMs": 0.41,
+					"resident": 692,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 10.12,
+					"cloud": 9.52,
+					"air": 3.63,
+					"tiles": 507,
+					"triangles": 328536,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.056,
+					"selectMs": 0.39,
+					"resident": 692,
+					"tileMB": 276.39
+				}
+			},
+			"orbit": {
+				"old": {
+					"terrain": 18.22,
+					"cloud": 15.35,
+					"air": 4.51,
+					"tiles": 498,
+					"triangles": 1151376,
+					"bakePerTile": 0.079,
+					"selectMs": 0.45,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 17.6,
+					"cloud": 15.41,
+					"air": 4.88,
+					"tiles": 465,
+					"triangles": 1075080,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.087,
+					"selectMs": 0.4,
+					"resident": 1024,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 7.24,
+					"cloud": 13.11,
+					"air": 4.11,
+					"tiles": 465,
+					"triangles": 301320,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.085,
+					"selectMs": 0.43,
+					"resident": 1024,
+					"tileMB": 276.39
+				}
+			},
+			"30km": {
+				"old": {
+					"terrain": 15.63,
+					"cloud": 5.08,
+					"air": 6.64,
+					"tiles": 477,
+					"triangles": 1102824,
+					"bakePerTile": 0.091,
+					"selectMs": 0.48,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 12,
+					"cloud": 4.3,
+					"air": 6.07,
+					"tiles": 403,
+					"triangles": 931736,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.105,
+					"selectMs": 0.38,
+					"resident": 1024,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 5.15,
+					"cloud": 3.84,
+					"air": 5.64,
+					"tiles": 403,
+					"triangles": 261144,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.154,
+					"selectMs": 0.37,
+					"resident": 1024,
+					"tileMB": 276.39
+				}
+			},
+			"3km": {
+				"old": {
+					"terrain": 10.41,
+					"cloud": 6.56,
+					"air": 5.97,
+					"tiles": 464,
+					"triangles": 1072768,
+					"bakePerTile": 0.105,
+					"selectMs": 0.53,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 16.38,
+					"cloud": 7.38,
+					"air": 6.81,
+					"tiles": 621,
+					"triangles": 1435752,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.127,
+					"selectMs": 0.58,
+					"resident": 1024,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 5.96,
+					"cloud": 5.81,
+					"air": 5.49,
+					"tiles": 621,
+					"triangles": 402408,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.163,
+					"selectMs": 0.63,
+					"resident": 1024,
+					"tileMB": 276.39
+				}
+			},
+			"300m": {
+				"old": {
+					"terrain": 9.67,
+					"cloud": 7.79,
+					"air": 5.57,
+					"tiles": 468,
+					"triangles": 1082016,
+					"bakePerTile": 0.12,
+					"selectMs": 0.6,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 16.58,
+					"cloud": 9.28,
+					"air": 7.03,
+					"tiles": 634,
+					"triangles": 1465808,
+					"softer": 1.24,
+					"waiting": 0,
+					"bakePerTile": 0.161,
+					"selectMs": 0.61,
+					"resident": 1024,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 6,
+					"cloud": 6.97,
+					"air": 5.52,
+					"tiles": 634,
+					"triangles": 410832,
+					"softer": 1.24,
+					"waiting": 0,
+					"bakePerTile": 0.151,
+					"selectMs": 0.62,
+					"resident": 1024,
+					"tileMB": 276.39
+				}
+			},
+			"ground": {
+				"old": {
+					"terrain": 8.56,
+					"cloud": 7.19,
+					"air": 6.35,
+					"tiles": 471,
+					"triangles": 1088952,
+					"bakePerTile": 0.126,
+					"selectMs": 0.62,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 12.17,
+					"cloud": 7.13,
+					"air": 6.42,
+					"tiles": 630,
+					"triangles": 1456560,
+					"softer": 1.45,
+					"waiting": 0,
+					"bakePerTile": 0.148,
+					"selectMs": 0.59,
+					"resident": 1024,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 4.76,
+					"cloud": 6.29,
+					"air": 5.55,
+					"tiles": 630,
+					"triangles": 408240,
+					"softer": 1.45,
+					"waiting": 0,
+					"bakePerTile": 0.169,
+					"selectMs": 0.61,
+					"resident": 1024,
+					"tileMB": 276.39
+				}
+			}
 		},
-		"30km": {
-			"size": "1920x1200",
-			"reach": 4.259839320612305,
-			"tiles": 477,
-			"triangles": 1102824,
-			"selectMs": 0.5200000002980232,
-			"ground": 8.146501,
-			"cloud": 2.803707,
-			"compose": 4.708303,
-			"bakePerTile": 0.15668866666666667,
-			"resident": 768,
-			"tileMB": 207.29296875,
-			"macroTime": 540,
-			"bakeTime": 1498.7000000178814
-		},
-		"3km": {
-			"size": "1920x1200",
-			"reach": 4.204514938707563,
-			"tiles": 465,
-			"triangles": 1075080,
-			"selectMs": 0.1199999988079071,
-			"ground": 5.747455,
-			"cloud": 4.098605,
-			"compose": 4.723761,
-			"bakePerTile": 0.188518,
-			"resident": 768,
-			"tileMB": 207.29296875,
-			"macroTime": 540,
-			"bakeTime": 1498.7000000178814
-		},
-		"ground": {
-			"size": "1920x1200",
-			"reach": 4.204514938707563,
-			"tiles": 471,
-			"triangles": 1088952,
-			"selectMs": 0.575,
-			"ground": 4.73251,
-			"cloud": 4.372767,
-			"compose": 4.939966,
-			"bakePerTile": 0.22701391666666668,
-			"resident": 768,
-			"tileMB": 207.29296875,
-			"macroTime": 540,
-			"bakeTime": 1498.7000000178814
+		"1536x960": {
+			"space": {
+				"old": {
+					"terrain": 16.56,
+					"cloud": 6.48,
+					"air": 2.22,
+					"tiles": 519,
+					"triangles": 1199928,
+					"bakePerTile": 0.046,
+					"selectMs": 0.3,
+					"resident": 710,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 7.58,
+					"cloud": 5.04,
+					"air": 1.88,
+					"tiles": 258,
+					"triangles": 596496,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.093,
+					"selectMs": 0.21,
+					"resident": 360,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 3.93,
+					"cloud": 4.61,
+					"air": 2.01,
+					"tiles": 258,
+					"triangles": 167184,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.169,
+					"selectMs": 0.2,
+					"resident": 360,
+					"tileMB": 276.39
+				}
+			},
+			"orbit": {
+				"old": {
+					"terrain": 15.57,
+					"cloud": 11.24,
+					"air": 2.71,
+					"tiles": 506,
+					"triangles": 1169872,
+					"bakePerTile": 0.078,
+					"selectMs": 0.38,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 8.78,
+					"cloud": 9.39,
+					"air": 2.47,
+					"tiles": 321,
+					"triangles": 742152,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.079,
+					"selectMs": 0.28,
+					"resident": 767,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 3.7,
+					"cloud": 8.43,
+					"air": 2.24,
+					"tiles": 321,
+					"triangles": 208008,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.105,
+					"selectMs": 0.29,
+					"resident": 767,
+					"tileMB": 276.39
+				}
+			},
+			"30km": {
+				"old": {
+					"terrain": 13.84,
+					"cloud": 2.96,
+					"air": 3.8,
+					"tiles": 484,
+					"triangles": 1119008,
+					"bakePerTile": 0.108,
+					"selectMs": 0.36,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 6.3,
+					"cloud": 2.16,
+					"air": 3.49,
+					"tiles": 283,
+					"triangles": 654296,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.315,
+					"selectMs": 0.21,
+					"resident": 1024,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 2.52,
+					"cloud": 2.13,
+					"air": 5.81,
+					"tiles": 283,
+					"triangles": 183384,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.315,
+					"selectMs": 0.21,
+					"resident": 1024,
+					"tileMB": 276.39
+				}
+			},
+			"3km": {
+				"old": {
+					"terrain": 9.46,
+					"cloud": 4.18,
+					"air": 3.78,
+					"tiles": 476,
+					"triangles": 1100512,
+					"bakePerTile": 0.139,
+					"selectMs": 0.45,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 7.81,
+					"cloud": 3.37,
+					"air": 3.44,
+					"tiles": 449,
+					"triangles": 1038088,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.209,
+					"selectMs": 0.72,
+					"resident": 1024,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 3.1,
+					"cloud": 3.1,
+					"air": 3.86,
+					"tiles": 449,
+					"triangles": 290952,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.381,
+					"selectMs": 0.39,
+					"resident": 1024,
+					"tileMB": 276.39
+				}
+			},
+			"300m": {
+				"old": {
+					"terrain": 8.44,
+					"cloud": 4.75,
+					"air": 3.51,
+					"tiles": 478,
+					"triangles": 1105136,
+					"bakePerTile": 0.155,
+					"selectMs": 0.46,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 10.87,
+					"cloud": 4.17,
+					"air": 3.39,
+					"tiles": 629,
+					"triangles": 1454248,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.187,
+					"selectMs": 0.57,
+					"resident": 1024,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 3.89,
+					"cloud": 3.82,
+					"air": 3.52,
+					"tiles": 629,
+					"triangles": 407592,
+					"softer": 1,
+					"waiting": 0,
+					"bakePerTile": 0.438,
+					"selectMs": 0.59,
+					"resident": 1024,
+					"tileMB": 276.39
+				}
+			},
+			"ground": {
+				"old": {
+					"terrain": 7.43,
+					"cloud": 4.09,
+					"air": 3.57,
+					"tiles": 482,
+					"triangles": 1114384,
+					"bakePerTile": 0.205,
+					"selectMs": 0.48,
+					"resident": 768,
+					"tileMB": 207.29
+				},
+				"g32": {
+					"terrain": 8.49,
+					"cloud": 3.43,
+					"air": 3.16,
+					"tiles": 630,
+					"triangles": 1456560,
+					"softer": 1.16,
+					"waiting": 0,
+					"bakePerTile": 0.25,
+					"selectMs": 0.55,
+					"resident": 1024,
+					"tileMB": 276.39
+				},
+				"g16": {
+					"terrain": 2.89,
+					"cloud": 3.22,
+					"air": 4.72,
+					"tiles": 630,
+					"triangles": 408240,
+					"softer": 1.16,
+					"waiting": 0,
+					"bakePerTile": 0.456,
+					"selectMs": 0.43,
+					"resident": 1024,
+					"tileMB": 276.39
+				}
+			}
 		}
 	},
-	"about": "Apple M4 (10-core CPU), Chrome 159, headless, 17 December 2026. GPU milliseconds are medians of 12 runs of one pass. 'agree' compares shader heights with the JavaScript version, in metres, over 16 tiles of 133 x 133 samples a level. Large values at levels 3 to 9 sit on cube-face edges (u or v = 1).",
-	"spaceWithFewerSteps": {
-		"cloudSteps": 10,
-		"sunSteps": 2,
-		"ground": 11.58549,
-		"cloud": 5.560957,
-		"compose": 2.525961,
-		"tiles": 553
+	"earlierBusyRun": {
+		"about": "Terrain ms at 1920 x 1200, medians of 3, fixed build, load average 109 to 168. Raw results were lost; summary only.",
+		"old": {
+			"space": 16.8,
+			"orbit": 15,
+			"30km": 11.5,
+			"3km": 7.8,
+			"300m": 7.3,
+			"ground": 6.4
+		},
+		"g32": {
+			"space": 15.5,
+			"orbit": 13.5,
+			"30km": 9.8,
+			"3km": 13.4,
+			"300m": 12.7,
+			"ground": 10.5
+		},
+		"g16": {
+			"space": 8.1,
+			"orbit": 6.4,
+			"30km": 4.5,
+			"3km": 5.1,
+			"300m": 5.5,
+			"ground": 4.2
+		}
 	},
-	"spaceAt1.6PixelsPerTexel": {
-		"ground": 7.134683,
-		"tiles": 273
+	"tileSlotsNeeded": {
+		"about": "CPU simulation of the tile picker, standing on the ground: how many times softer than asked tiles must be to fit a given number of tile-map slots.",
+		"1536x960": {
+			"512": "never finishes loading (29 tiles waiting after 600 frames)",
+			"640": 2.1,
+			"768": 1.6,
+			"1024": 1.2
+		},
+		"1920x1200": {
+			"768": 1.8,
+			"1024": 1.5,
+			"1536": 1.1,
+			"2048": 1
+		},
+		"600 pixels high": {
+			"256": "never finishes on the ground",
+			"384": "never finishes on the ground",
+			"512": "never finishes on the ground"
+		},
+		"note": "Low quality needs a looser distance rule; untested."
+	},
+	"firstBuild17December": {
+		"about": "The first build, 17 December. Its terrain figures are too low because too few tiles loaded. Its cloud, air and agreement figures are kept for reference.",
+		"agree": {
+			"terra": {
+				"3": {
+					"worst": 45.63937022169847,
+					"mean": 0.021048811168787956,
+					"cpu": 0.4314121770381294,
+					"at": [
+						130,
+						83,
+						-133.84247233351488,
+						-88.2031021118164,
+						1,
+						0.658203125
+					]
+				},
+				"6": {
+					"worst": 0.1837183363377335,
+					"mean": 0.0004413032555813218,
+					"cpu": 0.6886341796652053,
+					"at": [
+						0,
+						131,
+						-5611.750124586338,
+						-5611.56640625,
+						-0.34423828125,
+						1.000244140625
+					]
+				},
+				"9": {
+					"worst": 0.1443993169532405,
+					"mean": 0.00048343881483895314,
+					"cpu": 0.9684691051778009,
+					"at": [
+						0,
+						132,
+						-5345.428842870547,
+						-5345.5732421875,
+						-0.32037353515625,
+						1.00006103515625
+					]
+				},
+				"12": {
+					"worst": 0.003096472208198975,
+					"mean": 0.00040722585910417104,
+					"cpu": 1.2504239922273666,
+					"at": [
+						25,
+						99,
+						-5635.178544152792,
+						-5635.181640625,
+						-0.4603614807128906,
+						-0.14757919311523438
+					]
+				},
+				"15": {
+					"worst": 0.003179890863975743,
+					"mean": 0.0004073337200337478,
+					"cpu": 1.520719090981544,
+					"at": [
+						64,
+						51,
+						-4818.116937296636,
+						-4818.1201171875,
+						0.1253957748413086,
+						0.718346118927002
+					]
+				},
+				"19": {
+					"worst": 0.0035024086500925478,
+					"mean": 0.00043892691353221056,
+					"cpu": 1.8917123636368662,
+					"at": [
+						131,
+						82,
+						-4731.2030405601,
+						-4731.20654296875,
+						0.5342331230640411,
+						-0.25367116928100586
+					]
+				}
+			},
+			"rust": {
+				"3": {
+					"worst": 7.959258574312116,
+					"mean": 0.008368098649379749,
+					"cpu": 0.5738029286052246,
+					"at": [
+						130,
+						14,
+						4505.489532011812,
+						4497.5302734375,
+						1,
+						0.5234375
+					]
+				},
+				"6": {
+					"worst": 2.1775039102799383,
+					"mean": 0.001513070347784158,
+					"cpu": 0.9472694898080958,
+					"at": [
+						30,
+						131,
+						1557.759263667845,
+						1559.936767578125,
+						-0.3369140625,
+						1.000244140625
+					]
+				},
+				"9": {
+					"worst": 1.2766527507958472,
+					"mean": 0.0013044269667434984,
+					"cpu": 1.368435185540153,
+					"at": [
+						132,
+						131,
+						1383.7902025554833,
+						1382.5135498046875,
+						-0.31634521484375,
+						1.000030517578125
+					]
+				},
+				"12": {
+					"worst": 0.003389555927242327,
+					"mean": 0.00037015702694762336,
+					"cpu": 1.78889422830405,
+					"at": [
+						83,
+						68,
+						6705.137235444073,
+						6705.140625,
+						0.24737930297851562,
+						-0.14281463623046875
+					]
+				},
+				"15": {
+					"worst": 0.003528907979671203,
+					"mean": 0.0003656296847140296,
+					"cpu": 2.2075866356991587,
+					"at": [
+						23,
+						10,
+						6690.99891249827,
+						6691.00244140625,
+						0.24744653701782227,
+						-0.14300155639648438
+					]
+				},
+				"19": {
+					"worst": 0.0035541615607144195,
+					"mean": 0.00038709069749278736,
+					"cpu": 2.789516083546987,
+					"at": [
+						129,
+						48,
+						6422.460801307189,
+						6422.46435546875,
+						-0.3939094841480255,
+						-0.5835633873939514
+					]
+				}
+			},
+			"selene": {
+				"3": {
+					"worst": 1.6673442040081454,
+					"mean": 0.0020101892802069222,
+					"cpu": 1.115806433629394,
+					"at": [
+						87,
+						2,
+						-886.2659770165081,
+						-884.5986328125,
+						-0.583984375,
+						-1
+					]
+				},
+				"6": {
+					"worst": 0.9878448843832075,
+					"mean": 0.0006215739336626528,
+					"cpu": 1.5002261293170964,
+					"at": [
+						0,
+						131,
+						-286.56595760585117,
+						-287.5538024902344,
+						-0.34423828125,
+						1.000244140625
+					]
+				},
+				"9": {
+					"worst": 0.8200715888897321,
+					"mean": 0.000799418499241159,
+					"cpu": 1.9160919213646765,
+					"at": [
+						132,
+						131,
+						-1046.6507600654522,
+						-1045.8306884765625,
+						-0.31634521484375,
+						1.000030517578125
+					]
+				},
+				"12": {
+					"worst": 0.0009631446996536397,
+					"mean": 0.00012065501619216397,
+					"cpu": 2.3284244441488733,
+					"at": [
+						35,
+						93,
+						-1149.7564831443628,
+						-1149.7574462890625,
+						-0.3172569274902344,
+						0.9993705749511719
+					]
+				},
+				"15": {
+					"worst": 0.0011001472621501307,
+					"mean": 0.0001230417384838439,
+					"cpu": 2.7485301596915934,
+					"at": [
+						49,
+						12,
+						-1128.1741928214878,
+						-1128.17529296875,
+						-0.31723833084106445,
+						0.999028205871582
+					]
+				},
+				"19": {
+					"worst": 0.0010231460605609755,
+					"mean": 0.000127468379701364,
+					"cpu": 3.3071400305274468,
+					"at": [
+						71,
+						70,
+						-1126.128249314877,
+						-1126.1292724609375,
+						-0.3172167241573334,
+						0.9990521669387817
+					]
+				}
+			}
+		},
+		"pops": {
+			"medianChange": 3.790111111111111,
+			"maxChange": 4.239061728395062,
+			"worstSpikeVsNeighbours": 1.025217092724097
+		},
+		"full": {
+			"space": {
+				"size": "1920x1200",
+				"reach": 12.537288252781986,
+				"tiles": 553,
+				"triangles": 1278536,
+				"selectMs": 0.09000000059604644,
+				"ground": 11.473033,
+				"cloud": 30.654283,
+				"compose": 2.485628,
+				"bakePerTile": 0.03404466666666667,
+				"resident": 768,
+				"tileMB": 207.29296875,
+				"macroTime": 540,
+				"bakeTime": 1498.7000000178814,
+				"note": "56 cloud steps and 5 sun steps from every distance"
+			},
+			"orbit": {
+				"size": "1920x1200",
+				"reach": 6.80722316560296,
+				"tiles": 498,
+				"triangles": 1151376,
+				"selectMs": 0.10499999970197678,
+				"ground": 9.995181,
+				"cloud": 8.331248,
+				"compose": 2.860122,
+				"bakePerTile": 0.08490841666666667,
+				"resident": 768,
+				"tileMB": 207.29296875,
+				"macroTime": 540,
+				"bakeTime": 1498.7000000178814
+			},
+			"30km": {
+				"size": "1920x1200",
+				"reach": 4.259839320612305,
+				"tiles": 477,
+				"triangles": 1102824,
+				"selectMs": 0.5200000002980232,
+				"ground": 8.146501,
+				"cloud": 2.803707,
+				"compose": 4.708303,
+				"bakePerTile": 0.15668866666666667,
+				"resident": 768,
+				"tileMB": 207.29296875,
+				"macroTime": 540,
+				"bakeTime": 1498.7000000178814
+			},
+			"3km": {
+				"size": "1920x1200",
+				"reach": 4.204514938707563,
+				"tiles": 465,
+				"triangles": 1075080,
+				"selectMs": 0.1199999988079071,
+				"ground": 5.747455,
+				"cloud": 4.098605,
+				"compose": 4.723761,
+				"bakePerTile": 0.188518,
+				"resident": 768,
+				"tileMB": 207.29296875,
+				"macroTime": 540,
+				"bakeTime": 1498.7000000178814
+			},
+			"ground": {
+				"size": "1920x1200",
+				"reach": 4.204514938707563,
+				"tiles": 471,
+				"triangles": 1088952,
+				"selectMs": 0.575,
+				"ground": 4.73251,
+				"cloud": 4.372767,
+				"compose": 4.939966,
+				"bakePerTile": 0.22701391666666668,
+				"resident": 768,
+				"tileMB": 207.29296875,
+				"macroTime": 540,
+				"bakeTime": 1498.7000000178814
+			}
+		},
+		"spaceWithFewerSteps": {
+			"cloudSteps": 10,
+			"sunSteps": 2,
+			"ground": 11.58549,
+			"cloud": 5.560957,
+			"compose": 2.525961,
+			"tiles": 553
+		},
+		"spaceAt1.6PixelsPerTexel": {
+			"ground": 7.134683,
+			"tiles": 273
+		}
 	},
 	"todaysAppAt1920x1200": {
 		"about": "Median GPU span of 20 frames in today's build (1232eb9), benchmark mode, with and without every render that uses the galaxy camera.",

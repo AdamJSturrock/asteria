@@ -20,7 +20,7 @@ It uses `WebGPURenderer` and TSL on three.js 0.187. No planet imagery or data fi
 | "One volumetric cloud shell at every altitude" | **True, with extras** | One density function for cover, clouds and cloud shadow (`evalUnifiedGlobalWeatherTSL`, `sampleGlobalCloudTSL`). 12 steps. Fine layers fade with distance and keep their average. Light colours and density also shift with camera height, and a separate cirrus layer shows below 8.2 km [read] |
 | "Seam-free global weather" | **True in method** | Built from 3D noise on the sphere, so it has no seam. A fair-weather patch is written in above the valley (`heroCell`) [read] |
 | "Drift-free ground-to-orbit camera" | **True in method** | Camera kept in doubles as direction plus height. Tests require under 1 m of drift over 25 wheel steps [read; tests not run] |
-| "About 60 fps on Apple GPUs" | **Mostly true** | On this M4 Air, busy with other jobs, the demo's own counter read 60 fps in 21 of 22 views at 1440 x 900, and 30 above the forest canopy. At Asteria's 1920 x 1200 it read 60 in 14 of 16 views, and 30 in the home valley at 300 m and on the ground [ran]. Their script measures 1280 x 720 [read] |
+| "About 60 fps on Apple GPUs" | **Partly** | On this M4 Air, busy with other jobs, the demo's own counter read 60 fps in 21 of 22 views at 1440 x 900 in a first run, and 30 above the forest canopy. At Asteria's 1920 x 1200 it read 60 in 14 of 16 views, and 30 in the home valley at 300 m and on the ground [ran]. A second run on 18 December read lower: 60 in 16 of 21 views at 1440 x 900, and 60 in 9 of 16 at 1920 x 1200, and 20 at worst: above the canopy, on the valley floor, and 100 km over the forest land. Graphics were slower on the Mac that night: our prototype's control build also slowed [ran]. The counter read only 60, 30 or 20. Their script measures 1280 x 720 [read] |
 | "Earth-scale mountains" | **True in height, not in detail** | Up to 6.8 km high, but smooth: see the 6 km limit above [read] |
 | "Planet-wide 3D forests and boulders" | **Partly** | Trees to 26 km and boulders to 340 m, anywhere on land. But placement is seeded from where the camera was when the area was set up, and again every 120 km (`computeAnchorFrameJS`, `REANCHOR_DIST_M`). A second visit gives a different forest [read] |
 | "3D Gerstner ocean", "underwater dive" | **True** | `oceanAndUnderwater.js` [read]. Asteria already has both |
@@ -30,7 +30,7 @@ Also worth knowing: the finest ground mesh is 8 m. Height is worked out again fo
 ## 3. Strong and weak parts
 
 **Strong:** the vertex maths (the same exact method our prototype uses), the weather structure, eight-corner tree outlines, the distant-forest idea, and a valley that feels lived in.
-**Weak for Asteria:** nothing to see on the ground outside the valley, one kind of world, one size, and forests that do not stay put.
+**Weak for Asteria:** smooth land with no relief outside the valley, one kind of world, one size, and forests that do not stay put.
 
 ## 4. Should Asteria adopt it?
 
@@ -46,16 +46,16 @@ I read the code of the demo (a2e3033), our prototype (65ff225) and the rivers br
 | **One height function at all scales** | Two, blended. Inside 2.5 km of the north pole, a 512 x 512 map at 15 m a texel (`worldGen.js`). Beyond 3.8 km, noise whose finest band is **6 km wide** (`localFbm`, `n * 520`, two octaves) | One: global map plus up to 24 bands, down to about 0.5 m | Ours |
 | **Precision at 1 m** | Vertex positions are excellent: the same no-big-subtraction formula we use. But noise reads a plain 32-bit direction, which slips 0.2 of a cell at 2 m wavelength [sum]. It works today only because no fine band exists | Exact cell and fraction per tile from the CPU | Ours |
 | **Finest mesh** | 8.1 m (level 16, 24 cells) [sum] | About 0.8 m (level 19, 32 cells) | Ours |
-| **Where heights come from** | Worked out in the vertex shader, every frame, then again for the occlusion pass and for each tree corner | Baked once per tile in compute, 0.03 to 0.23 ms | Ours |
+| **Where heights come from** | Worked out in the vertex shader, every frame, then again for the occlusion pass and for each tree corner | Baked once per tile in compute, 0.03 to 0.46 ms | Ours |
 | **Cracks inside a face** | Morph uses a nominal tile size, splitting uses the true one. They agree only near a face centre, so over about 97% of each face a fine tile is still part-morphed where it meets a coarse one [sum]. Skirts of 28 m or more hide it. The home valley sits at a face centre | Morph and split use the same size. Skirts as backup | Ours |
-| **Cube edges** | Height is a pure function of direction, so both sides agree | **Our weak spot:** map borders differ by up to 46 m until texels are shared | Demo |
-| **Contact height** | JavaScript twin, instant | JavaScript twin, instant, checked to 3.6 mm on the GPU | Even |
+| **Cube edges** | Height is a pure function of direction, so both sides agree | **Our weak spot:** map borders differ by up to 55 m until texels are shared | Demo |
+| **Contact height** | JavaScript twin, instant | JavaScript twin, instant, checked to 4 mm on the GPU | Even |
 | **Many worlds from a seed** | One Earth-like recipe. Seed moves the continents. Four looks, one of them alien. Radius 6,371 km is a constant in three files and used in four more | Six test worlds, five kinds, any radius | Ours |
 | **Rivers** | Only in the home map | None yet | Neither |
 | **Fits our three.js** | Yes. Plain TSL; `contextNode`, `maskNode` and `setInterpolation` all exist in our build. `trackTimestamp` is gone | Written for it | Ours |
 | **Fits two scenes and the adapter** | One scene, with the planet's centre fixed under the origin | Already camera-relative | Ours |
 | **Depth** | Normal depth, near 0.35 m, far up to 50,000 km | Reversed | Ours |
-| **GPU cost** | Its own GPU timer adds up overlapping passes (it read 55 ms while running at 60 fps), so I do not compare it. At least 21 noise reads a vertex, 184,576 terrain vertices a frame at most, and the same per **pixel** above 45 km [sum] | 4.7 ms for ground at 1920 x 1200 | Ours, and adding fine bands costs ours nothing per frame |
+| **GPU cost** | Its own GPU timer adds up overlapping passes (it read 55 ms while running at 60 fps), so I do not compare it. At least 21 noise reads a vertex, 184,576 terrain vertices a frame at most, and the same per **pixel** above 45 km [sum] | 4.8 ms for ground at 1920 x 1200 with every tile loaded and the coarse mesh, on a busy Mac (12.2 with the fine mesh) | Ours, and adding fine bands costs ours nothing per frame |
 | **Size and tangle** | 10,900 lines in eleven modules. Most share a bag of uniforms called `u`, and `main.js` (another 4,575 lines) does the wiring | 1,780 lines, one file | Ours |
 
 To give the demo our detail we would have to add 12 or more bands, exact noise cells, a tile cache, reversed depth and variable radius. That is our prototype again.
@@ -138,3 +138,19 @@ So: **the graph owns the trunks, and the survey owns everything between them.** 
 1. Whether neighbouring surveys agree once they share trunks and hills. Item 4a's first test.
 2. The demo's real frame cost on an M4. Frame rates have been read since (section 2). They do not affect the verdict: its gaps are missing detail and missing worlds, not speed.
 3. How many tiles the tighter culling saves. My earlier count for a similar split was 624 in view against 2,145 all round (note 02).
+
+## 5. Seen running
+
+![Your demo at its home valley and on forest land elsewhere, with our prototype below, from the whole planet to the ground](../captures/demo-grid.jpg)
+
+Headless Chrome on this M4 at 1440 x 900, 18 December, with the Mac busy, using the demo's own camera controls [ran].
+
+**What looks good.** The whole planet has real weather: cloud bands, swirls and a soft blue rim. Low orbit over the valley shows streaks of cloud over blue sea. The home valley is lovely from 300 m and on foot: snow peaks, a river gorge, dense mixed forest and a flower meadow. The demo's own named views of the meadow, the canopy and the coast look just as finished.
+
+**From 3 to 10 km the valley stands like an island.** At 10 km it is a white patch in smooth blue-green land with nothing else on it. At 3 km its snowy ridge rises out of flat haze, with forest only close below. At 30 km there is nothing but smooth colour. This is the 6 km limit from section 2, seen from the air.
+
+**Forest land elsewhere.** The first spot chosen fell on the demo's ice cap, so it was redone on land the demo's own forest rule calls wooded: about 5° south of the equator, 290 m up, with ground about 1 km higher within 14 km. That spot lies on the globe's night side in the demo's lighting. The sky below 30 km and the trees are lit as by day, but the ground is near black from orbit to the ground, so these pictures cannot show its colour. They do show its shape. At 300 m, separate trees spread evenly up to one smooth hill, with no smaller relief in the land. At 3 km, a few pale specks on blank ground. On foot, trees and boulders on a flat black floor.
+
+The bottom row is our prototype at the same heights: bare, but with relief at every height.
+
+**The verdict in section 4 stands.** The pictures show one finished valley on an otherwise smooth globe. One correction: trees and boulders do reach land far from the valley, so section 3 now calls that land smooth rather than empty.

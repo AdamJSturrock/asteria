@@ -1200,7 +1200,9 @@
 
 			// ---------------------------------------------------------------- mesh and shading
 
-			const GRID = [ 8, 16, 32, 64 ].find( n => n === Number( query.get( 'grid' ) ) ) || 32, grid = new THREE.BufferGeometry();
+			// 16 cells a tile edge looked the same as 32 in every capture and costs a third to a half
+			// of the terrain time. ?grid=32 brings back the fine mesh.
+			const GRID = [ 8, 16, 32, 64 ].find( n => n === Number( query.get( 'grid' ) ) ) || 16, grid = new THREE.BufferGeometry();
 			{
 
 				const n = GRID + 3, p = new Float32Array( n * n * 3 ), index = [];

@@ -8226,7 +8226,7 @@
 
 			// Ice and rock beside the camera, inside a ring or a belt. In flight they
 			// join the flight's own scene, among the ship and the planet.
-			const ringPoint = new THREE.Vector3(), flightTurn = new THREE.Quaternion(), noOrigin = new THREE.Vector3();
+			const flightTurn = new THREE.Quaternion(), noOrigin = new THREE.Vector3();
 			function nearDebris( eye, hiddenBody, dt ) {
 
 				let source = null, dense = null, occluders = null, shade = 1;

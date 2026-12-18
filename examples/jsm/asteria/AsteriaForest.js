@@ -30,7 +30,7 @@ export function forestMode() {
 
 }
 
-export function createForest( { scene, camera, planet, radius, seed, terrain, kinds, shares } ) {
+export function createForest( { scene, camera, planet, radius, seed, terrain, sun, kinds, shares } ) {
 
 	const mode = forestMode();
 	if ( mode === 'tint' || ! camera || ! terrain?.rings ) return null;
@@ -194,11 +194,12 @@ export function createForest( { scene, camera, planet, radius, seed, terrain, ki
 		const crown = { lo: leaves.min, hi: leaves.max };
 		const colours = crownColours( proxy, crown );
 		const card = { geometry, map, alphaTest: 0.32, side: THREE.DoubleSide, shadow: true };
+		const cast = { geometry: shadowOf( crown, colours ), cast: true };
 		field.setLadder( kind, { height, levels: [
 			parts.map( ( { geometry: g, map: m, leaf } ) => ( { geometry: g, map: m, alphaTest: leaf ? 0.31 : 0, side: leaf ? THREE.DoubleSide : THREE.FrontSide } ) ),
-			[ card ], [ card ],
-			[ { geometry: hull( crown, colours, height, 1 ) } ],
-			[ { geometry: hull( crown, colours, height, 0 ) } ]
+			[ card, cast ], [ card, cast ],
+			[ { geometry: hull( crown, colours, height, 1 ) }, cast ],
+			[ { geometry: hull( crown, colours, height, 0 ) }, cast ]
 		] } );
 		heights[ kind ] = height;
 		const known = heights.filter( Boolean );
@@ -229,6 +230,18 @@ export function createForest( { scene, camera, planet, radius, seed, terrain, ki
 	}
 
 	const eye = new THREE.Vector3();
+	let key = null, sky = null;
+	/** The share of light left in a shadow: the open sky's, against the sun's and the sky's. */
+	function shadeOf() {
+
+		key ??= scene.children.find( ( o ) => o.isDirectionalLight && o.castShadow );
+		sky ??= scene.children.find( ( o ) => o.isHemisphereLight );
+		if ( ! key || ! sky || ! sun ) return 1;
+		const direct = key.intensity * Math.max( 0, sun.y ), open = sky.intensity;
+		return open + direct > 0 ? open / ( open + direct ) : 1;
+
+	}
+
 	/** How far a tree can still be seen: before the haze closes in, the ground
 	 *  dissolves into the globe, or the widest merged crown sinks under a pixel. */
 	function reachFrom( renderer, above ) {
@@ -264,7 +277,8 @@ export function createForest( { scene, camera, planet, radius, seed, terrain, ki
 			observer, near, far,
 			// Trees sink away as the ground dissolves into the globe from orbit.
 			fade: THREE.MathUtils.smoothstep( cover, 0.35, 0.8 ),
-			slack: 2 ** - 22 / camera.near
+			slack: 2 ** - 22 / camera.near,
+			sun, shade: shadeOf(), fog: scene.fog?.isFogExp2 ? scene.fog.density : 0
 		} );
 		const { x: x0, z: z0 } = field.group.position;
 		view.value.x = eye.x - x0;
@@ -302,11 +316,12 @@ export function createForest( { scene, camera, planet, radius, seed, terrain, ki
 		clearTimes: field.clearTimes,
 		counts: ( renderer ) => field.readCounts( renderer ),
 		/** Both searches must file the same trees. A wide reach would hold the
-		 *  GPU too long cell by cell, so the check searches the nearer 24 km. */
+		 *  GPU too long cell by cell, so the check searches the nearer 40 km. */
 		async check( renderer ) {
 
 			const before = field.uniforms.far.value;
-			field.place( renderer, { observer, near, far: Math.min( far, 24000 ), fade: field.uniforms.fade.value, slack: field.uniforms.slack.value } );
+			const reach = Math.min( far, 40000 );
+			field.place( renderer, { observer, near, far: reach, fade: field.uniforms.fade.value, slack: field.uniforms.slack.value } );
 			const result = await field.check( renderer );
 			field.place( renderer, { observer, near, far: before, fade: field.uniforms.fade.value, slack: field.uniforms.slack.value } );
 			return result;
@@ -356,6 +371,20 @@ function crownColours( proxy, crown ) {
 
 }
 
+/** The square a tree's shadow is drawn from: its corners hold the crown's
+ *  radius, as wide as the leaves fill, and the height of its middle. */
+function shadowOf( crown, colours ) {
+
+	const scale = Math.sqrt( THREE.MathUtils.clamp( colours.fill / ( Math.PI / 4 ), 0.3, 1 ) );
+	const r = ( crown.hi.x - crown.lo.x + crown.hi.z - crown.lo.z ) / 4 * scale;
+	const y = ( Math.max( 0, crown.lo.y ) + crown.hi.y ) / 2;
+	const geometry = new THREE.BufferGeometry();
+	geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( [ - r, y, - r, r, y, - r, r, y, r, - r, y, r ], 3 ) );
+	geometry.setIndex( new THREE.BufferAttribute( new Uint32Array( [ 0, 2, 1, 0, 3, 2 ] ), 1 ) );
+	return geometry;
+
+}
+
 /** A crown's stand-in: detail 1 is a trunk and a rounded crown, detail 0 a
  *  low dome. Both fill as much of the outline as the leaves do. */
 function hull( crown, colours, height, detail ) {
@@ -376,7 +405,8 @@ function hull( crown, colours, height, detail ) {
 	const scale = Math.sqrt( THREE.MathUtils.clamp( colours.fill / ( Math.PI / 4 ), 0.3, 1 ) );
 	const rx = ( crown.hi.x - crown.lo.x ) / 2 * scale, rz = ( crown.hi.z - crown.lo.z ) / 2 * scale;
 	const ry = ( y1 - y0 ) / 2 * Math.sqrt( scale ), cy = ( y0 + y1 ) / 2;
-	const shade = ( up ) => colours.side.map( ( v, c ) => THREE.MathUtils.lerp( v * 0.8, colours.top[ c ], THREE.MathUtils.clamp( up * 0.5 + 0.5, 0, 1 ) ) );
+	// Leaves shade one another: darker low in the crown than at its top.
+	const shade = ( up ) => colours.side.map( ( v, c ) => THREE.MathUtils.lerp( v * 0.45, colours.top[ c ] * 0.85, THREE.MathUtils.clamp( up * 0.5 + 0.5, 0, 1 ) ) );
 	if ( detail === 1 ) {
 
 		// Three-sided trunk from the root to the crown.

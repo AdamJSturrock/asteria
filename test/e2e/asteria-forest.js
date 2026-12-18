@@ -92,6 +92,16 @@ try {
 
 		}
 
+		// Clear skies, so the views show the ground.
+		for ( let i = 0; i < 3; i ++ ) {
+
+			const label = await page.evaluate( () => document.getElementById( 'flight-weather' )?.textContent ?? '' );
+			if ( /Clear/.test( label ) ) break;
+			await page.evaluate( () => document.getElementById( 'flight-weather' )?.click() );
+			await page.evaluate( () => window.go( 2, 0.05 ) );
+
+		}
+
 		// Rivers and the planet's trees arrive over the first seconds of flight.
 		const ready = await page.evaluate( async () => {
 

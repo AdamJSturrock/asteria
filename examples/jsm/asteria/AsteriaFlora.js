@@ -146,7 +146,7 @@ function meadow( flowers, foliage ) {
 // Cache only CPU data across landings. Each world owns its GPU resources.
 const projections = [];
 
-export function createFlora( { scene, planet, radius, seed, terrain, camera } ) {
+export function createFlora( { scene, planet, radius, seed, terrain, camera, sun } ) {
 
 	if ( planet.surface !== 'earth' && planet.surface !== 'ocean' ) return { update() {}, dispose() {} };
 
@@ -262,7 +262,7 @@ export function createFlora( { scene, planet, radius, seed, terrain, camera } ) 
 	// their climate while the ship is still on its way down.
 	const own = planet.foliage ? plantsOf( planet ).trees : null;
 	// The same woods from the canopy's edge to the horizon (AsteriaForest.js).
-	const forest = createForest( { scene, camera, planet, radius, seed, terrain, kinds: own ? own.length : 4, shares: own ? [ 0.4, 0.66, 0.84, 0.93, 1 ] : null } );
+	const forest = createForest( { scene, camera, planet, radius, seed, terrain, sun, kinds: own ? own.length : 4, shares: own ? [ 0.4, 0.66, 0.84, 0.93, 1 ] : null } );
 	const queue = [];
 	let disposed = false;
 	if ( own ) {

@@ -27,7 +27,7 @@ import * as THREE from 'three/webgpu';
 import {
 	Fn, If, Loop, uniform, uniformArray, storage, instancedArray, instanceIndex, workgroupId, localId,
 	atomicAdd, atomicStore, atomicLoad, uint, int, float, vec2, vec3, vec4, uvec2, ivec2, attribute, texture, uv,
-	positionGeometry, normalGeometry, varyingProperty, select, mix, max, min, ceil, clamp, log2,
+	positionGeometry, normalGeometry, varyingProperty, select, mix, max, min, ceil, clamp, log2, abs, sign, exp,
 	sin, cos, dot, distance, normalize, smoothstep, floor, sqrt, transformNormalToView
 } from 'three/tsl';
 
@@ -38,8 +38,10 @@ export const STRAY = 0.83;
 /** Trees along a block's side. */
 export const BLOCK = 16;
 export const LEVELS = 5;
-/** Projected tree height, in pixels, at which each finer level takes over. */
-export const LEVEL_PX = [ 300, 110, 34, 11 ];
+/** Projected tree height, in pixels, at which each finer level takes over.
+ *  The canopy's crown pictures last down to 8 px, so the hand-over from the
+ *  canopy is picture to identical picture. */
+export const LEVEL_PX = [ 300, 110, 8, 4 ];
 /** Below this height on screen, trees merge 2^level a side. */
 export const MERGE_PX = 2.6;
 /** On-screen size, in pixels, over which far trees sink into the ground's colour. */
@@ -97,7 +99,8 @@ export function createForestField( {
 		origin: uniform( new THREE.Vector2(), 'ivec2' ),
 		shift: uniform( new THREE.Vector2(), 'ivec2' ),
 		// The blocks searched this frame: corner and side, in blocks.
-		sub: uniform( new THREE.Vector3(), 'uvec3' ),
+		sub: uniform( new THREE.Vector2(), 'uvec2' ),
+		wide: uniform( 1, 'uint' ),
 		groupsX: uniform( 1, 'uint' ),
 		eye: uniform( new THREE.Vector3() ),
 		observer: uniform( new THREE.Vector3() ),
@@ -113,7 +116,11 @@ export function createForestField( {
 		heights: uniformArray( Array.from( { length: kinds }, () => 0 ), 'float' ),
 		// Depth bought back per metre squared of distance, so a far tree is not
 		// lost in the depth buffer's coarse steps against the ground under it.
-		slack: uniform( 0 )
+		slack: uniform( 0 ),
+		// Towards the sun; the share of light left in shade; the haze.
+		sun: uniform( new THREE.Vector3( 0, 1, 0 ) ),
+		shade: uniform( 0.4 ),
+		fog: uniform( 0 )
 	};
 
 	// ------------------------------------------------------------ the formulas
@@ -258,9 +265,9 @@ export function createForestField( {
 	const blocksPass = Fn( () => {
 
 		const i = workgroupId.y.mul( u.groupsX ).add( workgroupId.x ).mul( uint( 64 ) ).add( localId.x ).toVar();
-		If( i.lessThan( u.sub.z.mul( u.sub.z ) ), () => {
+		If( i.lessThan( u.wide.mul( u.wide ) ), () => {
 
-			const block = uvec2( i.mod( u.sub.z ), i.div( u.sub.z ) ).add( u.sub.xy ).toVar();
+			const block = uvec2( i.mod( u.wide ), i.div( u.wide ) ).add( u.sub ).toVar();
 			const corner = fromCamera( block.mul( uint( BLOCK ) ) ).toVar();
 			const c = corner.add( ( BLOCK - 1 ) * SPACING * 0.5 ).toVar();
 			// The ground's span under the block, from its middle and corners.
@@ -360,10 +367,10 @@ export function createForestField( {
 	const everyPass = Fn( () => {
 
 		const i = workgroupId.y.mul( u.groupsX ).add( workgroupId.x ).mul( uint( 64 ) ).add( localId.x ).toVar();
-		const wide = u.sub.z.mul( uint( BLOCK ) ).toVar();
+		const wide = u.wide.mul( uint( BLOCK ) ).toVar();
 		If( i.lessThan( wide.mul( wide ) ), () => {
 
-			const cell = uvec2( i.mod( wide ), i.div( wide ) ).add( u.sub.xy.mul( uint( BLOCK ) ) ).toVar();
+			const cell = uvec2( i.mod( wide ), i.div( wide ) ).add( u.sub.mul( uint( BLOCK ) ) ).toVar();
 			const block = cell.div( uint( BLOCK ) );
 			const c = fromCamera( block.mul( uint( BLOCK ) ) ).add( ( BLOCK - 1 ) * SPACING * 0.5 ).toVar();
 			const level = levelOf( distance( vec3( c.x, groundAt( c ).add( 5 ), c.y ), u.eye ) ).toVar();
@@ -421,8 +428,32 @@ export function createForestField( {
 
 	}
 
+	/** Same place on screen, a little nearer the eye. */
+	const nearer = ( world ) => {
+
+		const ray = world.sub( u.eye ).toVar();
+		const far = ray.length().toVar();
+		const pull = min( far.mul( 0.02 ), far.mul( far ).mul( u.slack ) );
+		return u.eye.add( ray.mul( far.sub( pull ).div( far.max( 1e-3 ) ) ) );
+
+	};
+
+	/** The tree a draw's instance stands for. */
+	const drawn = ( base ) => {
+
+		const raw = idsRead.element( base.add( instanceIndex ) ).toVar();
+		const level = raw.shiftRight( uint( LEVEL_SHIFT ) ).toVar();
+		const id = raw.bitAnd( uint( 2 ** LEVEL_SHIFT - 1 ) ).toVar();
+		const cell = uvec2( id.mod( uint( N ) ), id.div( uint( N ) ) ).toVar();
+		const side = float( uint( 1 ).shiftLeft( level ) ).toVar();
+		const tree = treeOf( cell, side );
+		return { tree, side, view: showing( tree, side ), root: vec3( tree.at.x, tree.ground, tree.at.y ) };
+
+	};
+
 	function createMaterial( list, l, part ) {
 
+		if ( part.cast ) return castMaterial( list, l );
 		const material = new THREE.MeshLambertNodeMaterial( { side: part.side ?? THREE.FrontSide, alphaTest: part.alphaTest ?? 0 } );
 		const base = uniform( bases[ list ], 'uint' );
 		const vTint = varyingProperty( 'vec3', 'vForestTint' );
@@ -431,13 +462,7 @@ export function createForestField( {
 		const vNormal = varyingProperty( 'vec3', 'vForestNormal' );
 		material.positionNode = Fn( () => {
 
-			const raw = idsRead.element( base.add( instanceIndex ) ).toVar();
-			const level = raw.shiftRight( uint( LEVEL_SHIFT ) ).toVar();
-			const id = raw.bitAnd( uint( 2 ** LEVEL_SHIFT - 1 ) ).toVar();
-			const cell = uvec2( id.mod( uint( N ) ), id.div( uint( N ) ) ).toVar();
-			const side = float( uint( 1 ).shiftLeft( level ) ).toVar();
-			const tree = treeOf( cell, side );
-			const view = showing( tree, side );
+			const { tree, side, view, root } = drawn( base );
 			const ct = cos( tree.turn ).toVar(), st = sin( tree.turn ).toVar();
 			const p = positionGeometry.mul( vec3( side, 1, side ) ).mul( tree.size ).toVar();
 			const turned = vec3( p.x.mul( ct ).add( p.z.mul( st ) ), p.y, p.z.mul( ct ).sub( p.x.mul( st ) ) );
@@ -445,18 +470,13 @@ export function createForestField( {
 			const normal = vec3( n.x.mul( ct ).add( n.z.mul( st ) ), n.y, n.z.mul( ct ).sub( n.x.mul( st ) ) );
 			// A tree sinks into a point below its root, so it never shows
 			// through the slope it stands on.
-			const root = vec3( tree.at.x, tree.ground, tree.at.y );
 			const anchor = root.sub( vec3( 0, 2, 0 ) );
 			const world = anchor.add( root.add( turned ).sub( anchor ).mul( view.sink ) ).toVar();
 			vTint.assign( tree.tint );
 			vGround.assign( tintAt( tree.at ) );
 			vSink.assign( view.sink );
 			vNormal.assign( mix( vec3( 0, 1, 0 ), normalize( normal ), view.sink ) );
-			// Same place on screen, a little nearer the eye.
-			const ray = world.sub( u.eye ).toVar();
-			const far = ray.length().toVar();
-			const pull = min( far.mul( 0.02 ), far.mul( far ).mul( u.slack ) );
-			return u.eye.add( ray.mul( far.sub( pull ).div( far.max( 1e-3 ) ) ) );
+			return nearer( world );
 
 		} )();
 
@@ -465,6 +485,46 @@ export function createForestField( {
 		material.colorNode = vec4( mix( vGround, albedo.rgb.mul( shade ).mul( vTint ), vSink ), albedo.a );
 		material.normalNode = transformNormalToView( vNormal ).normalize();
 		material.name = 'Distant forest level ' + l;
+		return material;
+
+	}
+
+	/** A tree's shadow on the ground, where the shadow maps no longer reach.
+	 *  Its part is a square whose corners hold the crown's radius and the
+	 *  height of its middle. It darkens whatever ground lies under it, by the
+	 *  share of light the sun gives there. */
+	function castMaterial( list, l ) {
+
+		const material = new THREE.MeshBasicNodeMaterial( {
+			transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.MultiplyBlending, premultipliedAlpha: true
+		} );
+		material.fog = false;
+		material.toneMapped = false;
+		const base = uniform( bases[ list ], 'uint' );
+		const vShade = varyingProperty( 'float', 'vForestShade' );
+		material.positionNode = Fn( () => {
+
+			const { tree, side, view, root } = drawn( base );
+			const corner = positionGeometry;
+			const up = max( u.sun.y, 0.16 ).toVar();
+			const away = normalize( vec2( u.sun.x, u.sun.z ).negate().add( vec2( 1e-4, 0 ) ) ).toVar();
+			const across = vec2( away.y.negate(), away.x );
+			const height = corner.y.mul( tree.size ).toVar();
+			const along = min( height.mul( sqrt( up.mul( up ).oneMinus() ) ).div( up ), height.mul( 3 ) );
+			const radius = abs( corner.x ).mul( tree.size ).mul( side ).toVar();
+			const flat = tree.at.add( away.mul( along.add( sign( corner.x ).mul( radius ).mul( min( up.reciprocal(), 3 ) ) ) ) )
+				.add( across.mul( sign( corner.z ).mul( radius ) ) ).toVar();
+			const spot = vec3( flat.x, groundAt( flat ).add( 0.3 ), flat.y );
+			const world = root.add( spot.sub( root ).mul( view.sink ) ).toVar();
+			const d = distance( world, u.eye );
+			const strength = u.shade.oneMinus().mul( view.sink ).mul( smoothstep( 600, 760, d ) ).mul( smoothstep( 0.02, 0.1, u.sun.y ) );
+			const clear = exp( u.fog.mul( d ).mul( u.fog.mul( d ) ).negate() );
+			vShade.assign( strength.mul( clear ).oneMinus() );
+			return nearer( world );
+
+		} )();
+		material.colorNode = vec4( vec3( vShade ), 1 );
+		material.name = 'Distant forest shadow ' + l;
 		return material;
 
 	}
@@ -491,7 +551,7 @@ export function createForestField( {
 	 *  woods measure their reach from. near: [start, end] of the hand-over,
 	 *  or null when the near woods are hidden. far: the furthest tree. fade:
 	 *  1 to draw trees, 0 to sink them all. */
-	function place( renderer, { observer, near, far, fade, slack } ) {
+	function place( renderer, { observer, near, far, fade, slack, sun = null, shade = null, fog = null } ) {
 
 		camera.updateMatrixWorld();
 		eye.setFromMatrixPosition( camera.matrixWorld );
@@ -512,6 +572,9 @@ export function createForestField( {
 		u.far.value = Math.min( far, reach );
 		u.fade.value = fade;
 		u.slack.value = slack;
+		if ( sun ) u.sun.value.copy( sun );
+		if ( shade !== null ) u.shade.value = shade;
+		if ( fog !== null ) u.fog.value = fog;
 		renderer.getDrawingBufferSize( size );
 		u.focal.value = size.y / ( 2 * Math.tan( THREE.MathUtils.degToRad( camera.fov / 2 ) ) );
 		// The four sides of the view, and the plane behind the eye.
@@ -527,7 +590,8 @@ export function createForestField( {
 		const want = Math.min( W, 2 * Math.ceil( u.far.value / ( BLOCK * SPACING ) ) + 2 );
 		const sx = THREE.MathUtils.clamp( Math.floor( ( cx - ox ) / BLOCK ) - want / 2, 0, W - want );
 		const sz = THREE.MathUtils.clamp( Math.floor( ( cz - oz ) / BLOCK ) - want / 2, 0, W - want );
-		u.sub.value.set( sx, sz, want );
+		u.sub.value.set( sx, sz );
+		u.wide.value = want;
 		if ( want !== searched ) {
 
 			searched = want;

@@ -159,3 +159,28 @@ export function weather( survey, x, y, ground, limit ) {
 	return h;
 
 }
+
+/**
+ * How much snow and frost a place gathers, from -1 where the wind strips it
+ * to 1 where it piles up. Snow blows off the windward side and settles in the
+ * lee, fills hollows and gullies, and leaves ribs and crests bare. Read from
+ * the survey's 80 m cells, so the same place drifts the same at any distance.
+ */
+export function drift( survey, x, y ) {
+
+	const { n, spacing, surface, blend, wind, rivers } = survey;
+	const worn = sampleGrid( blend, n, x, y );
+	if ( worn <= 0 ) return 0;
+	const at = ( dx, dy ) => sampleGrid( surface, n, x + dx, y + dy );
+	const middle = at( 0, 0 );
+	const gx = ( at( 1, 0 ) - at( - 1, 0 ) ) / 2, gy = ( at( 0, 1 ) - at( 0, - 1 ) ) / 2;
+	// Ground lower than the ring around it is a hollow; higher is a rib.
+	const around = ( at( 2, 0 ) + at( - 2, 0 ) + at( 0, 2 ) + at( 0, - 2 ) ) / 4 - middle;
+	const hollow = smooth( around, 0.5, 9 ) - smooth( - around, 0.5, 9 );
+	// Rise over run along the wind: ground climbing into it faces it.
+	const along = wind ? ( gx * wind[ 0 ] + gy * wind[ 1 ] ) / spacing : 0;
+	const lee = smooth( - along, 0.02, 0.3 ) - smooth( along, 0.02, 0.3 );
+	const gully = rivers.count ? 1 - smooth( sampleGrid( rivers.near, n, x, y ), 15, 140 ) : 0;
+	return worn * Math.max( - 1, Math.min( 1, 0.55 * lee + 0.45 * hollow + 0.3 * gully ) );
+
+}

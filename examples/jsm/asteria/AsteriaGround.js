@@ -10,6 +10,7 @@ import {
 	transformNormalToView, uniformArray, vec2, vec3
 } from 'three/tsl';
 import { MIDDLE, TILE, bakeGround } from './AsteriaGroundBake.js';
+import { frost } from './AsteriaWeathering.js';
 
 // Every scale is TILE times a power of two, and every turn is a 3-4-5
 // triangle. Coordinates may then drop this many metres without a seam.
@@ -73,15 +74,17 @@ export function layersOf( planet ) {
 		null
 	] };
 
-	// Bare worlds take every shade from the rock they are made of.
+	// Bare worlds take every shade from the rock they are made of. A cold one
+	// with air enough to carry it has frost on its summits.
 	const dark = own.clone().multiplyScalar( 0.62 );
+	const rime = ( planet.temperature ?? 300 ) < 255 && ( planet.air?.pressure ?? 0 ) > 1e-4 ? layer( 'snow', shade( 0xeef1f3 ), 0 ) : null;
 	if ( surface === 'desert' || surface === 'cloud' ) return { gain, rock: 0.12, scree: 0.07, list: [
 		layer( 'pavement', own, 0.9 ),
 		layer( 'clay', blend( own, shade( 0xffe2b8 ), 0.12 ), 0.75 ),
 		layer( 'rock', dark, 0.45 ),
 		layer( 'gravel', own.clone().multiplyScalar( 0.74 ), 0.55 ),
 		layer( 'sand', blend( own, shade( 0xffdfa3 ), 0.22 ), 0.6 ),
-		null
+		rime
 	] };
 
 	// Soot and graphite keep their own grey, and shine a little where they lie.
@@ -91,7 +94,7 @@ export function layersOf( planet ) {
 		layer( 'pavement', own.clone().multiplyScalar( 0.84 ), 0.75 * trust ),
 		layer( 'rock', dark, 0.5 * trust ),
 		layer( 'gravel', own.clone().multiplyScalar( 0.78 ), 0.6 * trust ),
-		null, null
+		null, rime
 	] };
 
 }
@@ -281,7 +284,7 @@ export function createGround( { planet, radius, east, south } ) {
 			// Washed stone along the water, thinning out once it is under a pixel.
 			if ( bank ) broken.assign( broken.max( smoothstep( 1.2, 5, bank.add( grain.mul( 2.6 ) ) ).oneMinus().mul( float( 5 ).div( pixel.max( 5 ) ) ) ) );
 			const sand = list[ 4 ] ? smoothstep( 0.3, 0.7, cover.z.add( grain.mul( 0.45 ) ) ) : float( 0 );
-			const snow = list[ 5 ] ? smoothstep( 0.32, 0.6, cover.w.add( grain.mul( 0.5 ) ) ).mul( smoothstep( 0.2, 0.34, lean ).oneMinus() ) : float( 0 );
+			const snow = list[ 5 ] ? frost( { cover: cover.w, grain, close, lean, place, normal: n, east: a, south: b, pixel } ) : float( 0 );
 
 			// Each cover lies over the ones before it. The shares add up to one.
 			let rest = float( 1 );

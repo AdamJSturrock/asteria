@@ -10,7 +10,7 @@
 // the same whichever way the ship arrives.
 
 import { WET, carve, finish, surveyDrainage } from './AsteriaDrainage.js';
-import { weather } from './AsteriaWear.js';
+import { drift, weather } from './AsteriaWear.js';
 
 // One survey keeps 512 cells of 80 m. Centres are 256 cells apart, so the
 // coarser grids below line up between neighbours too.
@@ -574,12 +574,19 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 	}
 
 	// The worn height of a place, blended between its owners. X and Z are in
-	// the flight's frame. water receives the nearest river of the main owner.
+	// the flight's frame. water receives the nearest river of the main owner,
+	// and in drift how much snow the place gathers (AsteriaWear.js).
 	// limit is the shortest wavelength the caller can show.
 	const band = BORDER / STRIDE, dry = wear !== WET;
 	function shape( x, z, h, water = null, limit = 0 ) {
 
-		if ( water ) water.edge = water.valley = Infinity;
+		if ( water ) {
+
+			water.edge = water.valley = Infinity;
+			water.drift = 0;
+
+		}
+
 		const count = locate( x, z );
 		let sum = 0, total = 0, best = 0;
 		for ( let f = 0; f < count; f ++ ) {
@@ -601,7 +608,9 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 				const worn = carve( entry.survey, cx, cy, h, main ? water : null );
 				sum += w * ( dry ? weather( entry.survey, cx, cy, worn, limit ) : worn );
 				total += w;
-				if ( main ) best = w;
+				if ( ! main ) continue;
+				best = w;
+				water.drift = drift( entry.survey, cx, cy );
 
 			}
 

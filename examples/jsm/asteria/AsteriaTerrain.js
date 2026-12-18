@@ -267,7 +267,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// Every caller reads the worn height: mesh, hull, plants and walker.
 	const wear = wearOf( planet );
 	const basin = wear ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, wear.limit ), margin: landingMargin, wear } ) : null;
-	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity };
+	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity, drift: 0 };
 	let revision = 0, refresh = 0, woods = false;
 
 	function elevation( x, z, limit = 0 ) {
@@ -523,6 +523,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// spare arrays receive the shifted copy, then trade places with the ring's.
 	const spare = { samples: new Float32Array( count * SAMPLE ), projected: new Float32Array( count * 2 ), known: new Uint8Array( count ) };
 	const traits = new Float32Array( count * 4 );
+	// How much snow each sample gathers, from -1 to 1 (AsteriaWear.js).
+	const drifts = new Float32Array( count );
 
 	function createLevel() {
 
@@ -621,6 +623,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 						traits[ k * 4 + 2 ] = relief ? relief.traits.melt : 0;
 						// Past the banks, the distance to the river's middle.
 						traits[ k * 4 + 3 ] = Number.isFinite( river.edge ) ? river.edge : river.valley;
+						drifts[ k ] = river.drift;
 						if ( natural ) {
 
 							// mappedElevation has already located this point on the globe.
@@ -735,7 +738,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 				bedrock = 0.11 * smooth( h, trees, line );
 				broken = 0.62 * smooth( h + 180 * broad, trees - 200, trees + 500 );
-				snow = smooth( h + m * 120 + broad * 160, line - 250, line + 350 );
+				// The wind lowers the snow line in the lee and in hollows, and
+				// lifts it on the crests it scours.
+				snow = smooth( h + m * 120 + broad * 160 + 300 * drifts[ t / 4 ], line - 250, line + 350 );
 				// Woods keep more of their own colour than open country. In a dry
 				// belt the map's dust covers nearly all of it.
 				const dry = dryness( x, z ), dust = 0.3 * dry;
@@ -777,6 +782,22 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			broken = 0.3 * rough + 0.3 * smooth( broad, 0.3, 1.1 );
 			bedrock = 0.03 * rough;
 			patches = lava ? 0.5 : icy ? 0.5 - 0.16 * rough : 0.4 + 0.1 * smooth( - broad, 0, 1 );
+			const wind = drifts[ t / 4 ];
+			if ( icy ) {
+
+				// Snow drifts into the lee. The windward side is scoured to blue
+				// ice, and to bare rock where it is steep.
+				patches += 0.4 * Math.max( 0, - wind ) - 0.3 * Math.max( 0, wind );
+				bedrock += 0.3 * Math.max( 0, - wind ) * smooth( slope, 0.05, 0.25 );
+
+			} else if ( layers[ 5 ] ) {
+
+				// Frost on a cold dry world: on its summits and towards its poles,
+				// thickest in the lee and in hollows.
+				const { snow: line } = climateLines( x, z );
+				snow = smooth( h + broad * 140 + 420 * wind, line - 300, line + 450 );
+
+			}
 			if ( lava ) {
 
 				// The map from orbit glows here. Its crust is dark underfoot.

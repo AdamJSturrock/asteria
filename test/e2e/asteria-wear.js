@@ -1,7 +1,7 @@
 // CPU checks for erosion on dry worlds. Run with node test/e2e/asteria-wear.js.
 import assert from 'node:assert/strict';
 import { WET, carve, finish, surveyDrainage } from '../../examples/jsm/asteria/AsteriaDrainage.js';
-import { REPOSE, wearOf, weather } from '../../examples/jsm/asteria/AsteriaWear.js';
+import { REPOSE, drift, wearOf, weather } from '../../examples/jsm/asteria/AsteriaWear.js';
 
 // Wet worlds wear exactly as they did. Lava worlds are not surveyed at all.
 assert.equal( wearOf( { surface: 'earth' } ), WET );
@@ -117,4 +117,34 @@ assert( deepest > 2, 'No gullies were cut' );
 assert( Math.abs( total / count ) < 0.6, 'The finest wear moves the ground ' + ( total / count ).toFixed( 2 ) + ' m on average' );
 assert( coarse < 1e-9, 'Coarse rings draw detail they cannot show' );
 
-console.log( 'Asteria wear: dry valleys ' + cut.toFixed( 0 ) + ' m deep with ' + laid.toFixed( 0 ) + ' m of fans, airless ground only slumps, and gullies average out.' );
+// Snow blows off the windward side of a ridge and settles in its lee. A
+// ridge runs north to south across the square, and the wind blows east.
+const ridge = ( x, y ) => 600 + 260 * Math.exp( - ( ( ( x - 80 ) / 9 ) ** 2 ) ) - 200 * Math.exp( - ( ( ( x - 115 ) / 7 ) ** 2 ) - ( ( ( y - 80 ) / 7 ) ** 2 ) );
+const hill = finish( surveyDrainage( { heights: Float32Array.from( { length: n * n }, ( _, i ) => ridge( i % n, Math.floor( i / n ) ) ), n, spacing, seed: 5, wear: moon } ) );
+hill.wind = [ 1, 0 ];
+const windward = drift( hill, 72, 60 ), lee = drift( hill, 88, 60 ), hollow = drift( hill, 115, 80 ), crest = drift( hill, 80, 100 );
+assert( windward < - 0.2 && lee > 0.2, 'Snow should leave the windward side for the lee: ' + windward.toFixed( 2 ) + ', ' + lee.toFixed( 2 ) );
+assert( hollow > 0.2 && crest < hollow, 'Snow should gather in hollows and leave crests: ' + hollow.toFixed( 2 ) + ', ' + crest.toFixed( 2 ) );
+assert.equal( drift( hill, 0.5, 80 ), 0, 'Beyond the worn square nothing drifts' );
+
+// Seen from afar, the edge of the snow widens as its speckle fades, so a
+// distant pixel shows the share of snow that the near ground averages.
+const step = ( a, b, v ) => {
+
+	const t = Math.max( 0, Math.min( 1, ( v - a ) / ( b - a ) ) );
+	return t * t * ( 3 - 2 * t );
+
+};
+
+let worst = 0;
+for ( let cover = 0; cover <= 1; cover += 0.01 ) {
+
+	let near = 0;
+	for ( let g = - 0.5; g <= 0.5; g += 0.001 ) near += step( 0.32, 0.6, cover + 0.5 * g ) / 1001;
+	worst = Math.max( worst, Math.abs( near - step( 0.32 - 0.21, 0.6 + 0.21, cover ) ) );
+
+}
+
+assert( worst < 0.015, 'Far snow differs from the near average by ' + worst.toFixed( 3 ) );
+
+console.log( 'Asteria wear: dry valleys ' + cut.toFixed( 0 ) + ' m deep with ' + laid.toFixed( 0 ) + ' m of fans, airless ground only slumps, gullies average out, and snow drifts into the lee.' );

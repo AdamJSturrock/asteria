@@ -3,7 +3,7 @@
 //
 // Original implementation. Every band averages out to nothing, and each one
 // fades before a pixel spans it, so distant ground keeps its mean colour.
-import { attribute, float, fwidth, normalLocal, positionWorld, sin, smoothstep, vec3 } from 'three/tsl';
+import { attribute, cos, dot, float, floor, fract, fwidth, normalLocal, positionWorld, sin, smoothstep, vec2, vec3 } from 'three/tsl';
 
 /**
  * Bands of darker and paler rock by height above the sea, on steep ground.
@@ -32,5 +32,51 @@ export function applyStrata( material, radius, wear, seed ) {
 	// Darker beds run redder, as iron stains them.
 	const tone = vec3( 1 ).add( vec3( 1, 1.12, 1.3 ).mul( layers ).mul( steep ) );
 	material.colorNode = material.colorNode.mul( tone.max( float( 0.5 ) ) );
+
+}
+
+// Stripes down the fall line, from cells about size metres across, each with
+// its own phase. The four nearest cells blend, so the stripes follow every
+// pixel's own fall line without warping, and wander instead of running in
+// ranks. Averages to nothing. place is in metres, across a unit vector.
+function streaks( place, across, size ) {
+
+	const cell = floor( place.div( size ) ).toVar(), f = fract( place.div( size ) ).toVar();
+	const hash = ( c, k ) => fract( sin( dot( c, vec2( 127.1 + k, 311.7 - k ) ) ).mul( 43758.5453 ) );
+	let sum = float( 0 );
+	for ( let n = 0; n < 4; n ++ ) {
+
+		const c = cell.add( vec2( n & 1, n >> 1 ) );
+		const w = ( n & 1 ? f.x : f.x.oneMinus() ).mul( n >> 1 ? f.y : f.y.oneMinus() );
+		const offset = place.sub( c.add( vec2( hash( c, 0 ), hash( c, 9 ) ) ).mul( size ) );
+		sum = sum.add( cos( dot( offset, across ).div( size ).add( hash( c, 4 ) ).mul( 6.2832 ) ).mul( w ) );
+
+	}
+
+	return sum;
+
+}
+
+/**
+ * Share of snow or frost on a pixel. cover is the drifted cover the mesh
+ * carries, grain the material's own speckle, already faded by distance as
+ * close falls, and lean one minus the cosine of the slope. On slopes the
+ * frost runs in streaks down the fall line, filling the chutes and leaving
+ * the ribs between them bare. As each pattern fades with distance the edge
+ * widens by as much, so a distant pixel shows the mean of the pattern it
+ * stands for, not a hard line painted where its threshold falls.
+ *
+ * place is metres across the ground, normal the pixel's normal, east and
+ * south the ground axes laid flat, pixel the metres under one pixel.
+ */
+export function frost( { cover, grain, close, lean, place, normal, east, south, pixel } ) {
+
+	const fall = vec2( normal.dot( east ), normal.dot( south ) ).toVar();
+	const across = vec2( fall.y.negate(), fall.x ).div( fall.length().max( 1e-4 ) );
+	const slope = smoothstep( 0.04, 0.22, lean );
+	const fine = smoothstep( 1.5, 4, pixel ).oneMinus(), broad = smoothstep( 6, 16, pixel ).oneMinus();
+	const runs = streaks( place, across, 7 ).mul( fine.mul( 0.16 ) ).add( streaks( place, across, 29 ).mul( broad.mul( 0.2 ) ) ).mul( slope );
+	const spread = close.oneMinus().mul( 0.21 ).add( fine.oneMinus().mul( 0.08 ).add( broad.oneMinus().mul( 0.1 ) ).mul( slope ) );
+	return smoothstep( spread.negate().add( 0.32 ), spread.add( 0.6 ), cover.add( grain.mul( 0.5 ) ).add( runs ) ).mul( smoothstep( 0.2, 0.34, lean ).oneMinus() );
 
 }

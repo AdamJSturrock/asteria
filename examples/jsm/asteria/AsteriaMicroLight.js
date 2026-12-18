@@ -89,7 +89,7 @@ const RELIEF = {
 	// Hematite: overlapping tilted plates with small raised hexagonal platelets.
 	hematite: { steps: [ 0.05, 0.3, 0, 0 ], cells: [ 0.3, 0.32, 0.26, 1 ], metric: [ 0, 0, 1, 0 ], hills: [ 0.1, 0.3, 0, 1 ], plates: [ 0.55, 0.15, 0, 0 ], extra: [ 0, 0, 0.2, 0.4 ], shape: [ 0, 0.15, 0, 0 ] },
 	// Iron: grains with etched boundary grooves, slip steps and small oxide nodules.
-	iron: { steps: [ 0, 0.5, 0, 0 ], cells: [ 0, 0.6, 0.3, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.07, 0.3, 0, 1 ], plates: [ 0.12, 0.04, 0.3, 0.3 ], extra: [ 0, 0, 0, 0.3 ], shape: [ 1, 0.1, 0, 0 ] },
+	iron: { steps: [ 0, 0.5, 0, 0 ], cells: [ 0, 0.6, 0.3, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.07, 0.3, 0, 1 ], plates: [ 0.12, 0.04, 0.3, 0.1 ], extra: [ 0, 0, 0, 0.3 ], shape: [ 1, 0.1, 0, 0 ] },
 	// Graphite: flat sheets broken by wandering step edges, with soft wrinkles.
 	graphite: { steps: [ 0.2, 0.32, 0.4, 0 ], cells: [ 0, 0, 0, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.04, 0.3, 0.14, 1.4 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 2.6 ], shape: [ 0, 0.3, 0, 0 ] },
 	// Volcanic glass: smooth, with round vesicles and faint Wallner ripples.
@@ -3436,8 +3436,12 @@ function createNanoscaleLayer() {
 			const swell = mx_noise_float( vec3( q.mul( 0.07 ), seedZ.add( 9.0 ) ) ).mul( 2.0 );
 			const pits = cellRelief( q, float( 2.6 ), ce.x, vec2( 0.0, 0.0 ), float( 0.6 ) )
 				.add( cellRelief( q, float( 0.34 ), ce.y, vec2( 3.7, 1.9 ), float( 0.85 ) ) );
-			// Monolayer steps a few nanometres apart, which only the deepest electron view resolves.
-			const atomic = terraces( q, ex.z.add( st.z ).add( 0.4 ), float( 11.0 ), warp.mul( 2.5 ) ).mul( sh.y.div( 11.0 ) ).mul( octave( float( 0.18 ) ) );
+			// Monolayer steps a few nanometres apart. A step one atom high only shows once the view is
+			// below about 60 nm, and real steps wander and end, so they are warped finely and kept to patches.
+			const atomicWarp = mx_noise_float( vec3( q.mul( 2.2 ), seedZ.add( 21.0 ) ) );
+			const atomicPatch = smoothstep( - 0.05, 0.3, mx_noise_float( vec3( q.mul( 0.9 ), seedZ.add( 17.0 ) ) ) );
+			const atomic = terraces( q, ex.z.add( st.z ).add( 0.4 ), float( 6.0 ), atomicWarp.mul( 1.6 ) )
+				.mul( sh.y.div( 6.0 ) ).mul( atomicPatch ).mul( smoothstep( 3.0, 1.2, shared.view.x ) );
 			return steps.add( slip ).add( hill ).add( ripple ).add( swell ).add( pits ).add( atomic );
 
 		} );
@@ -4233,7 +4237,7 @@ function createNanoscaleLayer() {
 			if ( profile.isHalite || profile.isCalcite ) {
 
 				const scatter = [
-					{ count: 26, tile: 16.0, minR: 0.18, maxR: 0.5, clearR: 1.9, fine: 0 },
+					{ count: 22, tile: 16.0, minR: 0.14, maxR: 0.32, clearR: 1.9, fine: 0 },
 					{ count: 40, tile: 2.2, minR: 0.025, maxR: 0.07, clearR: 0.32, fine: 1 }
 				];
 				for ( const tier of scatter ) {
@@ -4254,7 +4258,7 @@ function createNanoscaleLayer() {
 						const r = tier.minR + rand() * ( tier.maxR - tier.minR ) * rand();
 						const aspect = profile.isHalite ? 0.85 + rand() * 0.3 : 0.55 + rand() * 0.25;
 						fPos[ idx * 4 ] = cx;
-						fPos[ idx * 4 + 1 ] = r * aspect * 0.92;
+						fPos[ idx * 4 + 1 ] = r * aspect * 0.8;
 						fPos[ idx * 4 + 2 ] = cz;
 						fPos[ idx * 4 + 3 ] = r;
 

@@ -589,7 +589,7 @@ function createEngine( renderer ) {
 				const seen = ringSeen( { p, radius: size.mul( 0.6 ), a: planes.element( 0 ), b: planes.element( 1 ), c: planes.element( 2 ), d: planes.element( 3 ), e: planes.element( 4 ), f: planes.element( 5 ) } );
 				// Blocks deep behind others in a dense ring are hidden anyway.
 				const hidden = depth.min( 6 ).mul( ringPath( { start: camY, end: camY.add( p.y ), span: d } ) );
-				If( grow.greaterThan( 0.01 ).and( seen.greaterThan( 0.5 ) ).and( hidden.lessThan( 3.8 ) ), () => {
+				If( grow.greaterThan( 0.01 ).and( seen.greaterThan( 0.5 ) ).and( hidden.lessThan( 3.3 ) ), () => {
 
 					const pixels = size.mul( grow ).mul( focal ).div( d.max( 0.01 ) );
 					const choice = ringLevel( { pixels } ).toVar();

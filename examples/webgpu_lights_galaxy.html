@@ -820,7 +820,7 @@
 			import { smallBodiesFor } from 'three/addons/asteria/AsteriaSmallBodies.js';
 			import { createSmallBodies } from 'three/addons/asteria/AsteriaBelts.js';
 			import { beltSource, createDebris, ringSource } from 'three/addons/asteria/AsteriaDebris.js';
-			import { MOTION_MODES, driftRandom, driftScale, flatSpeed, galacticVelocity, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
+			import { MOTION_MODES, discTurn, driftRandom, driftScale, flatSpeed, galacticAxes as galacticFrame, galacticVelocity, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
 			import { createTrails } from 'three/addons/asteria/AsteriaTrails.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
 			import { TODAY, END, ageToTrack, emissionAt, eventHorizonAt, expansionAt, fadingAt, hubbleRadiusAt, stellarFraction, trackToAge } from 'three/addons/asteria/AsteriaCosmos.js';
@@ -1522,7 +1522,9 @@
 
 			function galaxyProfile( id ) {
 
-				if ( ! regionId && id === 0 ) return { widthScale: 1, heightScale: 1, densityScale: 1, coreLight: 1, dustAmount: 1, clumps: 0.15, bulge: 1, warp: 1, name: 'Milky Way', type: 'Spiral', arms: 4, twist: 1, spread: 1, speed: 1, direction: 'ccw', core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
+				// Seen from its north pole the real Milky Way turns clockwise. Turning it
+				// clockwise from above makes +Y galactic north, as on real maps.
+				if ( ! regionId && id === 0 ) return { widthScale: 1, heightScale: 1, densityScale: 1, coreLight: 1, dustAmount: 1, clumps: 0.15, bulge: 1, warp: 1, name: 'Milky Way', type: 'Spiral', arms: 4, twist: 1, spread: 1, speed: 1, direction: 'cw', core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
 
 				const h = localHash( id );
 				const shape = localHash( id + 0x9e3779b9 );
@@ -1995,6 +1997,7 @@
 
 			( () => {
 
+				// Older links signed the speed, negative for clockwise.
 				const speed = Number( query.get( 'speed' ) );
 				if ( Number.isFinite( speed ) && speed < 0 ) {
 
@@ -2002,6 +2005,13 @@
 					if ( ! query.has( 'direction' ) ) query.set( 'direction', 'cw' );
 
 				}
+
+				// The Milky Way turned anticlockwise from above until it was flipped to
+				// match the real one. Links leave out settings at their defaults, so its
+				// edited designs now always carry a direction, and one without is older.
+				const milkyWay = () => ! regionId && currentGalaxy === 0;
+				const edited = () => profileKeys.some( key => query.has( key ) );
+				if ( milkyWay() && edited() && ! query.has( 'direction' ) ) query.set( 'direction', 'ccw' );
 
 				const panel = el( 'galaxy-settings' );
 				const defaults = { ...design };
@@ -2060,6 +2070,8 @@
 						else query.set( key, String( design[ key ] ).replace( /^#/, '' ) );
 
 					}
+
+					if ( milkyWay() && edited() ) query.set( 'direction', design.direction );
 
 					applyDesign();
 					if ( pick?.position ) pick.position = orbitPoint( pick.id, pick.time, pick.child, pick.leaf );
@@ -5467,7 +5479,7 @@
 
 			function orbitAngle( t, radius ) {
 
-				return handedness.value * ( 0.062 * t + 1.6 * t / ( Math.abs( t ) + 32 ) * ( 1 - radius / 108 ) );
+				return discTurn( t, radius, handedness.value );
 
 			}
 
@@ -7713,15 +7725,12 @@
 			}
 
 			// Galactic axes at a point in the disc: U toward the centre, V along the
-			// rotation and W = U × V, galactic north.
+			// rotation and W = U × V, galactic north. The Milky Way turns clockwise
+			// from above, so its north is +Y.
 			const discNormal = new THREE.Vector3( 0, 1, 0 );
 			function galacticAxes( point ) {
 
-				const u = new THREE.Vector3( - point.x, 0, - point.z );
-				if ( u.lengthSq() < 1e-12 ) u.set( 1, 0, 0 );
-				u.normalize();
-				const v = new THREE.Vector3( - u.z, 0, u.x ).multiplyScalar( handedness.value );
-				return [ u, v, new THREE.Vector3().crossVectors( u, v ) ];
+				return galacticFrame( point.x, point.z, handedness.value ).map( axis => new THREE.Vector3().fromArray( axis ) );
 
 			}
 

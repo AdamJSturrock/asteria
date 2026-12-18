@@ -76,7 +76,9 @@ export function frost( { cover, grain, close, lean, place, normal, east, south, 
 	const slope = smoothstep( 0.04, 0.22, lean );
 	const fine = smoothstep( 1.5, 4, pixel ).oneMinus(), broad = smoothstep( 6, 16, pixel ).oneMinus();
 	const runs = streaks( place, across, 7 ).mul( fine.mul( 0.16 ) ).add( streaks( place, across, 29 ).mul( broad.mul( 0.2 ) ) ).mul( slope );
-	const spread = close.oneMinus().mul( 0.21 ).add( fine.oneMinus().mul( 0.08 ).add( broad.oneMinus().mul( 0.1 ) ).mul( slope ) );
-	return smoothstep( spread.negate().add( 0.32 ), spread.add( 0.6 ), cover.add( grain.mul( 0.5 ) ).add( runs ) ).mul( smoothstep( 0.2, 0.34, lean ).oneMinus() );
+	// The material's speckle repeats every hundred metres, so it only breaks
+	// the edge a little. The cover itself already wanders with the planet.
+	const spread = close.oneMinus().mul( 0.046 ).add( fine.oneMinus().mul( 0.08 ).add( broad.oneMinus().mul( 0.1 ) ).mul( slope ) );
+	return smoothstep( spread.negate().add( 0.32 ), spread.add( 0.6 ), cover.add( grain.mul( 0.2 ) ).add( runs ) ).mul( smoothstep( 0.2, 0.34, lean ).oneMinus() );
 
 }

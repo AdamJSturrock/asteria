@@ -711,6 +711,16 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
+	// Metres added to a height before it meets the snow line, from noise fixed
+	// to the planet that never repeats. Only near the line, where it shows.
+	function scatter( x, z, step, h, low, high ) {
+
+		if ( h < low - 260 || h > high + 260 ) return 0;
+		const fade = Math.min( 1, 24 / step );
+		return 140 * fade * ( natural ? planetNoise( 97 ) + 0.55 * planetNoise( 31 ) : noise( x / 97 + 11, z / 97 ) + 0.55 * noise( x / 31, z / 31 + 7 ) );
+
+	}
+
 	// Regional colour and cover for one sample of the ground.
 	function paint( x, z, h, slope, step, t, out, at ) {
 
@@ -740,8 +750,10 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 				bedrock = 0.11 * smooth( h, trees, line );
 				broken = 0.62 * smooth( h + 180 * broad, trees - 200, trees + 500 );
 				// The wind lowers the snow line in the lee and in hollows, and
-				// lifts it on the crests it scours.
-				snow = smooth( h + m * 120 + broad * 160 + 300 * drifts[ t / 4 ], line - 250, line + 350 );
+				// lifts it on the crests it scours. Near the line, noise that
+				// never repeats breaks its edge into drifts and bare patches.
+				const lifted = h + m * 120 + broad * 160 + 300 * drifts[ t / 4 ];
+				snow = smooth( lifted + scatter( x, z, step, lifted, line - 250, line + 350 ), line - 250, line + 350 );
 				// Woods keep more of their own colour than open country. In a dry
 				// belt the map's dust covers nearly all of it.
 				const dry = dryness( x, z ), dust = 0.3 * dry;
@@ -796,7 +808,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 				// Frost on a cold dry world: on its summits and towards its poles,
 				// thickest in the lee and in hollows.
 				const { snow: line } = climateLines( x, z );
-				snow = smooth( h + broad * 140 + 420 * wind, line + 900, line + 1800 );
+				const lifted = h + broad * 140 + 420 * wind;
+				snow = smooth( lifted + scatter( x, z, step, lifted, line + 900, line + 1800 ), line + 900, line + 1800 );
 
 			}
 			if ( lava ) {

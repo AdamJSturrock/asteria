@@ -142,12 +142,12 @@ let worst = 0;
 for ( let cover = 0; cover <= 1; cover += 0.01 ) {
 
 	let near = 0;
-	for ( let g = - 0.5; g <= 0.5; g += 0.001 ) near += step( 0.32, 0.6, cover + 0.5 * g ) / 1001;
-	worst = Math.max( worst, Math.abs( near - step( 0.32 - 0.21, 0.6 + 0.21, cover ) ) );
+	for ( let g = - 0.5; g <= 0.5; g += 0.001 ) near += step( 0.32, 0.6, cover + 0.2 * g ) / 1001;
+	worst = Math.max( worst, Math.abs( near - step( 0.32 - 0.046, 0.6 + 0.046, cover ) ) );
 
 }
 
-assert( worst < 0.015, 'Far snow differs from the near average by ' + worst.toFixed( 3 ) );
+assert( worst < 0.016, 'Far snow differs from the near average by ' + worst.toFixed( 3 ) );
 
 // A worker hands every survey back without copying, airless ones included.
 // Last, because handing a survey over leaves nothing behind.

@@ -373,6 +373,414 @@ fn semWidmanPlates( q: vec2f, baseAng: f32, freq: f32, amp: f32, seedOff: f32, r
 }
 `, [ semHash21, semHash22, semNoise, semOct ] );
 
+// Smooth polynomial maximum for signed planar combinations (e.g. rhombic etch-pit walls).
+const semSmax = wgslFn( `
+fn semSmax( a: f32, b: f32, k: f32 ) -> f32 {
+	let h = clamp( 0.5 + 0.5 * ( b - a ) / max( k, 0.0001 ), 0.0, 1.0 );
+	return mix( a, b, h ) + k * h * ( 1.0 - h );
+}
+` );
+
+// Zero-preserving C1-smooth maximum for non-negative height contributions.
+// Returns max(a, b) whenever either input is zero so cell loop bounds never create 1-pixel hairline seams.
+const semSmax0 = wgslFn( `
+fn semSmax0( a: f32, b: f32, k: f32 ) -> f32 {
+	let ke = min( k, min( a, b ) * 2.0 );
+	if ( ke <= 0.00001 ) { return max( a, b ); }
+	let h = clamp( 0.5 + 0.5 * ( b - a ) / ke, 0.0, 1.0 );
+	return mix( a, b, h ) + ke * h * ( 1.0 - h );
+}
+` );
+
+// Halite relief octave: 3x3 strongly jittered scatter on a rotated lattice independent of the
+// cubic crystal axes, placing solid intergrown cubic salt crystals (softly rounded dissolution
+// edges, distinct tilted mid-grey tops) and deeply shadowed stepped cubic dissolution pits.
+// Returns vec3f( height, toneMod, cavityAO ).
+const semHaliteLayer = wgslFn( `
+fn semHaliteLayer( q: vec2f, period: f32, amp: f32, crysRot: f32, gridRot: f32, fill: f32, pitProb: f32, seedOff: f32, resU: f32, pixel: f32 ) -> vec3f {
+	let vis = semOct( period * 0.42, resU, pixel );
+	if ( vis <= 0.001 ) { return vec3f( 0.0 ); }
+	let cG = cos( gridRot );
+	let sG = sin( gridRot );
+	let qg = vec2f( q.x * cG + q.y * sG, q.y * cG - q.x * sG ) / period;
+	let cell0 = floor( qg );
+	let frac0 = fract( qg );
+	let cR = cos( crysRot - gridRot );
+	let sR = sin( crysRot - gridRot );
+	// Gentle organic dissolution micro-warp so brine-rounded salt edges feel natural rather than CAD-extruded.
+	let dissWarp = vec2f(
+		semNoise( q * ( 2.4 / period ) + vec2f( seedOff, 1.9 ) ),
+		semNoise( q * ( 2.4 / period ) + vec2f( 7.3, seedOff + 4.1 ) )
+	) * 0.022;
+
+	var posH: f32 = 0.0;
+	var pitD: f32 = 0.0;
+	var toneSum: f32 = 0.0;
+	var toneW: f32 = 0.0001;
+	var pitToneW: f32 = 0.0;
+	var cavMax: f32 = 0.0;
+
+	let minWall = clamp( ( pixel / period ) * 2.8, 0.08, 0.34 );
+
+	for ( var j: i32 = - 1i; j <= 1i; j = j + 1i ) {
+		for ( var i: i32 = - 1i; i <= 1i; i = i + 1i ) {
+			let g = vec2f( f32( i ), f32( j ) );
+			let cell = cell0 + g;
+			let h1 = semHash22( cell + vec2f( seedOff, seedOff * 1.73 ) );
+			let h2 = semHash22( cell + vec2f( seedOff * 2.31 + 19.7, seedOff * 0.91 + 7.3 ) );
+			if ( h2.x < 1.0 - fill ) { continue; }
+			let center = g + vec2f( 0.5 ) + ( h1 - vec2f( 0.5 ) ) * 0.84;
+			let dg = frac0 - center;
+			let dc = vec2f( dg.x * cR + dg.y * sR, dg.y * cR - dg.x * sR ) + dissWarp;
+
+			let sz = mix( 0.17, 0.46, h2.y * h2.y * 0.40 + h2.y * 0.60 );
+			let asp = mix( 0.82, 1.22, fract( h2.x * 7.13 ) );
+			let halfB = vec2f( sz * asp, sz / asp );
+			let minHalf = min( halfB.x, halfB.y );
+			// Softly rounded dissolution corners (halite dissolves fastest at sharp 90-degree corners).
+			let rCorner = minHalf * mix( 0.28, 0.44, fract( h1.x * 11.3 ) );
+			let qb = abs( dc ) - ( halfB - vec2f( rCorner ) );
+			let sd = length( max( qb, vec2f( 0.0 ) ) ) + min( max( qb.x, qb.y ), 0.0 ) - rCorner;
+			let uIn = - sd / max( minHalf, 0.001 );
+			if ( uIn <= - 0.06 ) { continue; }
+
+			let isPit = fract( h2.x * 13.7 ) < pitProb;
+			let wWall = clamp( max( minWall / max( minHalf, 0.12 ), 0.30 ), 0.26, 0.48 );
+			let hScale = mix( 0.76, 1.34, fract( h1.y * 5.9 ) );
+
+			if ( isPit ) {
+				// Deeply recessed stepped cubic dissolution pit with continuous inward wall slope.
+				let p1 = smoothstep( - 0.02, wWall * 1.15, uIn );
+				let funnel = clamp( uIn, 0.0, 1.0 );
+				let dcIn = dc - ( h1 - vec2f( 0.5 ) ) * sz * 0.14;
+				let halfIn = halfB * 0.55;
+				let rIn = rCorner * 0.68;
+				let qbIn = abs( dcIn ) - ( halfIn - vec2f( rIn ) );
+				let sdIn = length( max( qbIn, vec2f( 0.0 ) ) ) + min( max( qbIn.x, qbIn.y ), 0.0 ) - rIn;
+				let uIn2 = - sdIn / max( min( halfIn.x, halfIn.y ), 0.001 );
+				let p2 = smoothstep( 0.0, wWall * 1.25, uIn2 );
+				let depthP = ( p1 * 0.40 + p2 * 0.32 + funnel * 0.28 ) * sz * hScale;
+				pitD = semSmax0( pitD, depthP, 0.07 * sz );
+				let cavP = clamp( p1 * 0.48 + p2 * 0.40 + funnel * 0.32, 0.0, 1.0 );
+				cavMax = max( cavMax, cavP );
+				pitToneW = max( pitToneW, p1 * 0.75 + p2 * 0.25 );
+			} else {
+				// Solid raised cubic salt crystal with softly rounded dissolution bevel, domed/tilted
+				// mid-grey top face, and optional smaller intergrown top cube.
+				let b1 = smoothstep( - 0.03, wWall * 1.12, uIn );
+				let dome = smoothstep( 0.0, 1.0, uIn ) * 0.28;
+				let tilt = ( ( h1.x - 0.42 ) * dc.x + ( h1.y - 0.56 ) * dc.y ) * 0.48;
+				let dc2 = dc - ( h2 - vec2f( 0.5 ) ) * sz * 0.26;
+				let half2 = halfB * 0.54;
+				let rC2 = rCorner * 0.72;
+				let qb2 = abs( dc2 ) - ( half2 - vec2f( rC2 ) );
+				let sd2 = length( max( qb2, vec2f( 0.0 ) ) ) + min( max( qb2.x, qb2.y ), 0.0 ) - rC2;
+				let uIn2 = - sd2 / max( min( half2.x, half2.y ), 0.001 );
+				let hasTop = step( 0.44, fract( h2.y * 9.7 ) );
+				let b2 = smoothstep( - 0.02, wWall * 1.18, uIn2 ) * 0.42 * hasTop;
+				let hC = max( b1 * ( 0.68 + dome + tilt ) + b2, 0.0 ) * sz * hScale;
+				posH = semSmax0( posH, hC, 0.07 * sz );
+				let footDist = ( uIn + 0.03 ) / 0.14;
+				let footAO = exp( - footDist * footDist ) * 0.32 * smoothstep( 0.20, - 0.02, uIn );
+				cavMax = max( cavMax, footAO );
+				// Positive tone on raised crystal tops distinguishes solid salt blocks from dark pits.
+				let wT = b1 * exp( hC * 4.5 );
+				toneSum = toneSum + mix( 0.18, 0.62, fract( h1.x * 4.7 ) ) * wT;
+				toneW = toneW + wT;
+			}
+		}
+	}
+
+	let hOut = ( posH * 1.04 - pitD * 0.96 ) * amp * period * vis;
+	let posTone = ( toneSum / toneW ) * smoothstep( 0.015, 0.14, posH );
+	let toneOut = ( posTone - pitToneW * 0.36 ) * vis;
+	return vec3f( hOut, toneOut, cavMax * vis );
+}
+`, [ semHash22, semNoise, semOct, semSmax0 ] );
+
+// Breaking and jogging cleavage steps: independent flat-topped crystal terraces along primary
+// cleavage axis u1 where each escarpment jogs sideways along the conjugate cleavage plane u2 at
+// its own staggered random intervals and tapers smoothly out (no straight lines, no grids, C2 smooth).
+// skewX = 0.32 for calcite (oblique rhombohedral), 0.04 for feldspar (~88 deg orthogonal).
+// Returns vec3f( height, toneMod, creviceAO ).
+const semJoggedCleavage = wgslFn( `
+fn semJoggedCleavage( q: vec2f, freqU: f32, freqV: f32, amp: f32, cRot: f32, skewX: f32, seedOff: f32, resU: f32, pixel: f32 ) -> vec3f {
+	let stepW = 1.0 / max( freqU, 0.05 );
+	let vis = semOct( stepW * 0.42, resU, pixel );
+	if ( vis <= 0.001 ) { return vec3f( 0.0 ); }
+	let cR = cos( cRot );
+	let sR = sin( cRot );
+	let qr = vec2f( q.x * cR + q.y * sR, q.y * cR - q.x * sR );
+	let skewY = sqrt( max( 1.0 - skewX * skewX, 0.1 ) );
+	let u1 = qr.x;
+	let u2 = qr.x * skewX + qr.y * skewY;
+
+	// Monotonic non-uniform spacing along u1 so wide cleavage flats alternate with stepped flights.
+	let uScaled = u1 * freqU + 0.40 * sin( u1 * freqU * 0.63 + seedOff ) + 0.22 * sin( u1 * freqU * 1.41 + seedOff * 2.1 );
+	let m0 = floor( uScaled );
+	let wStep = clamp( max( pixel * freqU * 3.4, 0.20 ), 0.18, 0.34 );
+	let wJog = clamp( max( pixel * freqV * 3.4, 0.18 ), 0.16, 0.34 );
+
+	var sumH: f32 = 0.0;
+	var toneAcc: f32 = 0.0;
+	var crevMax: f32 = 0.0;
+
+	// Checking m0 - 3 .. m0 + 1 covers every terrace whose support [-wStep, +1.28] can touch uScaled.
+	for ( var k: i32 = - 3i; k <= 1i; k = k + 1i ) {
+		let m = m0 + f32( k );
+		// Independent phase along u2 per escarpment so no two cleavage cliffs ever align their jogs.
+		let vPhase = semHash21( vec2f( m, seedOff + 5.7 ) ) * 23.1;
+		let vCoord = u2 * freqV + vPhase + 0.30 * sin( u2 * freqV * 0.71 + m * 2.3 + seedOff );
+		let vSeg = floor( vCoord );
+		let vf = fract( vCoord );
+		let tj = clamp( ( vf - ( 1.0 - wJog ) ) / max( wJog, 0.001 ), 0.0, 1.0 );
+		let tJog = tj * tj * tj * ( tj * ( tj * 6.0 - 15.0 ) + 10.0 );
+
+		let j0 = ( semHash21( vec2f( m * 3.1 + 1.3, vSeg + seedOff ) ) - 0.5 ) * 0.64;
+		let j1 = ( semHash21( vec2f( m * 3.1 + 1.3, vSeg + 1.0 + seedOff ) ) - 0.5 ) * 0.64;
+		let baseOff = ( semHash21( vec2f( m, seedOff + 11.3 ) ) - 0.5 ) * 0.36;
+		let xCliff = m + 0.5 + baseOff + mix( j0, j1, tJog );
+
+		// Step height varies smoothly along u2 and drops to zero in segments so ledges break and feather out.
+		let a0 = smoothstep( 0.20, 0.88, semHash21( vec2f( m * 5.3 + 2.1, vSeg + seedOff ) ) );
+		let a1 = smoothstep( 0.20, 0.88, semHash21( vec2f( m * 5.3 + 2.1, vSeg + 1.0 + seedOff ) ) );
+		let stepAmp = mix( a0, a1, tJog );
+		if ( stepAmp <= 0.001 ) { continue; }
+
+		let dx = uScaled - xCliff;
+		if ( dx <= - wStep || dx >= 1.28 ) { continue; }
+
+		// Solid flat-topped cleavage plateau: C2-smooth beveled rock riser over [-wStep, 0.04]
+		// (eliminating sharp white wireframe lip spikes), broad flat terrace across [0.04, 0.56],
+		// then a gentle shadowed back-drop into the next shingled ledge.
+		let ur = clamp( ( dx + wStep ) / max( wStep + 0.04, 0.001 ), 0.0, 1.0 );
+		let rise = ur * ur * ur * ( ur * ( ur * 6.0 - 15.0 ) + 10.0 );
+		let ut = clamp( ( 1.26 - dx ) / 0.70, 0.0, 1.0 );
+		let tread = ut * ut * ( 3.0 - 2.0 * ut );
+		let shelf = rise * tread;
+		let hMag = mix( 0.60, 1.25, semHash21( vec2f( m * 7.1, seedOff + 19.7 ) ) );
+		let signH = select( - 0.55, 1.0, semHash21( vec2f( m * 2.9, seedOff + 9.1 ) ) > 0.22 );
+		sumH = sumH + shelf * stepAmp * hMag * signH;
+
+		// Solid tonal lift across the elevated plateau so upper and lower cleavage slabs separate cleanly.
+		let tVal = ( semHash21( vec2f( m * 4.3, vSeg + seedOff + 3.7 ) ) - 0.36 ) * 0.48;
+		toneAcc = toneAcc + tVal * shelf * stepAmp * signH;
+
+		// Soft shadowed foot tucked under the cliff riser.
+		let footU = ( dx + wStep * 0.55 ) / max( wStep * 0.42, 0.01 );
+		let cliffCrev = exp( - footU * footU ) * stepAmp;
+		crevMax = max( crevMax, cliffCrev * 0.44 );
+	}
+
+	return vec3f( sumH * amp * stepW * vis, clamp( toneAcc, - 0.48, 0.48 ) * vis, crevMax * vis );
+}
+`, [ semHash21, semOct ] );
+
+// Calcite skewed rhombic etch pits: 3x3 strongly jittered scatter on a decoupled lattice,
+// carving asymmetric 4-faceted {10-14} rhombic funnels whose apex is offset toward the acute corner
+// (two steep inner walls, two gentler terraced walls). Returns vec2f( heightDrop, cavityAO ).
+const semCalcitePits = wgslFn( `
+fn semCalcitePits( q: vec2f, period: f32, depth: f32, cRot: f32, gridRot: f32, fill: f32, seedOff: f32, resU: f32, pixel: f32 ) -> vec2f {
+	let vis = semOct( period * 0.38, resU, pixel );
+	if ( vis <= 0.001 ) { return vec2f( 0.0 ); }
+	let cG = cos( gridRot );
+	let sG = sin( gridRot );
+	let qg = vec2f( q.x * cG + q.y * sG, q.y * cG - q.x * sG ) / period;
+	let cell0 = floor( qg );
+	let frac0 = fract( qg );
+	let cR = cos( cRot - gridRot );
+	let sR = sin( cRot - gridRot );
+
+	var pitD: f32 = 0.0;
+	var cavMax: f32 = 0.0;
+
+	for ( var j: i32 = - 1i; j <= 1i; j = j + 1i ) {
+		for ( var i: i32 = - 1i; i <= 1i; i = i + 1i ) {
+			let g = vec2f( f32( i ), f32( j ) );
+			let cell = cell0 + g;
+			let h1 = semHash22( cell + vec2f( seedOff, seedOff * 1.91 ) );
+			let h2 = semHash22( cell + vec2f( seedOff * 2.43 + 7.1, seedOff * 1.13 + 31.7 ) );
+			// Spatial clustering modulation so etch pits group irregularly like real etched dislocations.
+			let cluster = smoothstep( - 0.42, 0.35, semNoise( cell * 0.44 + vec2f( seedOff, 3.7 ) ) );
+			let localFill = fill * ( 0.48 + 0.84 * cluster );
+			if ( h2.x < 1.0 - localFill ) { continue; }
+
+			let center = g + vec2f( 0.5 ) + ( h1 - vec2f( 0.5 ) ) * 0.86;
+			let dg = frac0 - center;
+			let dc = vec2f( dg.x * cR + dg.y * sR, dg.y * cR - dg.x * sR );
+
+			let r = mix( 0.14, 0.42, h2.y * h2.y * 0.60 + h2.y * 0.40 );
+			let rb = r * mix( 0.82, 1.18, fract( h1.x * 7.3 ) );
+			let a = dc.x;
+			let b = dc.x * 0.32 + dc.y * 0.9474;
+			if ( abs( a ) >= r || abs( b ) >= rb ) { continue; }
+
+			// Skewed off-center apex toward the acute corner creates two steep walls and two gentler walls.
+			let ax = r * 0.32;
+			let bx = rb * 0.25;
+			let wPosA = ( r - a ) / max( r - ax, 0.001 );
+			let wNegA = ( r + a ) / max( r + ax, 0.001 );
+			let wPosB = ( rb - b ) / max( rb - bx, 0.001 );
+			let wNegB = ( rb + b ) / max( rb + bx, 0.001 );
+			let dA = - semSmax( - wPosA, - wNegA, 0.06 );
+			let dB = - semSmax( - wPosB, - wNegB, 0.06 );
+			let funnel = clamp( - semSmax( - dA, - dB, 0.06 ), 0.0, 1.0 );
+			let lip = smoothstep( 0.0, 0.12, funnel );
+			let innerBench = smoothstep( 0.42, 0.58, funnel ) * 0.16;
+			let prof = ( funnel * 0.84 + innerBench ) * lip;
+			let hP = prof * r * mix( 0.80, 1.32, fract( h1.y * 11.1 ) );
+			pitD = semSmax0( pitD, hP, 0.035 * r );
+			cavMax = max( cavMax, clamp( prof * 1.12, 0.0, 1.0 ) );
+		}
+	}
+
+	return vec2f( - pitD * depth * period * vis, cavMax * vis );
+}
+`, [ semHash22, semNoise, semOct, semSmax, semSmax0 ] );
+
+// Sulfur micro-crystalline substrate: 3x3 scattered solid sloped orthorhombic crystal bosses
+// and fractured sub-pyramids supporting the 3D stacked pyramids (no straight lines, no hollow rings).
+// Returns vec3f( height, toneMod, cavityAO ).
+const semSulfurPads = wgslFn( `
+fn semSulfurPads( q: vec2f, period: f32, amp: f32, gridRot: f32, fill: f32, seedOff: f32, resU: f32, pixel: f32 ) -> vec3f {
+	let vis = semOct( period * 0.40, resU, pixel );
+	if ( vis <= 0.001 ) { return vec3f( 0.0 ); }
+	let cG = cos( gridRot );
+	let sG = sin( gridRot );
+	let qg = vec2f( q.x * cG + q.y * sG, q.y * cG - q.x * sG ) / period;
+	let cell0 = floor( qg );
+	let frac0 = fract( qg );
+
+	var bestH: f32 = 0.0;
+	var toneSum: f32 = 0.0;
+	var toneW: f32 = 0.0001;
+	var cavMax: f32 = 0.0;
+
+	for ( var j: i32 = - 1i; j <= 1i; j = j + 1i ) {
+		for ( var i: i32 = - 1i; i <= 1i; i = i + 1i ) {
+			let g = vec2f( f32( i ), f32( j ) );
+			let cell = cell0 + g;
+			let h1 = semHash22( cell + vec2f( seedOff, seedOff * 1.53 ) );
+			let h2 = semHash22( cell + vec2f( seedOff * 2.11 + 5.7, seedOff * 1.37 + 19.3 ) );
+			if ( h2.x < 1.0 - fill ) { continue; }
+			let center = g + vec2f( 0.5 ) + ( h1 - vec2f( 0.5 ) ) * 0.82;
+			let dg = frac0 - center;
+			let baseAng = select( 0.34, 1.91, fract( h2.x * 5.7 ) < 0.5 ) + ( h1.x - 0.5 ) * 0.48 - gridRot;
+			let ca = cos( baseAng );
+			let sa = sin( baseAng );
+			let dc = vec2f( dg.x * ca + dg.y * sa, dg.y * ca - dg.x * sa );
+
+			let r = mix( 0.22, 0.52, h2.y );
+			// Asymmetric sloped faceted crystal boss (solid sloped flanks all the way to a tilted crest,
+			// never a hollow concentric outline ring).
+			let offApex = ( h1 - vec2f( 0.5 ) ) * r * 0.34;
+			let dp = dc - offApex;
+			let ux = abs( dp.x );
+			let uz = abs( dp.y );
+			let octD = max( max( ux / 1.24, uz / 0.84 ), ux * 0.70 + uz * 0.88 );
+			let u = octD / max( r, 0.001 );
+			if ( u >= 1.0 ) { continue; }
+
+			// Smoothly truncated faceted orthorhombic boss rising steadily from base u = 1 to peak u = 0.
+			let flank = clamp( 1.0 - u, 0.0, 1.0 );
+			let baseSoft = smoothstep( 0.0, 0.14, flank );
+			let crestCap = 1.0 - smoothstep( 0.68, 0.96, flank ) * 0.22;
+			let tilt = ( ( h1.x - 0.5 ) * dp.x + ( h1.y - 0.5 ) * dp.y ) * 0.36;
+			let hP = max( ( flank * crestCap + tilt * flank ) * baseSoft, 0.0 ) * r * mix( 0.72, 1.28, fract( h1.y * 7.1 ) );
+			bestH = semSmax0( bestH, hP, 0.06 * r );
+
+			let footD = ( u - 0.96 ) / 0.14;
+			let foot = exp( - footD * footD ) * 0.36;
+			cavMax = max( cavMax, foot );
+
+			let wT = baseSoft * exp( hP * 6.0 );
+			toneSum = toneSum + ( fract( h2.y * 9.1 ) - 0.46 ) * 0.42 * wT;
+			toneW = toneW + wT;
+		}
+	}
+
+	let toneOut = ( toneSum / toneW ) * smoothstep( 0.02, 0.14, bestH ) * vis;
+	return vec3f( bestH * amp * period * vis, toneOut, cavMax * vis );
+}
+`, [ semHash22, semOct, semSmax0 ] );
+
+// Hematite platy rosette relief: 3x3 scattered clusters of radially fanning, steeply tilted
+// tabular hexagonal platelets ("iron rose") carved directly into the substrate with shadowed
+// inter-petal crevices and crisp metallic detector-lit facets (no flat hex outline icons).
+// Returns vec3f( height, toneMod, cavityAO ).
+const semHematiteRosettes = wgslFn( `
+fn semHematiteRosettes( q: vec2f, period: f32, amp: f32, gridRot: f32, seedOff: f32, resU: f32, pixel: f32 ) -> vec3f {
+	let vis = semOct( period * 0.38, resU, pixel );
+	if ( vis <= 0.001 ) { return vec3f( 0.0 ); }
+	let cG = cos( gridRot );
+	let sG = sin( gridRot );
+	let qg = vec2f( q.x * cG + q.y * sG, q.y * cG - q.x * sG ) / period;
+	let cell0 = floor( qg );
+	let frac0 = fract( qg );
+
+	var bestH: f32 = 0.0;
+	var toneSum: f32 = 0.0;
+	var toneW: f32 = 0.0001;
+	var cavMax: f32 = 0.0;
+
+	let minEdge = clamp( ( pixel / period ) * 2.4, 0.045, 0.20 );
+
+	for ( var j: i32 = - 1i; j <= 1i; j = j + 1i ) {
+		for ( var i: i32 = - 1i; i <= 1i; i = i + 1i ) {
+			let g = vec2f( f32( i ), f32( j ) );
+			let cell = cell0 + g;
+			let h1 = semHash22( cell + vec2f( seedOff, seedOff * 1.47 ) );
+			let h2 = semHash22( cell + vec2f( seedOff * 2.29 + 11.3, seedOff * 0.97 + 23.1 ) );
+			let center = g + vec2f( 0.5 ) + ( h1 - vec2f( 0.5 ) ) * 0.78;
+			let dg = frac0 - center;
+			let dist2 = dot( dg, dg );
+			if ( dist2 > 0.88 ) { continue; }
+
+			let rosR = mix( 0.36, 0.58, h2.y );
+			let baseAng = h2.x * 6.2831853;
+			let coreAO = exp( - dist2 / max( rosR * rosR * 0.18, 0.005 ) ) * 0.44;
+			cavMax = max( cavMax, coreAO );
+
+			// 5 overlapping tabular hexagonal blades fanning outward around the rosette center.
+			for ( var p: i32 = 0i; p < 5i; p = p + 1i ) {
+				let pf = f32( p );
+				let hp = semHash22( cell + vec2f( pf * 7.3 + seedOff, pf * 13.1 + 4.7 ) );
+				let ang = baseAng + pf * 1.256637 + ( hp.x - 0.5 ) * 0.42;
+				let ca = cos( ang );
+				let sa = sin( ang );
+				let spread = rosR * mix( 0.28, 0.54, hp.y );
+				let dp = dg - vec2f( ca, sa ) * spread;
+				let uRad = dp.x * ca + dp.y * sa;
+				let vTan = dp.y * ca - dp.x * sa;
+				let petR = rosR * mix( 0.56, 0.80, fract( hp.x * 5.9 ) );
+				let dHex = semHexDist( vec2f( uRad * 0.88, vTan * 1.12 ) );
+				let ew = clamp( max( minEdge, petR * 0.16 ), 0.04, 0.16 );
+				if ( dHex >= petR + ew * 0.5 ) { continue; }
+
+				let mask = smoothstep( petR + ew * 0.5, petR - ew, dHex );
+				let tiltSlope = mix( 0.38, 0.82, fract( hp.y * 7.7 ) );
+				let rollSlope = ( hp.x - 0.5 ) * 0.32;
+				let baseLift = 0.26 + pf * 0.07;
+				let ramp = clamp( baseLift + ( uRad / max( petR, 0.01 ) ) * tiltSlope * 0.42 + ( vTan / max( petR, 0.01 ) ) * rollSlope * 0.24, 0.08, 1.32 );
+				let hPet = mask * ramp * petR * 1.15;
+				bestH = semSmax0( bestH, hPet, 0.022 * petR );
+
+				let rimD = ( dHex - petR ) / max( ew * 1.2, 0.01 );
+				let underShadow = exp( - rimD * rimD ) * 0.36 * smoothstep( petR - ew, petR + ew * 0.5, dHex );
+				cavMax = max( cavMax, underShadow );
+
+				let wT = mask * exp( hPet * 9.0 );
+				toneSum = toneSum + ( fract( hp.x * 11.3 ) - 0.44 ) * 0.42 * wT;
+				toneW = toneW + wT;
+			}
+		}
+	}
+
+	let toneOut = ( toneSum / toneW ) * smoothstep( 0.02, 0.12, bestH ) * vis;
+	return vec3f( bestH * amp * period * vis, toneOut, cavMax * vis );
+}
+`, [ semHash22, semHexDist, semOct, semSmax0 ] );
+
 // Per-material heightfield sampler evaluated for the active uniform matId only.
 // All Voronoi cell-dependent heights and patterns are smoothly masked to zero across cell
 // borders so finite differences never draw artificial spiderweb seams.
@@ -467,30 +875,24 @@ fn semMineralSample( q: vec2f, mid: i32, viewW: f32, resU: f32, pixel: f32, seed
 		cav = clamp( groove1 * 0.86 + groove2 * 0.68 + max( max( pit1.y, pit2.y ), max( pit3.y, pit4.y ) * finePitW ) * pMask * 0.90, 0.0, 0.96 );
 
 	} else if ( mid == 5i ) {
-		// SULFUR: dark-ground stepped orthorhombic crystal faces with crisp rectilinear growth
-		// terraces and subtle inter-crystal clefts supporting the stacked 3D orthorhombic pyramids.
-		let aS1: f32 = 0.34;
-		let aS2: f32 = 1.91; // 90 degrees from aS1 (orthorhombic axes)
-		let uS1 = q.x * cos( aS1 ) + q.y * sin( aS1 );
-		let uS2 = q.x * cos( aS2 ) + q.y * sin( aS2 );
-		let uSD = ( uS1 * 0.72 + uS2 * 0.69 );
-		let sT1 = semSharpStep( uS1 * 0.95, max( pixel * 0.95 * 3.0, 0.08 ), 2.1 ) * 0.26 * semOct( 0.85, resU, pixel );
-		let sT2 = semSharpStep( uS2 * 0.62, max( pixel * 0.62 * 3.0, 0.085 ), 5.9 ) * 0.16 * semOct( 1.2, resU, pixel );
-		let sTD = semSharpStep( uSD * 1.45, max( pixel * 1.45 * 3.0, 0.09 ), 8.3 ) * 0.095 * semOct( 0.55, resU, pixel );
-		let sT3 = semSharpStep( uS1 * 4.2, max( pixel * 4.2 * 3.0, 0.085 ), 11.7 ) * 0.056 * semOct( 0.20, resU, pixel );
-		let sT4 = semSharpStep( uS1 * 14.5, max( pixel * 14.5 * 3.0, 0.09 ), 17.3 ) * 0.018 * semOct( 0.055, resU, pixel ) * ( 0.25 + 0.75 * zoomFine );
-		let sT5 = semSharpStep( uS2 * 11.0, max( pixel * 11.0 * 3.0, 0.09 ), 23.1 ) * 0.012 * semOct( 0.075, resU, pixel ) * ( 0.25 + 0.75 * zoomFine );
+		// SULFUR: rugged orthorhombic crystalline sulfur crust of solid sloped faceted crystal
+		// bosses and curved natural crystal contacts supporting the 3D stacked pyramids (no straight lines).
+		let wS = vec2f( semFbm( q * 0.36 + sOff ), semFbm( q * 0.36 + sOff + vec2f( 5.3, 2.9 ) ) );
+		let vC = semVoronoi( q * 0.40 + wS * 0.55, 0.88 );
+		let visC = semOct( 1.8, resU, pixel );
+		let gMaskC = smoothstep( 0.03, 0.18, vC.y );
+		let seamAO = ( 1.0 - smoothstep( 0.0, 0.08, vC.y ) ) * 0.38 * visC;
 
-		// Subtle large orthorhombic crystal face tilts (no thick white Voronoi mortar grid).
-		let vC = semVoronoi( q * 0.36 + sOff * 0.15, 0.75 );
-		let visC = semOct( 2.0, resU, pixel );
-		let gwC = max( 0.036, pixel * 2.8 );
-		let cleftC = exp( - ( vC.y * vC.y ) / ( gwC * gwC ) ) * visC;
-		let gMaskC = smoothstep( gwC * 0.5, gwC * 2.2, vC.y );
+		let sp1 = semSulfurPads( q, 1.45, 0.72, 0.72, 0.84, 2.3, resU, pixel );
+		let sp2 = semSulfurPads( q, 0.48, 0.68, 1.84, 0.84, 7.9, resU, pixel );
+		let sp3 = semSulfurPads( q, 0.155, 0.64, 2.63, 0.82, 14.1, resU, pixel );
+		let sp4 = semSulfurPads( q, 0.054, 0.58, 0.28, 0.78, 21.7, resU, pixel );
+		let fineW = 0.32 + 0.68 * zoomFine;
+		let microFrost = semFbm( q * 22.0 + sOff ) * 0.0032 * semOct( 0.028, resU, pixel );
 
-		h = h + sT1 + sT2 + sTD + sT3 + sT4 + sT5 + ( vC.z - 0.5 ) * 0.14 * gMaskC * visC - cleftC * 0.085;
-		tone = ( vC.z - 0.5 ) * 0.22 * gMaskC * visC + ( sT1 - 0.13 ) * 0.45;
-		cav = clamp( cleftC * 0.68, 0.0, 0.85 );
+		h = h + ( vC.z - 0.5 ) * 0.14 * gMaskC * visC + sp1.x + sp2.x + sp3.x * fineW + sp4.x * zoomFine + microFrost;
+		tone = ( vC.z - 0.5 ) * 0.18 * gMaskC * visC + sp1.y * 0.60 + sp2.y * 0.52 + sp3.y * 0.44 * fineW + sp4.y * 0.36 * zoomFine;
+		cav = clamp( max( max( seamAO, sp1.z ), max( sp2.z, max( sp3.z * fineW, sp4.z * zoomFine ) ) ), 0.0, 0.86 );
 
 	} else if ( mid == 4i ) {
 		// OLIVINE: broad uneven fractured relief with bold deeply carved boat-shaped pyramidal
@@ -515,54 +917,46 @@ fn semMineralSample( q: vec2f, mid: i32, viewW: f32, resU: f32, pixel: f32, seed
 		cav = clamp( max( max( d1.y, d2.y ), max( d3.y, d4.y ) * fineW ), 0.0, 0.96 );
 
 	} else if ( mid == 3i ) {
-		// FELDSPAR: one dominant crisp (001) cleavage staircase with sparse ~88-degree cross jogs
-		// + solid sculpted undulating perthite exsolution lamellae (bright albite ribbons on darker host).
-		let a1: f32 = 0.22;
-		let a2: f32 = 1.76; // ~88 degrees from a1
-		let u1 = q.x * cos( a1 ) + q.y * sin( a1 );
-		let u2 = q.x * cos( a2 ) + q.y * sin( a2 );
-		let j1 = semNoise( vec2f( u2 * 0.35, u1 * 0.14 ) + sOff ) * 0.05;
-		let j2 = semNoise( vec2f( u1 * 0.35, u2 * 0.14 ) + sOff + vec2f( 4.1, 7.2 ) ) * 0.05;
+		// FELDSPAR: hefty breaking and jogging (001)/(010) cleavage plateaus at several scales,
+		// with wide cleaved treads carrying fine wavy perthite exsolution lamellae as smooth low relief.
+		let b1 = semJoggedCleavage( q, 0.44, 0.32, 0.26, 0.36, 0.04, 1.7, resU, pixel );
+		let b2 = semJoggedCleavage( q, 1.28, 0.88, 0.19, 0.36, 0.04, 6.3, resU, pixel );
+		let b3 = semJoggedCleavage( q, 4.20, 2.90, 0.16, 0.36, 0.04, 12.9, resU, pixel );
+		let b4 = semJoggedCleavage( q, 12.5, 8.80, 0.12, 0.36, 0.04, 19.4, resU, pixel );
+		let fineW = 0.26 + 0.74 * zoomFine;
+		let benchH = b1.x + b2.x + b3.x * fineW + b4.x * zoomFine;
 
-		// Primary cleavage steps with real bevelled risers (no bright white plaid wireframe grid).
-		let cStep1 = semSharpStep( u1 * 0.72 + j1, max( pixel * 0.72 * 3.2, 0.075 ), 1.3 ) * 0.30 * semOct( 1.0, resU, pixel );
-		let cStep2 = semSharpStep( u2 * 0.36 + j2, max( pixel * 0.36 * 3.2, 0.095 ), 4.7 ) * 0.065 * semOct( 1.6, resU, pixel );
-		let cStep3 = semSharpStep( u1 * 2.6 + j1 * 1.2, max( pixel * 2.6 * 3.2, 0.085 ), 8.9 ) * 0.075 * semOct( 0.28, resU, pixel );
-		let cStep4 = semSharpStep( u1 * 11.5 + j1 * 1.6, max( pixel * 11.5 * 3.2, 0.085 ), 15.1 ) * 0.026 * semOct( 0.065, resU, pixel ) * ( 0.25 + 0.75 * zoomFine );
+		// Fine wavy perthite exsolution lamellae running obliquely across the cleavage terraces:
+		// smooth undulating low-relief ridges and troughs (gentle slope, minimal curvature so
+		// they read as silky topographic ripples rather than bright white lines).
+		let aP: f32 = 1.56;
+		let cP = cos( aP );
+		let sP = sin( aP );
+		let uP = q.x * cP + q.y * sP + benchH * 1.15;
+		let vP = q.y * cP - q.x * sP;
 
-		// Perthite exsolution lamellae: dense wavy spindle albite flames crossing obliquely over
-		// the cleavage terraces, carrying both crisp relief and strong compositional brightness.
-		let aP: f32 = 1.44;
-		let uP = q.x * cos( aP ) + q.y * sin( aP );
-		let vP = q.y * cos( aP ) - q.x * sin( aP );
-		let pWarp = semFbm( vec2f( uP * 0.95, vP * 0.38 ) + sOff + vec2f( 2.3, 6.1 ) );
-		let lamFreq1: f32 = 7.2;
-		let lamCoord1 = uP * lamFreq1 + pWarp * 1.40;
-		let lamIdx1 = floor( lamCoord1 );
-		let lamF1 = abs( fract( lamCoord1 ) - 0.5 );
-		let spindle1 = smoothstep( - 0.34, 0.32, semNoise( vec2f( lamIdx1 * 1.73, vP * 0.75 ) + sOff ) );
-		let lamW1 = clamp( max( pixel * lamFreq1 * 2.5, 0.095 ), 0.085, 0.26 );
-		let lamHalf1 = mix( 0.07, 0.29, spindle1 );
-		let lamRibbon1 = ( 1.0 - smoothstep( lamHalf1 - lamW1, lamHalf1 + lamW1, lamF1 ) ) * spindle1;
-		let visLam1 = semOct( 0.11, resU, pixel );
+		let pWarp1 = semFbm( vec2f( uP * 0.56, vP * 0.26 ) + sOff + vec2f( 3.1, 7.4 ) );
+		let pWarp1b = semNoise( vec2f( uP * 1.45, vP * 0.62 ) + sOff + vec2f( 8.2, 2.5 ) );
+		let phase1 = uP * 13.5 + pWarp1 * 3.6 + pWarp1b * 0.95;
+		let env1 = smoothstep( - 0.36, 0.44, semNoise( vec2f( uP * 1.4 + pWarp1 * 1.0, vP * 0.42 ) + sOff ) );
+		let w1 = 0.5 + 0.5 * sin( phase1 );
+		let rib1 = w1 * w1 * ( 3.0 - 2.0 * w1 ) * ( 0.34 + 0.66 * env1 );
+		let visLam1 = semOct( 0.16, resU, pixel );
 
-		// Fine cryptoperthite sub-lamellae blooming crisply at s = -7.5.
-		let lamFreq2: f32 = 34.0;
-		let pWarp2 = semFbm( vec2f( uP * 4.5, vP * 2.1 ) + sOff + vec2f( 9.4, 1.8 ) );
-		let lamCoord2 = uP * lamFreq2 + pWarp2 * 1.25;
-		let lamIdx2 = floor( lamCoord2 );
-		let lamF2 = abs( fract( lamCoord2 ) - 0.5 );
-		let spindle2 = smoothstep( - 0.32, 0.32, semNoise( vec2f( lamIdx2 * 2.1, vP * 3.8 ) + sOff ) );
-		let lamW2 = clamp( max( pixel * lamFreq2 * 2.5, 0.105 ), 0.095, 0.26 );
-		let lamHalf2 = mix( 0.08, 0.28, spindle2 );
-		let lamRibbon2 = ( 1.0 - smoothstep( lamHalf2 - lamW2, lamHalf2 + lamW2, lamF2 ) ) * spindle2;
-		let visLam2 = semOct( 0.022, resU, pixel ) * ( 0.2 + 0.8 * zoomFine );
+		// Fine wavy cryptoperthite braids resolving gently across terraces at s = -7.5.
+		let pWarp2 = semFbm( vec2f( uP * 2.4, vP * 1.05 ) + sOff + vec2f( 9.4, 1.8 ) );
+		let phase2 = uP * 50.0 + pWarp2 * 3.2;
+		let env2 = smoothstep( - 0.34, 0.42, semNoise( vec2f( uP * 5.2 + pWarp2 * 1.1, vP * 1.8 ) + sOff ) );
+		let w2 = 0.5 + 0.5 * sin( phase2 );
+		let rib2 = w2 * w2 * ( 3.0 - 2.0 * w2 ) * ( 0.34 + 0.66 * env2 );
+		let visLam2 = semOct( 0.042, resU, pixel ) * ( 0.24 + 0.76 * zoomFine );
 
-		let lamH = lamRibbon1 * 0.030 * visLam1 + lamRibbon2 * 0.0082 * visLam2;
-		h = h + cStep1 + cStep2 + cStep3 + cStep4 + lamH;
-		// Distinct SEM compositional brightness between albite exsolution flames and K-feldspar host.
-		tone = ( lamRibbon1 - 0.34 ) * 0.42 * visLam1 + ( lamRibbon2 - 0.34 ) * 0.30 * visLam2;
-		cav = clamp( ( 1.0 - lamRibbon1 ) * 0.22 * visLam1, 0.0, 0.65 );
+		let lamH = rib1 * 0.028 * visLam1 + rib2 * 0.0072 * visLam2;
+		let microFrost = semFbm( q * 30.0 + sOff ) * 0.0024 * semOct( 0.022, resU, pixel );
+
+		h = h + benchH + lamH + microFrost;
+		tone = b1.y * 0.72 + b2.y * 0.54 + b3.y * 0.44 * fineW + ( rib1 - 0.42 ) * 0.24 * visLam1 + ( rib2 - 0.42 ) * 0.18 * visLam2;
+		cav = clamp( max( max( b1.z, b2.z ), max( b3.z * fineW, b4.z * zoomFine ) ), 0.0, 0.74 );
 
 	} else if ( mid == 8i ) {
 		// IRON: dark acid-etched polycrystalline grains meeting at 120-degree triple junctions,
@@ -600,38 +994,52 @@ fn semMineralSample( q: vec2f, mid: i32, viewW: f32, resU: f32, pixel: f32, seed
 		cav = clamp( gb1 * 0.92 + gb2 * 0.72 + widCav, 0.0, 0.96 );
 
 	} else if ( mid == 1i ) {
-		// CALCITE: sharp 75/105-degree rhombohedral cleavage steps + nested skewed rhombic etch pits.
-		let u1 = q.x * 0.97 + q.y * 0.22;
-		let u2 = q.x * 0.04 + q.y * 0.99;
-		let s1 = semSharpStep( u1 * 0.72 + semNoise( q * 0.3 ) * 0.08, max( pixel * 0.72 * 3.0, 0.075 ), 1.1 ) * 0.24 * semOct( 1.1, resU, pixel );
-		let s2 = semSharpStep( u2 * 0.58 + semNoise( q * 0.3 + vec2f( 3.1, 1.4 ) ) * 0.08, max( pixel * 0.58 * 3.0, 0.08 ), 4.3 ) * 0.16 * semOct( 1.3, resU, pixel );
-		let s3 = semSharpStep( u1 * 5.4 + semNoise( q * 1.8 ) * 0.09, max( pixel * 5.4 * 3.0, 0.085 ), 9.7 ) * 0.034 * semOct( 0.15, resU, pixel ) * ( 0.3 + 0.7 * zoomFine );
-		let p1 = semFacetedPits( q, 1.4, 0.88, 0.44, 0.22, 1i, 2.3, resU, pixel );
-		let p2 = semFacetedPits( q, 0.34, 0.82, 0.48, 0.22, 1i, 6.1, resU, pixel );
-		let p3 = semFacetedPits( q, 0.085, 0.78, 0.50, 0.22, 1i, 11.7, resU, pixel );
-		h = h + s1 + s2 + s3 + p1.x + p2.x + p3.x;
-		cav = clamp( max( p1.y, max( p2.y, p3.y ) ), 0.0, 0.92 );
+		// CALCITE: irregularly spaced, breaking and jogging rhombohedral cleavage plateaus with wide
+		// cleaved treads punctuated by clustered asymmetric skewed rhombic etch pits at several sizes.
+		let c1 = semJoggedCleavage( q, 0.46, 0.32, 0.24, 0.38, 0.32, 2.1, resU, pixel );
+		let c2 = semJoggedCleavage( q, 1.38, 0.96, 0.16, 0.38, 0.32, 7.4, resU, pixel );
+		let c3 = semJoggedCleavage( q, 4.60, 3.20, 0.13, 0.38, 0.32, 13.7, resU, pixel );
+		let p1 = semCalcitePits( q, 1.28, 1.08, 0.38, 1.62, 0.64, 3.3, resU, pixel );
+		let p2 = semCalcitePits( q, 0.44, 1.04, 0.38, 2.79, 0.68, 8.9, resU, pixel );
+		let p3 = semCalcitePits( q, 0.148, 0.98, 0.38, 0.96, 0.68, 16.2, resU, pixel );
+		let p4 = semCalcitePits( q, 0.052, 0.88, 0.38, 2.08, 0.64, 23.5, resU, pixel );
+		let fineW = 0.28 + 0.72 * zoomFine;
+		let microFrost = semFbm( q * 28.0 + sOff ) * 0.0020 * semOct( 0.024, resU, pixel );
+
+		h = h + c1.x + c2.x + c3.x * fineW + p1.x + p2.x + p3.x * fineW + p4.x * zoomFine + microFrost;
+		tone = c1.y * 0.68 + c2.y * 0.48 + c3.y * 0.36 * fineW;
+		let pitCav = max( max( p1.y, p2.y ), max( p3.y * fineW, p4.y * zoomFine ) );
+		let stepCav = max( max( c1.z, c2.z ), c3.z * fineW ) * 0.56;
+		cav = clamp( max( pitCav, stepCav ), 0.0, 0.94 );
 
 	} else if ( mid == 2i ) {
-		// HALITE: sharp 90-degree cubic cleavage steps + solid stepped square hopper pits and salt blocks.
-		let s1 = semSharpStep( q.x * 0.65 + semNoise( q * 0.25 ) * 0.04, max( pixel * 0.65 * 3.0, 0.075 ), 2.7 ) * 0.20 * semOct( 1.2, resU, pixel );
-		let s2 = semSharpStep( q.y * 0.65 + semNoise( q * 0.25 + vec2f( 4.0, 2.0 ) ) * 0.04, max( pixel * 0.65 * 3.0, 0.075 ), 6.3 ) * 0.18 * semOct( 1.2, resU, pixel );
-		let s3 = semSharpStep( q.x * 4.8, max( pixel * 4.8 * 3.0, 0.085 ), 11.1 ) * 0.030 * semOct( 0.16, resU, pixel ) * ( 0.3 + 0.7 * zoomFine );
-		let p1 = semFacetedPits( q, 1.45, 0.82, 0.42, 0.0, 2i, 1.9, resU, pixel );
-		let p2 = semFacetedPits( q, 0.34, 0.78, 0.48, 0.0, 2i, 5.3, resU, pixel );
-		let p3 = semFacetedPits( q, 0.085, 0.74, 0.50, 0.0, 2i, 10.7, resU, pixel );
-		h = h + s1 + s2 + s3 + p1.x + p2.x + p3.x;
-		cav = clamp( max( p1.y, max( p2.y, p3.y ) ), 0.0, 0.9 );
+		// HALITE: solid intergrown cubic salt crystals and deeply recessed stepped cubic dissolution
+		// pits with soft brine-rounded edges, random sizes and positions across five scales.
+		let hl1 = semHaliteLayer( q, 2.25, 0.66, 0.41, 1.19, 0.88, 0.30, 1.9, resU, pixel );
+		let hl2 = semHaliteLayer( q, 0.82, 0.74, 0.41, 2.35, 0.86, 0.46, 6.7, resU, pixel );
+		let hl3 = semHaliteLayer( q, 0.28, 0.72, 0.41, 3.12, 0.84, 0.48, 12.3, resU, pixel );
+		let hl4 = semHaliteLayer( q, 0.105, 0.68, 0.41, 0.72, 0.84, 0.48, 19.1, resU, pixel );
+		let hl5 = semHaliteLayer( q, 0.042, 0.62, 0.41, 1.88, 0.80, 0.50, 27.3, resU, pixel );
+		let fineW = 0.34 + 0.66 * zoomFine;
+		let microFrost = semFbm( q * 28.0 + sOff ) * 0.0024 * semOct( 0.022, resU, pixel );
+
+		h = h + hl1.x + hl2.x + hl3.x + hl4.x * fineW + hl5.x * zoomFine + microFrost;
+		tone = hl1.y * 0.52 + hl2.y * 0.50 + hl3.y * 0.46 + hl4.y * 0.42 * fineW + hl5.y * 0.34 * zoomFine;
+		cav = clamp( max( max( hl1.z, hl2.z ), max( hl3.z, max( hl4.z * fineW, hl5.z * zoomFine ) ) ), 0.0, 0.92 );
 
 	} else if ( mid == 7i ) {
-		// HEMATITE: overlapping tilted tabular plates under the 3D iron-rose rosettes.
-		let v1 = semVoronoi( q * 0.58 + sOff * 0.2, 0.88 );
-		let vis1 = semOct( 1.4, resU, pixel );
-		let gMask = smoothstep( 0.02, 0.16, v1.y );
-		let p1 = semFacetedPits( q, 0.42, 0.45, 0.32, 0.2, 0i, 3.3, resU, pixel );
-		h = h + ( v1.z - 0.5 ) * 0.20 * gMask * vis1 - p1.x * 0.60 * gMask;
-		tone = ( v1.z - 0.5 ) * 0.18 * gMask * vis1;
-		cav = clamp( ( 1.0 - smoothstep( 0.0, 0.08, v1.y ) ) * 0.55 * vis1, 0.0, 0.85 );
+		// HEMATITE: dense interlocking platy iron-rose rosettes in real 3D relief at several sizes
+		// supporting the protruding 3D tabular hexagonal rosettes (no flat hex outline icons).
+		let hr1 = semHematiteRosettes( q, 1.85, 0.66, 0.44, 1.9, resU, pixel );
+		let hr2 = semHematiteRosettes( q, 0.66, 0.62, 1.63, 7.3, resU, pixel );
+		let hr3 = semHematiteRosettes( q, 0.21, 0.56, 2.71, 13.7, resU, pixel );
+		let hr4 = semHematiteRosettes( q, 0.072, 0.48, 0.98, 21.1, resU, pixel );
+		let fineW = 0.34 + 0.66 * zoomFine;
+		let microFrost = semFbm( q * 24.0 + sOff ) * 0.0024 * semOct( 0.025, resU, pixel );
+
+		h = h + hr1.x + hr2.x + hr3.x * fineW + hr4.x * zoomFine + microFrost;
+		tone = hr1.y * 0.55 + hr2.y * 0.50 + hr3.y * 0.42 * fineW + hr4.y * 0.35 * zoomFine;
+		cav = clamp( max( max( hr1.z, hr2.z ), max( hr3.z * fineW, hr4.z * zoomFine ) ), 0.0, 0.88 );
 
 	} else if ( mid == 9i ) {
 		// GRAPHITE: flat basal graphene sheets with wandering sharp step edges and soft wrinkles.
@@ -656,7 +1064,7 @@ fn semMineralSample( q: vec2f, mid: i32, viewW: f32, resU: f32, pixel: f32, seed
 
 	return vec3f( h, tone, cav );
 }
-`, [ semFbm, semNoise, semVoronoi, semSharpStep, semFacetedPits, semDislocationChain, semWidmanPlates, semOct ] );
+`, [ semFbm, semNoise, semVoronoi, semSharpStep, semFacetedPits, semDislocationChain, semWidmanPlates, semHaliteLayer, semJoggedCleavage, semCalcitePits, semSulfurPads, semHematiteRosettes, semOct ] );
 
 // Full lit SEM floor evaluation from 5-tap finite difference of semMineralSample.
 // Uses Everhart-Thornley directional side-detector illumination: dark charcoal ground,
@@ -4129,6 +4537,7 @@ function createNanoscaleLayer() {
 		const isFeldspar = shared.kindA.z;
 		const isOlivine = shared.kindA.w;
 		const isHalite = shared.kindB.x;
+		const isHematite = shared.kindB.y;
 		const isIron = shared.kindB.z;
 		const isSulfur = shared.kindC.x;
 		const tile = iShape.w.max( 0.5 );
@@ -4231,8 +4640,19 @@ function createNanoscaleLayer() {
 		const roundPos = vec3( p0.x.mul( nodBump ), p0.y.mul( blockH ).mul( nodBump ), p0.z.mul( nodBump ) );
 		const roundN = safeNorm( vec3( normalGeometry.x, normalGeometry.y.div( blockH.max( 0.2 ) ), normalGeometry.z ) );
 
+		// Hematite: crisp flat-faced thin hexagonal tabular blades with faceted 6-sided rims
+		// so tilted petals in an iron-rose rosette show stark side-detector face contrast.
+		const hemFaceAng = floor( ang.div( TAU / 6.0 ).add( 0.5 ) ).mul( TAU / 6.0 );
+		const hemRimMix = smoothstep( 0.86, 0.96, rXZ );
+		const hemN = safeNorm( mix(
+			vec3( float( 0.0 ), sign( p0.y ), float( 0.0 ) ),
+			vec3( cos( hemFaceAng ), sign( p0.y ).mul( 0.22 ), sin( hemFaceAng ) ),
+			hemRimMix
+		) );
+
 		let mineralPos = mix( crystalPos, roundPos, isRounded );
 		let mineralN = safeNorm( mix( crystalN, roundN, isRounded ) );
+		mineralN = safeNorm( mix( mineralN, hemN, isHematite ) );
 		mineralPos = mix( mineralPos, qPos, isQuartz );
 		mineralN = safeNorm( mix( mineralN, qN, isQuartz ) );
 		mineralPos = mix( mineralPos, sPos, isSulfur );
@@ -4249,7 +4669,7 @@ function createNanoscaleLayer() {
 		const rotated = rotateYXZ( shaped, iShape.x, iShape.y, iShape.z );
 		// Fine-tier (tile ~2.2) mineral crystals appear only once the view zooms narrower than their tile,
 		// preventing a cramped square patch of tiny crystals in the centre of the s = -6.5 view.
-		const zoomFineOnly = isQuartz.add( isSulfur ).add( isFeldspar ).add( isIron ).add( isCalcite ).add( isHalite ).clamp( 0, 1 );
+		const zoomFineOnly = isQuartz.add( isSulfur ).add( isFeldspar ).add( isIron ).add( isCalcite ).add( isHalite ).add( isHematite ).clamp( 0, 1 );
 		const fineZoomMask = mix( float( 1.0 ), smoothstep( 3.2, 1.35, shared.view.x ), iCol.w.mul( zoomFineOnly ) );
 		const sc = iPos.w.mul( tileFade ).mul( fineZoomMask );
 		const sink = shared.flatten.mul( 0.05 );
@@ -4305,7 +4725,26 @@ function createNanoscaleLayer() {
 		// Nanoscale 3D features (5-50 nm) are far below the light diffraction limit; they fade in only
 		// as the electron beam takes over so s = -5.9 never shows crisp sub-wavelength silhouettes.
 		const electronResolve = smoothstep( 0.52, 0.90, shared.grey.add( shared.labels ) );
-		featMat.colorNode = semShade( nWorld, viewDir, edgeBoost, cavity, membraneTex, labelTint, false );
+		const defaultCol = semShade( nWorld, viewDir, edgeBoost, cavity, membraneTex, labelTint, false );
+
+		// Hematite specularite blades: high-contrast directional side-detector shading matching
+		// semMineralSurface so tilted rosette petals range from dark charcoal shadow to bright silver,
+		// framed by a razor-thin secondary-electron rim along each hexagonal plate edge.
+		const hemDet = max( nWorld.dot( safeNorm( vec3( - 0.62, 0.58, 0.52 ) ) ), 0.0 );
+		const hemRimEdge = smoothstep( 0.93, 0.995, rDisc );
+		const hemVal = float( 0.010 )
+			.add( safePow( hemDet, 1.35 ).mul( 0.36 ).mul( stackAO ) )
+			.add( membraneTex.mul( 0.026 ) )
+			.add( hemRimEdge.mul( float( 0.16 ).add( hemDet.mul( 0.84 ) ) ).mul( 0.58 ) )
+			.clamp( 0.006, 0.92 );
+		const hemMono = vec3( hemVal );
+		const hemDrained = hemMono.mul( mix( vec3( 1.0 ), labelTint.mul( 1.45 ).add( vec3( 0.2 ) ), 0.58 ) ).mul( shared.keep );
+		const hemKeepPeak = max( shared.keep.x, max( shared.keep.y, shared.keep.z ) );
+		const hemMonoMix = max( shared.grey, smoothstep( 0.0, 0.16, hemKeepPeak ).oneMinus() );
+		const hemAfterGrey = mix( hemDrained, hemMono, hemMonoMix );
+		const hemCol = mix( hemAfterGrey, mix( hemMono, hemMono.mul( labelTint ).mul( 1.6 ), 0.62 ), shared.labels );
+
+		featMat.colorNode = mix( defaultCol, hemCol, isHematite );
 		featMat.opacityNode = shared.weight.mul( electronResolve ).mul( vTierMask ).mul( mix( float( 1.0 ), float( 0.56 ), isWater ) );
 
 	}
@@ -4646,57 +5085,79 @@ function createNanoscaleLayer() {
 
 		} else if ( profile.isHematite ) {
 
-			// Hematite "iron rose" platelet rosettes: clusters of thin tabular hexagonal platelets
-			// fanning radially outward at 25-55 degree tilts around shared centres.
+			// Hematite "iron rose" platy rosettes: blooming clusters of thin tabular hexagonal
+			// platelets fanning radially outward and upward from shared cores at varied 3D tilts,
+			// rooted firmly into the platy rosette floor at both s = -6.5 and s = -7.5.
 			let idx = 0;
+			const heroCoarseH = [
+				{ x: - 1.95, z: - 1.05, r: 0.52 },
+				{ x: 1.85, z: - 0.95, r: 0.56 },
+				{ x: - 0.35, z: - 2.05, r: 0.48 },
+				{ x: 2.15, z: 0.45, r: 0.46 },
+				{ x: - 2.10, z: 0.52, r: 0.44 },
+				{ x: 0.92, z: - 1.68, r: 0.34 }
+			];
+			const heroFineH = [
+				{ x: - 0.21, z: - 0.16, r: 0.088 },
+				{ x: 0.21, z: - 0.14, r: 0.094 },
+				{ x: - 0.02, z: - 0.32, r: 0.082 },
+				{ x: 0.19, z: 0.09, r: 0.070 },
+				{ x: - 0.23, z: 0.08, r: 0.072 }
+			];
 			const rosetteTiers = [
-				{ clusters: 34, petals: 8, tile: 16.0, minR: 0.42, maxR: 0.85, clearR: 2.1, fine: 0 },
-				{ clusters: 14, petals: 7, tile: 16.0, minR: 0.22, maxR: 0.36, clearR: 1.0, fine: 0 },
-				{ clusters: 36, petals: 7, tile: 2.2, minR: 0.055, maxR: 0.115, clearR: 0.0, fine: 1 }
+				{ clusters: 32, petals: 8, tile: 14.0, minR: 0.34, maxR: 0.66, clearR: 1.35, fine: 0 },
+				{ clusters: 22, petals: 7, tile: 9.0, minR: 0.16, maxR: 0.32, clearR: 0.68, fine: 0 },
+				{ clusters: 32, petals: 7, tile: 2.2, minR: 0.044, maxR: 0.105, clearR: 0.0, fine: 1 }
 			];
 			for ( const tier of rosetteTiers ) {
 
 				for ( let c = 0; c < tier.clusters && idx < FEAT_COUNT; c ++ ) {
 
-					let cx = ( rand() - 0.5 ) * tier.tile;
-					let cz = ( rand() - 0.5 ) * tier.tile;
-					if ( tier.fine && c < 3 ) {
-
-						cx = c === 0 ? - 0.17 : c === 1 ? 0.19 : 0.0;
-						cz = c === 0 ? - 0.14 : c === 1 ? - 0.12 : - 0.31;
-
-					} else if ( tier.clearR > 0 && Math.hypot( cx, cz ) < tier.clearR ) {
+					const presetC = ( tier.tile === 14.0 && c < heroCoarseH.length ) ? heroCoarseH[ c ] : null;
+					const presetF = ( tier.fine && c < heroFineH.length ) ? heroFineH[ c ] : null;
+					const preset = presetC || presetF;
+					let cx = preset ? preset.x : ( rand() - 0.5 ) * tier.tile;
+					let cz = preset ? preset.z : ( rand() - 0.5 ) * tier.tile;
+					if ( ! preset && tier.clearR > 0 && Math.hypot( cx, cz ) < tier.clearR ) {
 
 						const a = rand() * TAU;
 						const r = tier.clearR + rand() * ( tier.tile * 0.42 - tier.clearR );
 						cx = Math.cos( a ) * r;
 						cz = Math.sin( a ) * r;
 
+					} else if ( ! preset && tier.fine && Math.hypot( cx, cz + 0.08 ) < 0.34 ) {
+
+						const a = rand() * TAU;
+						const r = 0.36 + rand() * 0.64;
+						cx = Math.cos( a ) * r;
+						cz = Math.sin( a ) * r - 0.08;
+
 					}
 
-					const baseR = tier.minR + rand() * ( tier.maxR - tier.minR );
+					const baseR = preset ? preset.r : tier.minR + rand() * ( tier.maxR - tier.minR );
 					const baseYaw = rand() * TAU;
 					for ( let p = 0; p < tier.petals && idx < FEAT_COUNT; p ++, idx ++ ) {
 
-						// Plates overlap like fallen scales: nearly flat, each propped a little on its
-						// neighbour, with the low edge on the floor so none hangs in the air.
-						const a = baseYaw + ( p / tier.petals ) * TAU + ( rand() - 0.5 ) * 0.35;
-						const spread = baseR * ( 0.35 + rand() * 0.55 );
-						const r = baseR * ( 0.65 + rand() * 0.45 );
-						const fanTilt = 0.06 + rand() * 0.2;
-						const thick = r * 0.1;
+						// Inner petals stand steeper while outer plates overlap at shallower, varied
+						// tilts, rooted beneath the substrate so clusters read as organic iron roses.
+						const inner = p < 3;
+						const a = baseYaw + ( p / tier.petals ) * TAU + ( rand() - 0.5 ) * 0.52;
+						const spread = baseR * ( inner ? ( 0.14 + rand() * 0.24 ) : ( 0.40 + rand() * 0.44 ) );
+						const r = baseR * ( inner ? ( 0.52 + rand() * 0.32 ) : ( 0.68 + rand() * 0.42 ) );
+						const fanTilt = inner ? ( 0.42 + rand() * 0.34 ) : ( 0.14 + rand() * 0.30 );
+						const thick = 0.036 + rand() * 0.022;
 
-						fPos[ idx * 4 ] = cx + Math.cos( a ) * spread;
-						fPos[ idx * 4 + 1 ] = r * Math.sin( fanTilt ) + thick * 0.6 + p * thick * 0.35;
-						fPos[ idx * 4 + 2 ] = cz + Math.sin( a ) * spread;
+						fPos[ idx * 4 ] = cx + Math.sin( a ) * spread;
+						fPos[ idx * 4 + 1 ] = r * Math.sin( fanTilt ) * 0.42 + r * thick * 0.5 + ( p % 3 ) * r * 0.025;
+						fPos[ idx * 4 + 2 ] = cz + Math.cos( a ) * spread;
 						fPos[ idx * 4 + 3 ] = r;
 
 						fShape[ idx * 4 ] = a;
-						fShape[ idx * 4 + 1 ] = fanTilt;
-						fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.22;
+						fShape[ idx * 4 + 1 ] = - fanTilt;
+						fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.42;
 						fShape[ idx * 4 + 3 ] = tier.tile;
 
-						fCol[ idx * 4 ] = 0.1; // thin tabular hematite plate
+						fCol[ idx * 4 ] = thick; // razor-thin specularite platelet
 						fCol[ idx * 4 + 1 ] = rand();
 						fCol[ idx * 4 + 2 ] = 0;
 						fCol[ idx * 4 + 3 ] = tier.fine;
@@ -5022,135 +5483,12 @@ function createNanoscaleLayer() {
 
 			featBuf.geometry.instanceCount = idx;
 
-		} else if ( profile.isFeldspar ) {
-
-			// Feldspar: overlapping stepped cleavage terraces aligned along the primary (0.22 rad)
-			// and occasional ~88-degree cross-cleavage (1.76 rad) planes, carrying perthite lamellae
-			// seamlessly across their flat tops at both s = -6.5 and s = -7.5.
-			let idx = 0;
-			const heroFineF = [
-				{ x: - 0.23, z: - 0.17, r: 0.088, yaw: 0.22 },
-				{ x: 0.22, z: - 0.14, r: 0.095, yaw: 0.22 },
-				{ x: - 0.04, z: - 0.33, r: 0.082, yaw: 1.76 },
-				{ x: 0.19, z: 0.09, r: 0.072, yaw: 0.22 },
-				{ x: - 0.22, z: 0.08, r: 0.076, yaw: 0.22 }
-			];
-			const feldTiers = [
-				{ stacks: 40, steps: 2, tile: 16.0, minR: 0.42, maxR: 0.86, clearR: 1.55, fine: 0 },
-				{ stacks: 38, steps: 2, tile: 9.5, minR: 0.18, maxR: 0.38, clearR: 0.55, fine: 0 },
-				{ stacks: 48, steps: 2, tile: 2.3, minR: 0.045, maxR: 0.105, clearR: 0.0, fine: 1 }
-			];
-			for ( const tier of feldTiers ) {
-
-				for ( let m = 0; m < tier.stacks && idx < FEAT_COUNT; m ++ ) {
-
-					const preset = tier.fine && m < heroFineF.length ? heroFineF[ m ] : null;
-					let cx = preset ? preset.x : ( rand() - 0.5 ) * tier.tile;
-					let cz = preset ? preset.z : ( rand() - 0.5 ) * tier.tile;
-					if ( ! preset && tier.clearR > 0 && Math.hypot( cx, cz ) < tier.clearR ) {
-
-						const a = rand() * TAU;
-						const r = tier.clearR + rand() * ( tier.tile * 0.42 - tier.clearR );
-						cx = Math.cos( a ) * r;
-						cz = Math.sin( a ) * r;
-
-					} else if ( ! preset && tier.fine && Math.hypot( cx, cz + 0.08 ) < 0.34 ) {
-
-						const a = rand() * TAU;
-						const r = 0.36 + rand() * 0.65;
-						cx = Math.cos( a ) * r;
-						cz = Math.sin( a ) * r - 0.08;
-
-					}
-
-					const baseR = preset ? preset.r : tier.minR + rand() * ( tier.maxR - tier.minR );
-					const yaw = preset ? preset.yaw : ( rand() < 0.82 ? 0.22 : 1.76 );
-					const dx = Math.cos( yaw ), dz = Math.sin( yaw );
-					for ( let st = 0; st < tier.steps && idx < FEAT_COUNT; st ++, idx ++ ) {
-
-						const r = baseR * ( 1.0 - st * 0.26 );
-						const aspect = 0.055 + rand() * 0.045;
-						fPos[ idx * 4 ] = cx + dx * baseR * st * 0.24;
-						fPos[ idx * 4 + 1 ] = r * aspect * ( 0.45 + st * 1.15 );
-						fPos[ idx * 4 + 2 ] = cz + dz * baseR * st * 0.24;
-						fPos[ idx * 4 + 3 ] = r;
-
-						fShape[ idx * 4 ] = yaw;
-						fShape[ idx * 4 + 1 ] = ( rand() - 0.5 ) * 0.02;
-						fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.02;
-						fShape[ idx * 4 + 3 ] = tier.tile;
-
-						fCol[ idx * 4 ] = aspect;
-						fCol[ idx * 4 + 1 ] = rand();
-						fCol[ idx * 4 + 2 ] = 0;
-						fCol[ idx * 4 + 3 ] = tier.fine;
-
-					}
-
-				}
-
-			}
-
-			featBuf.geometry.instanceCount = idx;
-
-		} else if ( profile.isIce || profile.isOlivine ) {
-
-			// Ice (stepped hexagonal sublimation pits and grooved grain boundaries) and olivine
-			// (dislocation etch-pit chains and fracture steps) carry their full sculpted SEM relief
-			// directly in the floor heightfield with zero loose floating blocks.
-			featBuf.geometry.instanceCount = 0;
-
 		} else {
 
-			// Halite and calcite also grow loose single crystals sitting on their cleaved faces:
-			// cubes for salt, skewed rhombs for calcite.
-			let idx = 0;
-			if ( profile.isHalite || profile.isCalcite ) {
-
-				const scatter = [
-					{ count: 22, tile: 16.0, minR: 0.14, maxR: 0.32, clearR: 1.9, fine: 0 },
-					{ count: 40, tile: 2.2, minR: 0.025, maxR: 0.07, clearR: 0.32, fine: 1 }
-				];
-				for ( const tier of scatter ) {
-
-					for ( let m = 0; m < tier.count && idx < FEAT_COUNT; m ++, idx ++ ) {
-
-						let cx = ( rand() - 0.5 ) * tier.tile;
-						let cz = ( rand() - 0.5 ) * tier.tile;
-						if ( Math.hypot( cx, cz ) < tier.clearR ) {
-
-							const a = rand() * TAU;
-							const r = tier.clearR + rand() * ( tier.tile * 0.42 - tier.clearR );
-							cx = Math.cos( a ) * r;
-							cz = Math.sin( a ) * r;
-
-						}
-
-						const r = tier.minR + rand() * ( tier.maxR - tier.minR ) * rand();
-						const aspect = profile.isHalite ? 0.85 + rand() * 0.3 : 0.55 + rand() * 0.25;
-						fPos[ idx * 4 ] = cx;
-						fPos[ idx * 4 + 1 ] = r * aspect * 0.8;
-						fPos[ idx * 4 + 2 ] = cz;
-						fPos[ idx * 4 + 3 ] = r;
-
-						// Salt cubes keep the face's lattice; calcite rhombs lie at random turns.
-						fShape[ idx * 4 ] = profile.isHalite ? ( rand() < 0.8 ? 0 : TAU / 8 ) : rand() * TAU;
-						fShape[ idx * 4 + 1 ] = ( rand() - 0.5 ) * 0.06;
-						fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.06;
-						fShape[ idx * 4 + 3 ] = tier.tile;
-
-						fCol[ idx * 4 ] = aspect;
-						fCol[ idx * 4 + 1 ] = rand();
-						fCol[ idx * 4 + 2 ] = 0;
-						fCol[ idx * 4 + 3 ] = tier.fine;
-
-					}
-
-				}
-
-			}
-
-			featBuf.geometry.instanceCount = idx;
+			// Ice, olivine, feldspar, calcite and halite carry their full sculpted SEM relief
+			// directly in the floor heightfield with unified side-detector lighting and zero
+			// loose floating pillow-blocks.
+			featBuf.geometry.instanceCount = 0;
 
 		}
 

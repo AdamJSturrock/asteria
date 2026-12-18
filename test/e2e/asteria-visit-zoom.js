@@ -192,7 +192,7 @@ describe( 'Black hole Synge framing and exact inverse', () => {
 
 	} );
 
-	it( 'frames a single black hole so shadow, photon ring and inner accretion disc fill ~60% of screen height', () => {
+	it( 'frames a single black hole so its shadow fills two thirds of the screen height and the inner disc most of it', () => {
 
 		const height = 1080;
 		const env = makeDefaultEnv( { aspect: 16 / 9 } );
@@ -203,13 +203,12 @@ describe( 'Black hole Synge framing and exact inverse', () => {
 		const focalPx = ( height / 2 ) * FOCAL_Y;
 		const radiusPx = bh.horizonPixels( focalPx, rs, d );
 
-		// Shadow + photon ring alone (b_crit = 2.598 R_s) and shader inner-disc
-		// peak radius (3.3 R_s) fill ~47% and 60% of screen height respectively.
+		// Shadow + photon ring (b_crit = 2.598 R_s) fill two thirds of the screen
+		// height; the shader's inner-disc peak radius (3.3 R_s) reaches ~84%.
 		const shadowHeightFrac = ( 2 * bh.criticalImpact * radiusPx ) / height;
 		const innerPeakHeightFrac = ( 2 * 3.3 * radiusPx ) / height;
-		assert( Math.abs( innerPeakHeightFrac - 0.6 ) < 1e-11, `inner disc peak fraction ${ innerPeakHeightFrac }` );
-		assert( shadowHeightFrac >= 0.45 && shadowHeightFrac <= 0.52,
-			`shadow height fraction ${ shadowHeightFrac.toFixed( 3 ) } should sit just below 60% so inner disc reaches ~60%` );
+		assert( Math.abs( shadowHeightFrac - 0.66 ) < 1e-11, `shadow height fraction ${ shadowHeightFrac }` );
+		assert( innerPeakHeightFrac > 0.8 && innerPeakHeightFrac < 0.9, `inner disc peak fraction ${ innerPeakHeightFrac }` );
 
 		// Measure the actual vertical span of shadow + photon ring + bright inner disc
 		// (>= 50% of inner-disc peak radiance) from the shader's own geodesic loop.
@@ -227,7 +226,7 @@ describe( 'Black hole Synge framing and exact inverse', () => {
 
 			const innerFrac = ( ( topB + botB ) * radiusPx ) / height;
 			assert(
-				innerFrac >= 0.56 && innerFrac <= 0.69,
+				innerFrac >= 0.75 && innerFrac <= 1.0,
 				`${ label }: shadow+inner-disc fills ${ ( innerFrac * 100 ).toFixed( 1 ) }% of screen height (top=${ topB.toFixed( 2 ) }, bot=${ botB.toFixed( 2 ) } R_s, d=${ dInRs.toFixed( 2 ) } R_s)`
 			);
 
@@ -237,13 +236,13 @@ describe( 'Black hole Synge framing and exact inverse', () => {
 		const oldDInRs = 7.5 * FOCAL_Y;
 		assert( dInRs < oldDInRs * 0.75, `new distance ${ dInRs.toFixed( 2 ) } R_s should be well below old ${ oldDInRs.toFixed( 2 ) } R_s` );
 
-		// Portrait viewport fits the same feature to 60% of screen width without clipping.
+		// A portrait viewport fits the shadow to two thirds of the screen width.
 		const portraitEnv = makeDefaultEnv( { aspect: 390 / 844 } );
 		const bhP = loadBlackHoleMath( portraitEnv );
 		const dP = bhP.coreDistance( 0, 4e6 );
 		const radiusPxP = bhP.horizonPixels( ( 844 / 2 ) * FOCAL_Y, rs, dP );
-		const innerWidthFrac = ( 2 * 3.3 * radiusPxP ) / 390;
-		assert( Math.abs( innerWidthFrac - 0.6 ) < 1e-9, `portrait width fraction ${ innerWidthFrac }` );
+		const shadowWidthFrac = ( 2 * bhP.criticalImpact * radiusPxP ) / 390;
+		assert( Math.abs( shadowWidthFrac - 0.66 ) < 1e-9, `portrait width fraction ${ shadowWidthFrac }` );
 
 	} );
 

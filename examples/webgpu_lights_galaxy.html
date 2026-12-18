@@ -9278,14 +9278,14 @@
 
 			let nucleusFlight = null;
 
-			// Frame the shadow (b_crit = 2.598 R_s), photon ring and inner accretion
-			// disc (3.3 R_s peak/glow radius in nucleusDisc/nucleusTrace) to ~60%
-			// of screen height (or width on portrait). For binaries, keep both
-			// orbiting members inside the viewport.
+			// Arrive with the shadow (b_crit = 2.598 R_s) filling two thirds of the
+			// screen height (or width on portrait), so the photon ring and the inner
+			// disc fill the view and the disc runs off both sides. For binaries,
+			// keep both orbiting members inside the viewport.
 			function coreHalfHeight( binary, mass, aspect ) {
 
-				const innerRadius = 3.3;
-				const single = innerRadius / 0.6 / Math.min( 1, aspect );
+				const shadowFill = 0.66, innerRadius = 3.3;
+				const single = criticalImpact / shadowFill / Math.min( 1, aspect );
 				if ( ! binary ) return single;
 				const primary = binary.primary / mass;
 				const secondary = 1 - primary;

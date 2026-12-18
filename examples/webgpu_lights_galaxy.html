@@ -4422,6 +4422,12 @@
 				if ( progress === 1 ) {
 
 					journey = null;
+					if ( currentStats.mass && epochLight.value > 0 && controls.target.length() < 0.035 && canFollowCentre() ) {
+
+						controls.minDistance = nucleusMinDistance();
+
+					}
+
 					interfaceState();
 
 				}
@@ -5211,17 +5217,34 @@
 
 			}
 
+			// Exact inverse of horizonPixels: distance at which shader radius
+			// `halfHeight` (in R_s) reaches the top and bottom of the viewport.
+			function horizonDistance( horizon, focalLength, halfHeight ) {
+
+				const angle = Math.atan( criticalImpact / ( halfHeight * focalLength ) );
+				const inverse = ( 1 - 2 * Math.cos( ( Math.PI + 2 * angle ) / 3 ) ) / 3;
+				return horizon / inverse;
+
+			}
+
+			// Allow scrolling in to the innermost stable circular orbit (3 R_s),
+			// safely outside the 1.5 R_s photon sphere where Synge's formula diverges.
+			function nucleusMinDistance( id = currentGalaxy, mass = currentStats.mass ) {
+
+				return 3 * horizonRadius( id, mass );
+
+			}
+
 			function updateLens( enabled ) {
 
 				camera.updateMatrixWorld();
 				centreView.setScalar( 0 ).applyMatrix4( camera.matrixWorldInverse );
 				const depth = - centreView.z;
 				const centred = controls.target.length() < 0.035;
-				// Keep both members in frame even at maximum projected separation.
 				const binary = enabled && binaryFor( currentGalaxy, currentStats.mass );
 				const rs = horizonRadius( currentGalaxy, currentStats.mass );
 				controls.minDistance = enabled && centred && canFollowCentre() ?
-					( binary ? coreDistance() : 11 * rs ) : 0.001;
+					nucleusMinDistance( currentGalaxy, currentStats.mass ) : 0.001;
 				lensView.value.w = 0;
 				// This is a post-process. Project XY independently of the sky's near
 				// clip plane, which can be well outside the observer at this scale.
@@ -5634,22 +5657,7 @@
 
 			function lockOn() {
 
-				setLock( true );
-
-				const centre = targetPoint();
-				const offset = camera.position.clone().sub( centre );
-				const distance = offset.length();
-				approach = {
-					direction: offset.normalize(), distance, initial: camera.getWorldDirection( new THREE.Vector3() ),
-					end: Math.min( distance, deep ? 0.13 : 0.55 )
-				};
-				flightDuration = THREE.MathUtils.clamp( Math.log( distance / approach.end ) * 0.65, 1.2, 6 );
-				zoomTime = 0;
-				zooming = true;
-				flying = false;
-				journey = null;
-				frozen = false;
-				interfaceState();
+				enterSystem();
 
 			}
 
@@ -5934,6 +5942,7 @@
 
 				if ( mode !== 'auto' ) return;
 				if ( ! point || distant ) return clearTarget();
+				const same = pick?.id === point.id && ( pick.child || 0 ) === point.child && ( pick.leaf || 0 ) === point.leaf;
 				pick = { ...point, time: instant };
 				const sector = colours[ point.id * 4 + 2 ];
 				const location = galaxyProfile( currentGalaxy );
@@ -5944,12 +5953,14 @@
 				const sol = ! regionId && ! currentGalaxy && ! point.id && ! point.child && ! point.leaf;
 				const name = sol ? 'Sol' : starName( currentGalaxy, point.id, point.child, point.leaf );
 				const grouped = procedural && ( deep ? ! point.leaf : ! point.child ) && ! sol;
-				trackTarget( { kind: wide && onArm ? 'Spiral arm' : grouped ? 'Star · group anchor' : 'Star',
-					title: wide && onArm ? part : name,
-					description: wide && onArm ? location.name + ' · ' + name : ( sol ? 'Orion Spur · ' : part + ' · ' ) +
+				const enter = expedition.cruising || same;
+				const showArm = wide && onArm && ! enter;
+				trackTarget( { kind: showArm ? 'Spiral arm' : grouped ? 'Star · group anchor' : 'Star',
+					title: showArm ? part : name,
+					description: showArm ? location.name + ' · ' + name : ( sol ? 'Orion Spur · ' : part + ' · ' ) +
 					stellarStats( currentGalaxy, point.id, point.child, point.leaf, colours[ point.id * 4 + 3 ] ),
 					action: 'Fly closer' } );
-				if ( expedition.cruising ) return enterSystem();
+				if ( enter ) return enterSystem();
 				followLabel();
 				setLock( true );
 				if ( journey || flying ) {
@@ -8912,6 +8923,16 @@
 				if ( pick?.id === undefined || document.querySelector( 'dialog[open]' ) ) return;
 				if ( planetary && planetary.source !== pick ) disposeSystem();
 				if ( planetary?.anchored ) rebaseSystem( false );
+				if ( el( 'survey-kind' ).textContent === 'Spiral arm' ) {
+
+					const { id, child = 0, leaf = 0 } = pick;
+					const sol = ! regionId && ! currentGalaxy && ! id && ! child && ! leaf;
+					const arm = el( 'survey-title' ).textContent;
+					trackTarget( { kind: sol ? 'You are here' : 'Star', title: sol ? 'Sol' : starName( currentGalaxy, id, child, leaf ),
+						description: ( sol ? 'Orion Spur' : arm ) + ' · ' + stellarStats( currentGalaxy, id, child, leaf, colours[ id * 4 + 3 ] ), action: 'Fly closer' } );
+
+				}
+
 				setScale( false );
 				setCinema( false );
 				journey = approach = nucleusFlight = null;
@@ -8924,6 +8945,7 @@
 
 					planetary.component = null;
 					planetary.selected = planetary.moon = - 1;
+					if ( ! systemPanel.hidden ) describePlanet();
 
 				}
 
@@ -9177,12 +9199,31 @@
 			}
 
 			let nucleusFlight = null;
+
+			// Frame the shadow (b_crit = 2.598 R_s), photon ring and inner accretion
+			// disc (3.3 R_s peak/glow radius in nucleusDisc/nucleusTrace) to ~60%
+			// of screen height (or width on portrait). For binaries, keep both
+			// orbiting members inside the viewport.
+			function coreHalfHeight( binary, mass, aspect ) {
+
+				const innerRadius = 3.3;
+				const single = innerRadius / 0.6 / Math.min( 1, aspect );
+				if ( ! binary ) return single;
+				const primary = binary.primary / mass;
+				const secondary = 1 - primary;
+				const reach = primary * binary.separation + innerRadius * secondary;
+				const byWidth = reach / ( 0.78 * aspect );
+				const byHeight = ( 0.5 * primary * binary.separation + innerRadius * secondary ) / 0.75;
+				return Math.max( single, byWidth, byHeight );
+
+			}
+
 			function coreDistance( id = currentGalaxy, mass = currentStats.mass ) {
 
 				const binary = binaryFor( id, mass );
-				const halfWidth = binary ? binary.separation * binary.primary / mass + 5 : 7.5;
 				const focalLength = camera.projectionMatrix.elements[ 5 ];
-				return horizonRadius( id, mass ) * halfWidth * focalLength / Math.min( 1, camera.aspect );
+				const halfHeight = coreHalfHeight( binary, mass, camera.aspect );
+				return horizonDistance( horizonRadius( id, mass ), focalLength, halfHeight );
 
 			}
 
@@ -9259,7 +9300,12 @@
 				camera.position.copy( from ).multiplyScalar( along );
 				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( t, 0, 0.25 ) ) );
 				camera.lookAt( controls.target );
-				if ( t === 1 ) nucleusFlight = null;
+				if ( t === 1 ) {
+
+					nucleusFlight = null;
+					if ( currentStats.mass && epochLight.value > 0 ) controls.minDistance = nucleusMinDistance();
+
+				}
 
 			}
 
@@ -9385,6 +9431,7 @@
 					zooming = false;
 					journey = null;
 					approach = null;
+					systemFlight = null;
 					setLock( ! locked );
 					interfaceState();
 

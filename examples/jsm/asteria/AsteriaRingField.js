@@ -502,15 +502,16 @@ fn ringHaze(dir: vec3f, height: f32, tau: f32) -> f32 {
 	let up = select(-dir.y,dir.y,height >= 0.0);
 	let h = abs(height);
 	let s = max(abs(up),0.002);
-	var t = 0.0;
-	if (up > 0.0) {
-		let unresolved = mix(${ DUST.toFixed( 3 ) },1.0,1.0-smoothstep(0.0,0.15,up));
-		t += tau*0.5*exp(-h/${ ( 2 * LAYER ).toFixed( 1 ) })*unresolved;
-	}
+	// Away from the plane the eye sees the dust beyond it, towards the plane the
+	// dust between it and the ring. The two blend across the horizon, so its
+	// brightest strip never ends in a line there.
+	let away = smoothstep(-0.03,0.03,up);
+	let unresolved = mix(${ DUST.toFixed( 3 ) },1.0,1.0-smoothstep(0.0,0.15,max(up,0.0)));
+	var t = tau*0.5*exp(-h/${ ( 2 * LAYER ).toFixed( 1 ) })*unresolved*away;
 	// The painted sheet stands for all of it from higher up: fade before it is dropped.
 	// Thin, dusty rings keep a halo too, so their edge never ends in a line; gaps have none.
 	let halo = max(tau,0.6)*smoothstep(0.0,0.05,tau)*${ ( HALO_SHARE / 2 ).toFixed( 4 ) }*(1.0-smoothstep(${ ( 4 * HALO_HEIGHT ).toFixed( 1 ) },${ ( 7 * HALO_HEIGHT ).toFixed( 1 ) },h));
-	t += halo*select(1.0-exp(-h/${ HALO_HEIGHT.toFixed( 1 ) }),exp(-h/${ HALO_HEIGHT.toFixed( 1 ) }),up > 0.0);
+	t += halo*mix(1.0-exp(-h/${ HALO_HEIGHT.toFixed( 1 ) }),exp(-h/${ HALO_HEIGHT.toFixed( 1 ) }),away);
 	return 0.92*(1.0-exp(-t/s));
 }
 ` );

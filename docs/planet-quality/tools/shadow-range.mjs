@@ -46,7 +46,9 @@ results.link = link;
 const seats = [
 	[ '40m', 40, - 15, 130 ], [ '150m', 150, - 15, 130 ], [ '300m', 300, - 15, 130 ],
 	// The audit's own 300 m seat, which hides the ship; here it is shown.
-	[ 'audit-300m', 300, - 9, 100 ]
+	[ 'audit-300m', 300, - 9, 100 ],
+	// Ground from 190 m out, across the change from the near range to the far one.
+	[ '40m-down', 40, - 35, 130 ]
 ];
 
 const builds = {
@@ -348,11 +350,17 @@ async function limit( seconds, name, work ) {
 
 }
 
+// Turning can cost height, so climb and aim again until the ship is within 8%.
 const at = ( page, altitude, pitch, azimuth ) => page.evaluate( async ( altitude, pitch, azimuth ) => {
 
 	const A = window.A;
-	if ( altitude ) await A.to( altitude );
-	await A.aim( pitch, azimuth );
+	for ( let i = 0; i < 4; i ++ ) {
+
+		if ( altitude ) await A.to( altitude );
+		await A.aim( pitch, azimuth );
+		if ( ! altitude || Math.abs( A.altitude() / altitude - 1 ) < 0.08 ) return;
+
+	}
 
 }, altitude, pitch, azimuth );
 
@@ -416,7 +424,7 @@ try {
 
 	}
 
-	// Hover, then fly on at 150 m.
+	// Hover at 150 m, then fly on nearly level from 165 m.
 	for ( const name of pair ) {
 
 		await limit( 300, name + ' strips', async () => {
@@ -425,27 +433,33 @@ try {
 			await page.bringToFront();
 			await at( page, 150, - 15, 130 );
 			await strip( name, 'hover', [] );
-			await page.evaluate( () => window.A.run( 90, 1 / 60, [ 'KeyW' ] ) );
+			await at( page, 165, - 4, 130 );
+			await page.evaluate( () => window.A.run( 60, 1 / 60, [ 'KeyW' ] ) );
 			await strip( name, 'fly', [ 'KeyW' ] );
 
 		} );
 
 	}
 
-	// Frame time, alternating which build goes first.
+	// Frame time, alternating which build goes first: hovering at 40 m and at
+	// 150 m, and flying on from 165 m.
 	for ( let round = 0; round < rounds; round ++ ) {
 
 		for ( const name of round % 2 ? pair.slice().reverse() : pair ) {
 
-			await limit( 300, name + ' timing ' + round, async () => {
+			await limit( 400, name + ' timing ' + round, async () => {
 
 				const page = builds[ name ].page;
 				await page.bringToFront();
+				const row = { round, build: name, load: loadavg()[ 0 ] };
+				await at( page, 40, - 15, 130 );
+				row.low = await page.evaluate( () => window.A.play( { frames: 180 } ) );
 				await at( page, 150, - 15, 130 );
-				const hover = await page.evaluate( () => window.A.play( { frames: 180 } ) );
-				const fly = await page.evaluate( () => window.A.play( { frames: 180, keys: [ 'KeyW' ] } ) );
-				results.timing.push( { round, build: name, load: loadavg()[ 0 ], hover, fly } );
-				log( name, 'round', round, 'hover', JSON.stringify( hover ), 'fly', JSON.stringify( fly ) );
+				row.hover = await page.evaluate( () => window.A.play( { frames: 180 } ) );
+				await at( page, 165, - 4, 130 );
+				row.fly = await page.evaluate( () => window.A.play( { frames: 180, keys: [ 'KeyW' ] } ) );
+				results.timing.push( row );
+				log( name, 'round', round, JSON.stringify( row ) );
 
 			} );
 

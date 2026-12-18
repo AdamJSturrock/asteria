@@ -451,7 +451,7 @@ fn giantRingShade(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, l
 // A thin sheet of ice and dust, scattering light once. Seen from the sunlit
 // side it reflects. From the other side only what filters through is left,
 // and fine dust with the sun behind it shines brightest of all.
-const giantRing = wgslFn( `
+export const giantRing = wgslFn( `
 fn giantRing(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, eye: vec3f, light: vec3f, sunlight: vec3f, body: vec3f) -> vec4f {
 	let p = vec3f(point.x,0.0,point.y);
 	let radial = length(p);

@@ -12,10 +12,11 @@
 // All GPU memory is shared by every ring, since the pilot is only ever inside one.
 import * as THREE from 'three/webgpu';
 import {
-	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, positionGeometry,
+	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, positionGeometry, positionWorld,
 	sampler, storage, texture, texture3D, uint, uintBitsToFloat, uniform, uniformArray, unpackHalf2x16, unpackUnorm4x8, varying, vec2, vec3, vec4, vertexIndex, wgslFn
 } from 'three/tsl';
 import { RING_INNER, RING_OUTER, RING_SAMPLES, ringProfile } from './AsteriaGasGiant.js';
+import { giantRing } from './AsteriaCloudTops.js';
 import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, blockShapes, grooves, iceNoise, octave, tileOf } from './AsteriaRingBlocks.js';
 
 const TAU = Math.PI * 2;
@@ -29,6 +30,8 @@ const TOTAL = LIMIT.reduce( ( a, b ) => a + b, 0 ), MAX_TILES = 8192;
 const COCKPIT = [ 5, 0, 0 ], CHASE = [ 14, 88, 34 ];
 // Grains too fine to draw stay in the sheet, except right around an eye down in the layer.
 const HAZE = 2000;
+// The field draws the sheet itself out to this far from the eye, in metres.
+const PATCH = 2e6;
 
 const ringHash = wgslFn( `
 fn ringHash(v: u32) -> u32 {
@@ -138,6 +141,17 @@ fn ringPath(start: f32, end: f32, span: f32) -> f32 {
 }
 `, [ ringColumn ] );
 
+// The level of detail for a block so many pixels across, where its list starts, and how long it may grow.
+const ringLevel = wgslFn( `
+fn ringLevel(pixels: f32) -> vec3u {
+	var level = 0u;
+	${ SWITCH.map( ( s, l ) => `if (pixels >= ${ s.toFixed( 1 ) }) { level = ${ l + 1 }u; }` ).join( '\n\t' ) }
+	let base = array<u32,${ LEVELS }>(${ BASE.map( b => b + 'u' ).join( ',' ) });
+	let limit = array<u32,${ LEVELS }>(${ LIMIT.map( b => b + 'u' ).join( ',' ) });
+	return vec3u(level,base[level],limit[level]);
+}
+` );
+
 const ringPack = wgslFn( `
 fn ringPack(p: vec3f, scale: f32) -> vec4u {
 	return bitcast<vec4u>(vec4f(p,scale));
@@ -160,9 +174,35 @@ fn ringLit(p: vec3f, size: f32, key: u32, phase: f32, height: f32, depth: f32, e
 }
 `, [ ringSpin, ringColumn, ringRandom ] );
 
+// How bright the sheet is per unit of its cover, seen from here, against the
+// average of sunlight on a lumpy block. The sheet is a layer of many blocks, so
+// light bounced between them fills in what a single block leaves dark. Below
+// the sheet's brightness the blocks gain a fill of ring light. Above it, they
+// dim. Only small blocks, which take over from the sheet, follow it closely:
+// a block seen large keeps its own light and shade.
+const ringMatch = wgslFn( `
+fn ringMatch(p: vec3f, depth: f32, light: vec3f) -> vec2f {
+	let v = -normalize(p);
+	let leave = max(abs(v.y),0.015);
+	let enter = 0.18+0.82*abs(light.y);
+	var bounce = enter/(enter+leave)*(1.0-exp(-depth*(1.0/enter+1.0/leave)));
+	if (v.y*light.y < 0.0) {
+		let spread = select(leave-enter,0.004,abs(leave-enter) < 0.004);
+		bounce = enter/spread*(exp(-depth/(enter+spread))-exp(-depth/enter));
+	}
+	let cover = 1.0-exp(-depth/leave);
+	let turned = -dot(light,v);
+	let ice = 0.62+0.75*pow(max(0.0,-turned),2.0)+0.5*pow(max(0.0,-turned),60.0);
+	let sheet = bounce/max(cover,0.0008)*ice*6.6;
+	let a = acos(clamp(dot(light,v),-1.0,1.0));
+	let block = 3.2*0.75*max((sin(a)+(3.14159265-a)*cos(a))/3.14159265,0.02);
+	return select(vec2f(sheet/block,0.0),vec2f(1.0,(sheet-block)/3.2),sheet >= block);
+}
+` );
+
 // The planet's shadow with sunset light at its edge, and the colour of the ice, as on the sheet.
 const ringLook = wgslFn( `
-fn ringLook(p: vec3f, key: u32, stuff: vec4f, eye: vec3f, light: vec3f, metres: f32) -> vec4u {
+fn ringLook(p: vec3f, key: u32, stuff: vec4f, eye: vec3f, light: vec3f, metres: f32, depth: f32, pixels: f32) -> vec4u {
 	let at = eye+p/metres;
 	let along = max(0.0,-dot(at,light));
 	let miss = length(at+along*light);
@@ -170,9 +210,9 @@ fn ringLook(p: vec3f, key: u32, stuff: vec4f, eye: vec3f, light: vec3f, metres: 
 	let day = smoothstep(1.0-blur,1.0+blur,miss);
 	let colour = mix(vec3f(0.96,0.96,0.95),vec3f(0.95,0.71,0.48),stuff.z)*(0.18+0.82*stuff.y)*(0.88+0.24*ringRandom(key,16u));
 	let shape = u32(floor(ringRandom(key,6u)*${ SHAPES }.0));
-	return vec4u(pack2x16float(vec2f(day,0.55+0.6*ringRandom(key,15u))),shape | (key << 8u),pack4x8unorm(vec4f(colour,stuff.w)),0u);
+	return vec4u(pack2x16float(vec2f(day,0.55+0.6*ringRandom(key,15u))),shape | (key << 8u),pack4x8unorm(vec4f(colour,stuff.w)),pack2x16float(mix(min(ringMatch(p,depth,light),vec2f(6.0,8.0)),vec2f(1.0,0.0),smoothstep(4.0,40.0,pixels))));
 }
-`, [ ringRandom ] );
+`, [ ringRandom, ringMatch ] );
 
 const ringTurn = wgslFn( `
 fn ringTurn(q: vec4f, v: vec3f) -> vec3f {
@@ -183,7 +223,7 @@ fn ringTurn(q: vec4f, v: vec3f) -> vec3f {
 // Bright frosted faces, deep blue ice where the frost has broken away, light
 // glowing through thin edges and small glints. extra: day, frost line, size, seed.
 const ringIce = wgslFn( `
-fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: vec3f, object: vec3f, surface: vec2f, lit: vec4f, tone: vec4f, extra: vec4f, light: vec3f, sunlight: vec3f, body: vec3f, planet: vec3f) -> vec3f {
+fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: vec3f, object: vec3f, surface: vec2f, lit: vec4f, tone: vec4f, extra: vec4f, match: vec2f, light: vec3f, sunlight: vec3f, body: vec3f, planet: vec3f) -> vec3f {
 	let v = normalize(-at);
 	let size = extra.z;
 	// Crags follow the size of the block. Frost has the same grain on every block, in metres.
@@ -221,25 +261,26 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	let hollow = min(1.0,surface.y+0.6*pit);
 	let nl = dot(n,light);
 	let rim = mix(vec3f(1.0,0.45,0.2),vec3f(1.0),smoothstep(0.0,1.0,extra.x));
-	let solar = sunlight*rim*(extra.x*lit.x);
+	let solar = sunlight*rim*(extra.x*lit.x*match.x);
 	// Light from the ring all around, and from the planet.
 	let enter = 0.18+0.82*abs(light.y);
 	let under = lit.z*select(0.3,1.0,light.y >= 0.0);
 	let over = lit.w*select(1.0,0.3,light.y >= 0.0);
 	let ground = tone.rgb*sunlight*(enter*extra.x*0.3)*(under*clamp(0.5-0.5*n.y,0.0,1.0)+over*clamp(0.5+0.5*n.y,0.0,1.0));
 	let shine = body*sunlight*(lit.y*2.5*clamp(0.2+0.8*dot(n,planet),0.0,1.0));
-	let around = (ground+shine+vec3f(0.0015))*(1.0-0.6*hollow);
+	let fill = sunlight*rim*(extra.x*match.y*(0.45+0.55*lit.x));
+	let around = (ground+shine+fill+vec3f(0.0015))*(1.0-0.6*hollow);
 	let through = pow(max(0.0,-dot(v,light)),4.0);
 	let thin = pow(1.0-abs(dot(n,v)),2.5);
 	// Frost is rough and bright, brightest with the sun behind the eye.
 	let back = pow(max(0.0,dot(v,light)),6.0);
-	let frost = tone.rgb*(solar*(clamp((nl+0.25)/1.25,0.0,1.0)*(1.0+0.5*back)*(1.0-0.3*hollow)+through*thin*0.5)+around);
+	let frost = tone.rgb*(solar*(clamp((nl+0.25)/1.25,0.0,1.0)*(1.0+0.5*back)*(1.0-0.3*hollow)+through*pow(thin,1.2)*0.8)+around);
 	// Ice is clear: a sharp highlight off its faces, and sunlight scattered through it.
 	let halfway = normalize(light+v);
 	let gloss = pow(max(0.0,dot(n,halfway)),220.0)*(0.04+0.96*pow(1.0-max(0.0,dot(v,halfway)),5.0))*step(0.0,nl)*14.0;
 	let tint = smoothstep(-0.35,0.35,a.y-0.5+0.6*grain);
 	let deep = mix(vec3f(0.04,0.19,0.55),vec3f(0.2,0.42,0.75),tint)*(0.55+0.6*dot(tone.rgb,vec3f(0.333)));
-	let glow = vec3f(0.2,0.55,1.0)*(through*(0.25+2.5*thin)+0.12*clamp(-nl,0.0,1.0));
+	let glow = vec3f(0.2,0.55,1.0)*(through*(0.06+2.2*thin)+0.05*clamp(-nl,0.0,1.0));
 	let ice = deep*(solar*clamp(nl,0.0,1.0)*(1.0-0.3*hollow)+around)+solar*(glow*deep*2.2+vec3f(gloss));
 	// Glints off single crystals of frost, while they are no smaller than a pixel.
 	let cell = bitcast<vec3u>(vec3i(floor(metre*12.0)));
@@ -250,13 +291,14 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 }
 `, [ ringHash ] );
 
-// The sheet's remaining share of its depth, seen from the eye. reach: how far
-// the smallest blocks are drawn, in planet radii, or 0 when no blocks are.
-// low: how much of the dust near the eye has gone to the layer around it.
-const ringFade = wgslFn( `
-fn ringFade(alpha: f32, point: vec3f, eye: vec3f, reach: f32, low: f32, haze: f32, dust: f32) -> f32 {
-	if (reach <= 0.0) { return alpha; }
-	let d = length(eye-point);
+// The sheet's remaining share of its depth at distance d from the eye, all
+// lengths in one unit. reach: how far the smallest blocks are drawn, 0 when
+// none are. Grains too fine to draw stay in the sheet, except right around an
+// eye down in the layer, where a plane cannot stand for them: low says how
+// far down. dust: the table's own share of dust, which never becomes blocks.
+const ringLeft = wgslFn( `
+fn ringLeft(d: f32, reach: f32, low: f32, haze: f32, dust: f32) -> f32 {
+	if (reach <= 0.0) { return 1.0; }
 	var sum = 0.0;
 	var far = reach;
 	for (var k = 0; k < ${ OCTAVES }; k++) {
@@ -265,8 +307,16 @@ fn ringFade(alpha: f32, point: vec3f, eye: vec3f, reach: f32, low: f32, haze: f3
 		far *= 2.0;
 	}
 	let near = 1.0-smoothstep(0.5*haze,haze,d);
-	let left = max(1e-4,1.0-sum*${ ( ( 1 - DUST ) / OCTAVES ).toFixed( 6 ) }*(1.0-dust)-${ DUST.toFixed( 3 ) }*near*low);
-	return 1.0-pow(1.0-min(alpha,0.9999),left);
+	return max(0.0,1.0-sum*${ ( ( 1 - DUST ) / OCTAVES ).toFixed( 6 ) }*(1.0-dust))*(1.0-low*near);
+}
+` );
+
+// Close in, the field draws the sheet itself. The two halves share its depth across a band.
+const ringHalf = wgslFn( `
+fn ringHalf(alpha: f32, left: f32, d: f32, radius: f32, near: f32) -> f32 {
+	let w = select(1.0,smoothstep(0.75*radius,radius,d),radius > 0.0);
+	let share = left*select(w,1.0-w,near > 0.5);
+	return 1.0-pow(1.0-min(alpha,0.9999),max(share,1e-5));
 }
 ` );
 
@@ -345,26 +395,14 @@ function createEngine( renderer ) {
 				If( grow.greaterThan( 0.01 ).and( seen.greaterThan( 0.5 ) ).and( hidden.lessThan( 4.5 ) ), () => {
 
 					const pixels = size.mul( grow ).mul( focal ).div( d.max( 0.01 ) );
-					const level = uint( 0 ).toVar(), base = uint( BASE[ 0 ] ).toVar(), limit = uint( LIMIT[ 0 ] ).toVar();
-					for ( let l = 1; l < LEVELS; l ++ ) {
+					const choice = ringLevel( { pixels } ).toVar();
+					const slot = atomicAdd( counts.element( choice.x.mul( 5 ).add( 1 ) ), uint( 1 ) ).toVar();
+					If( slot.lessThan( choice.z ), () => {
 
-						If( pixels.greaterThanEqual( SWITCH[ l - 1 ] ), () => {
-
-							level.assign( l );
-							base.assign( BASE[ l ] );
-							limit.assign( LIMIT[ l ] );
-
-						} );
-
-					}
-
-					const slot = atomicAdd( counts.element( level.mul( 5 ).add( 1 ) ), uint( 1 ) ).toVar();
-					If( slot.lessThan( limit ), () => {
-
-						const at = base.add( slot ).mul( 3 );
+						const at = choice.y.add( slot ).mul( 3 );
 						written.element( at ).assign( ringPack( { p, scale: size.mul( grow ) } ) );
 						written.element( at.add( 1 ) ).assign( ringLit( { p, size, key, phase, height: camY.add( p.y ), depth, eye, light, metres } ) );
-						written.element( at.add( 2 ) ).assign( ringLook( { p, key, stuff, eye, light, metres } ) );
+						written.element( at.add( 2 ) ).assign( ringLook( { p, key, stuff, eye, light, metres, depth, pixels } ) );
 
 					} );
 
@@ -405,7 +443,7 @@ function createEngine( renderer ) {
 		const extra = vec4( unpackHalf2x16( w2.x ), scale, w2.y.shiftRight( 8 ).toFloat().div( 16777216 ) );
 		material.colorNode = ringIce( {
 			grains, grainsSampler: sampler( grains ), normal: varying( ringTurn( { q, v: shape.xyz } ) ), at: varying( placed ), object: varying( object ), surface: varying( more.xy ),
-			lit: varying( lit ), tone: varying( unpackUnorm4x8( w2.z ) ), extra: varying( extra ), light, sunlight, body, planet
+			lit: varying( lit ), tone: varying( unpackUnorm4x8( w2.z ) ), extra: varying( extra ), match: varying( unpackHalf2x16( w2.w ) ), light, sunlight, body, planet
 		} ).mul( gain );
 		const mesh = new THREE.Mesh( geometry, material );
 		mesh.name = 'Ring ice ' + l;
@@ -485,13 +523,13 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 	}
 
 	// The pilot's camera in the sheet's frame. It trails the ship in chase view.
-	const reach = uniform( 0 ), low = uniform( 0 ), haze = uniform( HAZE / metres ), seat = uniform( new THREE.Vector3() );
+	const reach = uniform( 0 ), low = uniform( 0 ), seat = uniform( new THREE.Vector3() ), radius = uniform( 0 );
 	const bands = new Map();
 	const ringEye = new THREE.Vector3(), ringLight = new THREE.Vector3(), up = new THREE.Vector3( 0, 1, 0 );
 	const toRing = new THREE.Quaternion(), spin = new THREE.Quaternion(), turn = new THREE.Quaternion(), offset = new THREE.Vector3();
 	const centre = new THREE.Vector3(), radial = new THREE.Vector3(), along = new THREE.Vector3(), trail = new THREE.Vector3(), back = new THREE.Quaternion();
 	const pixels = new THREE.Vector2();
-	let near = false, live = false, cells = 280, budget = 1, frames = 0, reading = false;
+	let near = false, live = false, close = false, cells = 280, budget = 1, frames = 0, reading = false, sheet = null;
 	idle( () => shapes() );
 
 	// Most a band of one octave can hold, kept as the pilot flies along it.
@@ -511,22 +549,62 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 
 	}
 
+	const dustAt = r => texture( dusty, vec2( r.sub( RING_INNER ).div( RING_OUTER - RING_INNER ), 0.5 ) ).r;
+
+	// The sheet near the eye, drawn here in metres from the camera, where the
+	// planets' pass would need a near plane too close for its depth to hold. The
+	// same shader as the far sheet, so the two cannot be told apart.
+	function nearSheet() {
+
+		const map = new THREE.DataTexture( Uint16Array.from( values, THREE.DataUtils.toHalfFloat ), RING_SAMPLES, 1, THREE.RGBAFormat, THREE.HalfFloatType );
+		map.magFilter = THREE.LinearFilter;
+		map.minFilter = THREE.LinearMipmapLinearFilter;
+		map.generateMipmaps = true;
+		map.anisotropy = 8;
+		map.needsUpdate = true;
+		const rings = texture( map, vec2( 0 ) );
+		const here = uniform( new THREE.Vector3() ), sun = uniform( new THREE.Vector3( 0, 1, 0 ) ), depth = uniform( 0 );
+		const point = here.add( positionWorld.div( metres ) );
+		const colour = giantRing( { rings, ringsSampler: sampler( rings ), point: vec3( point.x, point.z, 0 ), eye: here, light: sun, sunlight, body: uniform( body ) } );
+		const material = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide } );
+		material.name = 'Ring sheet near';
+		const d = positionWorld.length();
+		const left = ringLeft( { d, reach: reach.mul( metres ), low, haze: float( HAZE ), dust: dustAt( vec2( point.x, point.z ).length() ) } );
+		material.colorNode = colour.rgb.mul( gain ?? 1 );
+		material.opacityNode = ringHalf( { alpha: colour.a, left, d, radius: float( PATCH ), near: float( 1 ) } );
+		const geometry = new THREE.RingGeometry( 0, 1, 160, 48 ).rotateX( - Math.PI / 2 );
+		const mesh = new THREE.Mesh( geometry, material );
+		mesh.frustumCulled = false;
+		mesh.scale.setScalar( PATCH );
+		const scene = new THREE.Scene();
+		scene.add( mesh );
+		const camera = new THREE.PerspectiveCamera();
+		return { scene, camera, mesh, here, sun, depth, dispose() {
+
+			geometry.dispose();
+			material.dispose();
+			map.dispose();
+
+		} };
+
+	}
+
 	const field = {
 
-		/** The sheet's opacity once blocks have taken their share of its depth. */
+		/** The far sheet's opacity once blocks and the near sheet have taken their share of its depth. */
 		fade: alpha => {
 
-			const point = vec3( positionGeometry.x, 0, positionGeometry.y );
-			const dust = texture( dusty, vec2( point.length().sub( RING_INNER ).div( RING_OUTER - RING_INNER ), 0.5 ) ).r;
-			return ringFade( { alpha, point, eye: seat, reach, low, haze, dust } );
+			const point = vec3( positionGeometry.x, 0, positionGeometry.y ), d = seat.sub( point ).length();
+			const left = ringLeft( { d, reach, low, haze: float( HAZE / metres ), dust: dustAt( point.length() ) } );
+			return ringHalf( { alpha, left, d, radius, near: float( 0 ) } );
 
 		},
 
 		/**
 		 * Called before the planets are drawn. mesh: the planet. active: the
 		 * pilot is flying in space. detail: 0.32 to 1, fewer blocks when low.
-		 * seconds: the clock of the system. Returns the distance from the eye to
-		 * the ring's material in planet radii, for the near plane.
+		 * seconds: the clock of the system. Returns how near the near plane may
+		 * come, as a distance in planet radii.
 		 */
 		prepare( mesh, active, detail = 1, seconds = 0 ) {
 
@@ -542,39 +620,70 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			// Shaders compile well before the first block could be seen.
 			near = active && inner < outer && span < 4 * far;
 			live = near && span < far && engine?.ready === true;
+			close = active && inner < outer && span < 0.6 * PATCH;
 			reach.value = live ? cells * octave( 0 ).cell / metres : 0;
+			radius.value = close ? PATCH / metres : 0;
 			// Last frame's camera behind the ship, carried into the planet's frame.
 			seat.value.copy( trail ).applyQuaternion( back.copy( mesh.quaternion ).invert() ).divideScalar( metres ).add( eye.value );
-			low.value = 1 - THREE.MathUtils.smoothstep( Math.abs( seat.value.y * metres ), 2 * LAYER, 6 * LAYER );
+			low.value = 1 - THREE.MathUtils.smoothstep( Math.abs( seat.value.y * metres ), LAYER, 5 * LAYER );
 			field.phase = ( seconds % PERIOD ) / PERIOD;
 			field.detail = detail;
-			// Blocks stay clear of the near plane, so it only has to spare the sheet beyond them.
-			return active ? Math.max( clearance, 600 / metres ) : Infinity;
+			// The near sheet spares the planets' pass a near plane closer than this.
+			return active ? close ? 5 * PATCH / metres : clearance : Infinity;
 
 		},
 
-		/** Draws the blocks into the flight frame, from the pilot's camera, before the hull. */
+		/** Draws the near sheet and the blocks into the flight frame, from the pilot's camera, before the hull. */
 		draw( renderer, view ) {
 
 			trail.copy( view.position );
 			if ( near && ! engine ) engine = createEngine( renderer );
-			if ( ! live ) return;
-			const { tileData, tileKeys, camera, uniforms } = engine;
-			engine.own( field, values );
+			if ( ! close && ! live ) return;
 
 			// The camera, in the ring's frame and relative to itself.
 			view.updateMatrixWorld();
 			offset.copy( view.position ).applyQuaternion( toRing );
 			const cx = ringEye.x * metres + offset.x, cy = ringEye.y * metres + offset.y, cz = ringEye.z * metres + offset.z;
+			turn.copy( toRing ).multiply( view.quaternion );
+			const cockpit = view.position.lengthSq() < 1;
+			const clear = renderer.autoClear;
+			renderer.autoClear = false;
+			if ( close ) {
+
+				sheet ??= nearSheet();
+				const { scene, camera, mesh, here, sun } = sheet;
+				camera.fov = view.fov;
+				camera.aspect = view.aspect;
+				camera.zoom = view.zoom;
+				camera.near = 1;
+				camera.far = 2 * PATCH;
+				camera.updateProjectionMatrix();
+				camera.quaternion.copy( turn );
+				camera.updateMatrixWorld();
+				mesh.position.set( 0, - cy, 0 );
+				here.value.set( cx / metres, cy / metres, cz / metres );
+				sun.value.copy( ringLight );
+				renderer.render( scene, camera );
+
+			}
+
+			if ( ! live ) {
+
+				renderer.autoClear = clear;
+				return;
+
+			}
+
+			const { tileData, tileKeys, camera, uniforms } = engine;
+			engine.own( field, values );
 			camera.fov = view.fov;
 			camera.aspect = view.aspect;
 			camera.zoom = view.zoom;
-			const cockpit = view.position.lengthSq() < 1;
 			camera.near = cockpit ? 0.5 : 2;
 			camera.far = cells * octave( OCTAVES - 1 ).cell * 1.1 + 400;
 			camera.updateProjectionMatrix();
 			camera.position.set( 0, 0, 0 );
-			camera.quaternion.copy( turn.copy( toRing ).multiply( view.quaternion ) );
+			camera.quaternion.copy( turn );
 			camera.updateMatrixWorld();
 			engine.plan();
 			const focal = renderer.getDrawingBufferSize( pixels ).y * camera.projectionMatrix.elements[ 5 ] / 2;
@@ -650,6 +759,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			u.gain.value = gain ? gain.value : 1;
 			field.tiles = count;
 			engine.draw( count );
+			renderer.autoClear = clear;
 			// Pull the reach in before a level fills up, and let it out again slowly.
 			if ( count > 0.85 * MAX_TILES ) budget = Math.max( 0.3, budget * 0.95 );
 			if ( ++ frames % 6 === 0 && ! reading ) {
@@ -673,6 +783,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 
 			bands.clear();
 			dusty.dispose();
+			sheet?.dispose();
 
 		},
 

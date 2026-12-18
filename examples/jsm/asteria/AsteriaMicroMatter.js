@@ -468,17 +468,15 @@ fn atomVolume(
 		let isCore = k == 0i;
 		let isOuter = k == lastIdx;
 
-		// A sphere of radius R touches the top and bottom of the frame at
-		// ratio 0.54 and its sides at 0.75. Spheres are gone before their
-		// rim reaches the edges, the bright 1s core a little sooner. Lobes
-		// are separate petals: a d clover facing the viewer keeps its leaves
-		// inside the frame until about ratio 1.3, and with three p axes seen
-		// down their diagonal the far petals stay in view even after the
-		// camera has passed inside the shell, while the near ones swing out
-		// past the edges or fade at the lens.
+		// The frame's half height spans about 0.57 radians. A shell's glow
+		// reaches about 1.4 R, so spheres are gone by ratio 0.36, before
+		// their edge can lie across the top and bottom of the view; lobes
+		// are separate petals with dark gaps and may grow until they too
+		// would spill over the edges. Seen from inside, lobes only ever
+		// wash the view, so they never linger once the camera is in them.
 		let flower = occ.w > 0.5;
-		let sphereFade = select( smoothstep( 0.34, 0.56, ratio ), smoothstep( 0.26, 0.46, ratio ), isCore );
-		let lobeFade = select( smoothstep( 0.95, 1.4, ratio ), smoothstep( 1.1, 1.7, ratio ), flower );
+		let sphereFade = select( smoothstep( 0.20, 0.36, ratio ), smoothstep( 0.16, 0.30, ratio ), isCore );
+		let lobeFade = select( smoothstep( 0.70, 1.10, ratio ), smoothstep( 0.70, 1.05, ratio ), flower );
 		var vis = 1.0 - select( sphereFade, lobeFade, lobed );
 		// Nested inner shells that have shrunk to a few pixels would pile
 		// into one white blob at the centre; keep them as a modest core.
@@ -522,7 +520,7 @@ fn atomVolume(
 
 			let b4 = beta2 * beta2;
 			let sCol = ( b4 * b4 + 0.5 * b4 * beta2 + 0.28125 * b4 + 0.1172 * beta2 + 0.0256 ) * exp( - 4.0 * beta2 ) * 5.0;
-			acc = acc + midTint * ( sCol * ( 1.0 - smoothstep( 0.34, 0.56, ratio ) ) );
+			acc = acc + midTint * ( sCol * ( 1.0 - smoothstep( 0.20, 0.36, ratio ) ) );
 
 		}
 
@@ -561,7 +559,7 @@ fn atomVolume(
 				let xx = x * x;
 				let radial = xx * xx * exp( 2.0 * ( 1.0 - xx ) );
 				let ang = occ.x * ux2 * ux2 + occ.y * uy2 * uy2 + occ.z * uz2 * uz2;
-				dens = radial * ang * 1.3;
+				dens = radial * ang * 0.9;
 
 			} else {
 
@@ -572,7 +570,7 @@ fn atomVolume(
 				let cXY = 4.0 * ux2 * uy2;
 				let cYZ = 4.0 * uy2 * uz2;
 				let cZX = 4.0 * uz2 * ux2;
-				dens = radial * ( cXY * cXY + 0.22 * ( cYZ * cYZ + cZX * cZX ) ) * 1.4;
+				dens = radial * ( cXY * cXY + 0.22 * ( cYZ * cYZ + cZX * cZX ) ) * 1.0;
 
 			}
 
@@ -1586,6 +1584,9 @@ function createMoleculeLayer( shared ) {
 				const az = wrap( atomPosData[ base + 2 ] - pz, spanZ );
 				const r = atomPosData[ base + 3 ] * 1.15;
 
+				// Hydrogens are skipped: one in front of its oxygen would make the
+				// dive a bare 1s atom on its way to the oxygen nucleus below.
+				if ( shared.lattice.numbers?.[ i ] === 1 ) continue;
 				const vx = ax - ox, vy = ay - oy, vz = az - oz;
 				const t = vx * dx + vy * dy + vz * dz;
 				if ( t <= nearCut ) continue;
@@ -1593,14 +1594,8 @@ function createMoleculeLayer( shared ) {
 				const perp2 = Math.max( 0, v2 - t * t );
 				if ( perp2 <= r * r ) {
 
-					// A hydrogen in front of its oxygen would make the dive a bare
-					// 1s atom on its way to the oxygen nucleus, so a heavier atom on
-					// the same centre ray wins.
 					const tHit = t - Math.sqrt( Math.max( 0, r * r - perp2 ) );
-					const light = ( shared.lattice.numbers?.[ i ] || 8 ) === 1;
-					const hitLight = hitIdx >= 0 && ( shared.lattice.numbers?.[ hitIdx ] || 8 ) === 1;
-					const better = hitIdx < 0 || ( light === hitLight ? tHit < hitDist : hitLight );
-					if ( tHit > 0 && better ) {
+					if ( tHit > 0 && tHit < hitDist ) {
 
 						hitDist = tHit;
 						hitIdx = i;

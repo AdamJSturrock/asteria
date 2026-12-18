@@ -941,7 +941,7 @@ const hit = { edge: 0, level: 0, width: 0 };
 // Apply one survey to a height of the original planet. X and Y are in cells.
 // The planet's finer relief rides on top, strongest on steep rock, so the
 // two grounds share every boulder where they meet at the rim.
-export function carve( survey, x, y, h, water = null ) {
+export function carve( survey, x, y, h, water = null, limit = 0 ) {
 
 	const { n, spacing, heights, surface, blend, rock, rivers, origin } = survey;
 	if ( water ) water.edge = water.valley = Infinity;
@@ -954,11 +954,12 @@ export function carve( survey, x, y, h, water = null ) {
 	const detail = h - sampleGrid( heights, n, x, y );
 	let ground = sampleGrid( surface, n, x, y ) + detail * ( survey.keep ? sampleGrid( survey.keep, n, x, y ) : 1 - 0.92 * worn );
 	const steep = sampleGrid( rock, n, x, y );
-	if ( steep > 0.004 ) {
+	if ( steep > 0.004 && limit < 142 ) {
 
-		// Broken rock on the steeper faces, with sharp crests.
+		// Broken rock on the steeper faces, with sharp crests. Rings too
+		// coarse to draw an octave leave it out, as the planet's relief does.
 		const u = ( x + origin[ 0 ] ) * spacing, v = ( y + origin[ 1 ] ) * spacing;
-		const a = noise( u / 71, v / 71, 91 ), b = noise( u / 27 + a, v / 27, 47 ), c = noise( u / 9, v / 9 + b, 13 );
+		const a = noise( u / 71, v / 71, 91 ), b = limit < 54 ? noise( u / 27 + a, v / 27, 47 ) : 0.35, c = limit < 18 ? noise( u / 9, v / 9 + b, 13 ) : 0;
 		ground += steep * ( 13 * ( 0.35 - Math.abs( a ) ) + 5.5 * ( 0.35 - Math.abs( b ) ) + 1.4 * c );
 
 	}

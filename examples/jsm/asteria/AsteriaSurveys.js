@@ -648,7 +648,7 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 				const w = weight * ( share + SPARE * cover );
 				if ( w <= 0 ) continue;
 				const main = water && w > best;
-				const worn = carve( entry.survey, cx, cy, h, main ? water : null );
+				const worn = carve( entry.survey, cx, cy, h, main ? water : null, limit );
 				sum += w * ( dry ? weather( entry.survey, cx, cy, worn, limit ) : worn );
 				total += w;
 				if ( ! main ) continue;

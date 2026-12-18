@@ -556,27 +556,89 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
-	let changed = false;
+	// Height above the sea of one sample, with what it is made of, its river,
+	// its drift and its place on the ground texture, written at index k.
+	const heights = new Float32Array( count );
+	let spent = 0;
+	function measure( wx, wz, step, k, height, trait, drift, uv ) {
+
+		spent ++;
+		if ( relief ) relief.traits.rough = relief.traits.sand = relief.traits.melt = 0;
+		// Leave out bands too fine for this ring to draw.
+		const h = height[ k ] = elevation( wx, wz, 2 * step );
+		trait[ k * 4 ] = relief ? relief.traits.rough : 0;
+		trait[ k * 4 + 1 ] = relief ? relief.traits.sand : 0;
+		trait[ k * 4 + 2 ] = relief ? relief.traits.melt : 0;
+		// Past the banks, the distance to the river's middle.
+		trait[ k * 4 + 3 ] = Number.isFinite( river.edge ) ? river.edge : river.valley;
+		drift[ k ] = river.drift;
+		if ( natural ) {
+
+			// mappedElevation has already located this point on the globe.
+			uv[ k * 2 ] = point.dot( frame.east ) - origin.x;
+			uv[ k * 2 + 1 ] = point.dot( frame.south ) - origin.y;
+
+		} else {
+
+			uv[ k * 2 ] = wx;
+			uv[ k * 2 + 1 ] = wz;
+
+		}
+
+		return h;
+
+	}
+
+	// When new ground arrives, a ring works out its new samples over several
+	// frames, then shows them all at once. Rebuilding a whole ring in one
+	// frame took longer than the frame. Returns what is left of the budget.
+	function prefetch( level, budget ) {
+
+		const { x, z, step } = level;
+		let cache = level.cache;
+		if ( ! cache || cache.revision !== revision || cache.x !== x || cache.z !== z || cache.step !== step ) {
+
+			cache = level.cache ??= { heights: new Float32Array( count ), traits: new Float32Array( count * 4 ), drifts: new Float32Array( count ), projected: new Float32Array( count * 2 ) };
+			Object.assign( cache, { revision, x, z, step, done: 0 } );
+
+		}
+
+		for ( ; cache.done < count && budget > 0; cache.done ++, budget -- ) {
+
+			const k = cache.done, i = k % row, j = ( k - i ) / row;
+			measure( x + ( i - cells / 2 ) * step, z + ( j - cells / 2 ) * step, step, k, cache.heights, cache.traits, cache.drifts, cache.projected );
+
+		}
+
+		return budget;
+
+	}
+
 	function updateLevel( level, x, z, step, inner ) {
 
 		const geometry = level.mesh.geometry;
 		const { position } = geometry.attributes;
 		const holeX = inner ? ( inner.x - x ) / step + cells / 4 : - cells;
 		const holeZ = inner ? ( inner.z - z ) / step + cells / 4 : - cells;
-		const worn = level.revision !== revision && refresh > 0;
+		const cache = level.cache, ready = !! cache && cache.done === count && cache.revision === revision && cache.x === x && cache.z === z && cache.step === step;
+		// New ground replaces a ring once its samples are ready, unless every
+		// ring must change at once.
+		const worn = level.revision !== revision && refresh > 0 && ( ready || refresh === Infinity );
 		const moved = worn || level.x !== x || level.z !== z || step !== level.step;
 		if ( ! moved && holeX === level.holeX && holeZ === level.holeZ ) return;
 		const { samples: raw, projected, known } = spare;
 		if ( moved ) {
 
-			const same = level.step === step && level.revision === revision;
-			if ( level.revision !== revision ) {
+			// A ring still waiting for new ground slides with the eye on the
+			// samples it has, and takes the new ground once it is ready.
+			const same = level.step === step && ! worn;
+			if ( level.revision !== revision && ( worn || level.step !== step ) ) {
 
 				level.revision = revision;
 				if ( level.step > 0 ) {
 
 					refresh --;
-					changed = true;
+					level.rebuilt = true;
 
 				}
 
@@ -603,6 +665,16 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			level.samples = raw;
 			level.projected = projected;
 
+			if ( ready ) {
+
+				// Shading the new ring costs about a third of working it out.
+				spent += count / 3;
+				traits.set( cache.traits );
+				drifts.set( cache.drifts );
+				projected.set( cache.projected );
+
+			}
+
 			let lift = 0;
 			level.weights.fill( - 1 );
 			for ( let j = 0, k = 0; j <= cells; j ++ ) {
@@ -614,29 +686,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 					if ( ! known[ k ] ) {
 
 						const r2 = wx * wx + wz * wz;
-						if ( relief ) relief.traits.rough = relief.traits.sand = relief.traits.melt = 0;
-						// Leave out bands too fine for this ring to draw.
-						const h = elevation( wx, wz, 2 * step );
+						const h = ready ? cache.heights[ k ] : measure( wx, wz, step, k, heights, traits, drifts, projected );
 						raw[ n ] = h - r2 / ( radius + Math.sqrt( Math.max( 0, radius * radius - r2 ) ) );
 						raw[ n + 1 ] = h;
-						traits[ k * 4 ] = relief ? relief.traits.rough : 0;
-						traits[ k * 4 + 1 ] = relief ? relief.traits.sand : 0;
-						traits[ k * 4 + 2 ] = relief ? relief.traits.melt : 0;
-						// Past the banks, the distance to the river's middle.
-						traits[ k * 4 + 3 ] = Number.isFinite( river.edge ) ? river.edge : river.valley;
-						drifts[ k ] = river.drift;
-						if ( natural ) {
-
-							// mappedElevation has already located this point on the globe.
-							projected[ k * 2 ] = point.dot( frame.east ) - origin.x;
-							projected[ k * 2 + 1 ] = point.dot( frame.south ) - origin.y;
-
-						} else {
-
-							projected[ k * 2 ] = wx;
-							projected[ k * 2 + 1 ] = wz;
-
-						}
 
 						raw[ n + 13 ] = woods ? woodland( wx, wz, h, step ) : 0;
 
@@ -958,13 +1010,13 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 		let step = 0.5 * 2 ** first;
 		refresh = Math.max( refresh, 1 );
-		changed = false;
 		let index = first, inner = null;
 		for ( let i = 0; i < first; i ++ ) if ( levels[ i ] ) levels[ i ].mesh.visible = false;
 		footprint.value = far * 0.94;
 		rim.value = smooth( altitude, 2500, 5500 );
 		if ( water ) water.above.value = smooth( altitude, 0, 0.25 );
 
+		spent = 0;
 		do {
 
 			const snap = step * 8;
@@ -977,8 +1029,24 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 		} while ( step * 18 < far );
 
-		// A ring blends into the next one out, so both need the new ground.
-		if ( changed ) for ( const level of levels ) level?.weights.fill( - 1 );
+		// Rings waiting for new ground work it out, finest first, with what the
+		// rings that moved this frame left of a fifth of a ring.
+		for ( let i = first, budget = count / 5 - spent; i < index && budget > 0 && refresh !== Infinity; i ++ ) {
+
+			const level = levels[ i ];
+			if ( level.step > 0 && level.revision !== revision ) budget = prefetch( level, budget );
+
+		}
+
+		// A ring blends into the next one out, so the ring inside one with new
+		// ground blends again.
+		for ( let i = 0; i < levels.length; i ++ ) {
+
+			if ( ! levels[ i ]?.rebuilt ) continue;
+			levels[ i ].rebuilt = false;
+			levels[ i - 1 ]?.weights.fill( - 1 );
+
+		}
 
 		for ( let i = first; i < index; i ++ ) {
 

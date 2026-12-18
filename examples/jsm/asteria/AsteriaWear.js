@@ -126,6 +126,8 @@ const groove = t => Math.max( 0, t ) ** 2 - 0.123;
 export function weather( survey, x, y, ground, limit ) {
 
 	const { wear, spacing, n, surface, blend, origin, seed, wind } = survey;
+	// Rings too coarse to show any of it skip it all.
+	if ( limit >= 60 && ! ( wear.wind > 0 && wind && limit < 500 ) ) return ground;
 	const worn = sampleGrid( blend, n, x, y );
 	if ( worn <= 0 ) return ground;
 	// The fall line of the worn ground, in metres of height per cell.

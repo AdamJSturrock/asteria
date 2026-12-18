@@ -529,26 +529,49 @@ fn ringSparkle(dir: vec3f, light: vec3f) -> f32 {
 }
 `, [ ringHash ] );
 
-// Where the floor meets the horizon it thins into separate grains instead of
-// ending in a line: cells of the sky about a pixel across, fixed to the ring,
-// which thin and vary the more the closer to the horizon they lie. s: how far
-// from the horizon, as a sine; span: from how far it starts; fade: 1 to thin
-// to nothing at the horizon, as from the ring's shadowed side. Returns cover and brightness.
-const ringThin = wgslFn( `
-fn ringThin(dir: vec3f, s: f32, span: f32, fade: f32) -> vec2f {
-	let size = max(length(fwidth(dir))*1.15,1e-5);
-	let t = 1.0-smoothstep(0.003,span,s);
-	if (t <= 0.0) { return vec2f(1.0); }
-	let a = vec2f(atan2(dir.z,dir.x),asin(clamp(dir.y,-1.0,1.0)));
-	let c = bitcast<vec2u>(vec2i(floor(a/size)));
-	let g = ringHash((c.x*83492791u) ^ (c.y*73856093u) ^ 29u);
-	let u = f32(g >> 8u)/16777216.0;
-	let v = f32(g & 255u)/255.0;
-	// Seen from the shadowed side fewer and fewer grains remain, none at the horizon itself.
-	let cover = mix(1.0-t*(0.3+0.65*u),smoothstep(1.2*t-0.1,1.2*t+0.1,u),fade);
-	return vec2f(cover,1.0+t*(0.5*v-0.15));
+// Smooth noise from 0 to 1 on a unit lattice: soft blobs, never hard cells.
+const ringSoft = wgslFn( `
+fn ringSoft(a: vec2f, salt: u32) -> f32 {
+	let i = floor(a);
+	let f = a-i;
+	let u = f*f*(3.0-2.0*f);
+	var n: array<f32,4>;
+	for (var c = 0; c < 4; c++) {
+		let o = bitcast<vec2u>(vec2i(i)+vec2i(c & 1,c >> 1u));
+		n[c] = f32(ringHash((o.x*83492791u) ^ (o.y*73856093u) ^ salt) >> 8u)/16777216.0;
+	}
+	return mix(mix(n[0],n[1],u.x),mix(n[2],n[3],u.x),u.y);
 }
 `, [ ringHash ] );
+
+// Where the floor meets the horizon it thins out instead of ending in a line:
+// a fade mottled by soft noise a few pixels across, fixed to the ring's frame.
+// s: how far from the horizon, as a sine; span: from how far it starts; fade:
+// 1 to thin to nothing at the horizon, as from the ring's shadowed side.
+// Returns cover and brightness. ringThinMean is its average cover, for the
+// painted sheet beyond, so the two meet without a seam.
+const ringThin = wgslFn( `
+fn ringThin(dir: vec3f, s: f32, span: f32, fade: f32) -> vec2f {
+	// A lattice two to four pixels across, the same size all along the horizon.
+	let pixel = max(max(length(dpdx(dir)),length(dpdy(dir))),1e-6);
+	let size = exp2(ceil(log2(pixel*2.0)));
+	let t = 1.0-smoothstep(0.003,span,s);
+	if (t <= 0.0) { return vec2f(1.0); }
+	let a = vec2f(atan2(dir.z,dir.x),asin(clamp(dir.y,-1.0,1.0)))/size;
+	let n = ringSoft(a,29u);
+	let m = ringSoft(a+vec2f(17.3,5.1),31u);
+	let top = 1.0-t*(0.3+0.65*n);
+	let below = clamp(1.0-1.2*t+(n-0.5)*1.6*t*(1.0-t),0.0,1.0);
+	return vec2f(mix(top,below,fade),1.0+t*(0.5*m-0.15));
+}
+`, [ ringSoft ] );
+
+const ringThinMean = wgslFn( `
+fn ringThinMean(s: f32, span: f32, fade: f32) -> f32 {
+	let t = 1.0-smoothstep(0.003,span,s);
+	return mix(1.0-0.625*t,clamp(1.0-1.2*t,0.0,1.0),fade);
+}
+` );
 
 const ringGrain = wgslFn( `
 fn ringGrain(at: vec3f, anchor: vec2f, wide: vec2f) -> vec2f {
@@ -1015,7 +1038,10 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 
 			const point = vec3( positionGeometry.x, 0, positionGeometry.y ), d = seat.sub( point ).length();
 			const left = ringLeft( { d, reach, side, haze: float( HAZE / metres ), dust: dustAt( point.length() ) } );
-			return ringHalf( { alpha, left, d, radius, near: float( 0 ) } );
+			// Beside the near sheet, the painted sheet beyond thins at the horizon as the near one does.
+			const below = select( seat.y.mul( light.y ).lessThan( 0 ), float( 1 ), float( 0 ) );
+			const thin = ringThinMean( { s: seat.y.abs().div( d.max( 1e-9 ) ), span: mix( float( 0.06 ), float( 0.13 ), below ), fade: below } );
+			return ringHalf( { alpha, left, d, radius, near: float( 0 ) } ).mul( select( radius.greaterThan( 0 ), thin, float( 1 ) ) );
 
 		},
 

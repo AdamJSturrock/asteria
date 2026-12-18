@@ -2,7 +2,7 @@ import { createCockpit } from './AsteriaCockpit.js';
 import { createStage } from './AsteriaBackdrop.js';
 import { createVTOL } from './AsteriaVTOL.js';
 import * as THREE from 'three/webgpu';
-import { uniform } from 'three/tsl';
+import { attribute, cos, float, mix, sin, smoothstep as tslSmoothstep, uniform, uv, vec3 } from 'three/tsl';
 import { createReef } from './AsteriaReef.js';
 import { createShoals } from './AsteriaShoals.js';
 import { createGeography } from './AsteriaGeography.js';
@@ -16,6 +16,8 @@ import { createPilot } from './AsteriaPilot.js';
 import { createDrive } from './AsteriaDrive.js';
 import { createOutpost } from './AsteriaOutpost.js';
 import { CSMShadowNode } from '../csm/CSMShadowNode.js';
+import { createMicro } from './AsteriaMicro.js';
+import { LOWEST, colourAt, formatLength, materials } from './AsteriaScale.js';
 
 const { clamp, smoothstep, lerp, damp } = THREE.MathUtils;
 const element = id => document.getElementById( id );
@@ -333,7 +335,16 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	function draw( renderer, time, height, dt, thrust, heat, landed, extend, hover, detached, craft, submergence ) {
+	function syncSun( at = camera.position ) {
+
+		turn();
+		const elevation = localUp.subVectors( at, globe.position ).normalize().dot( sun );
+		redden( key.color, elevation );
+		return localUp;
+
+	}
+
+	function draw( renderer, time, height, dt, thrust, heat, landed, extend, hover, detached, craft, submergence, microNear = 0 ) {
 
 		const { x, y, z } = camera.position;
 		const altitude = Math.max( 0, localUp.subVectors( camera.position, globe.position ).length() - radius );
@@ -341,6 +352,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		const daylight = smoothstep( elevation, - 0.13, 0.08 );
 		camera.aspect = renderer.domElement.width / renderer.domElement.height;
 		camera.near = clamp( height * 0.0009, 0.065, detached ? radius * 0.01 : 2 );
+		if ( microNear > 0 ) camera.near = Math.min( camera.near, microNear );
 		// Only the near hemisphere can be seen. Bound the depth range by
 		// the horizon, including the recessed globe under the terrain.
 		const reach = altitude + 3000;
@@ -460,11 +472,11 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	return { align, background, observe, inverseNorth, sun, sunlight: key.color, spin: body.spin, orbitGain, brightness: body.brightness ?? 1, get skylight() {
+	return { align, background, observe, inverseNorth, sun, sunColour: key.color, sunlight: key.color, syncSun, spin: body.spin, orbitGain, brightness: body.brightness ?? 1, get skylight() {
 
 		return skylight;
 
-	}, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, scene, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
+	}, radius, orbit, planet, solid, wet, natural, geography: options.geography, scene, camera, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
 
 }
 
@@ -503,10 +515,118 @@ function createRig() {
 	const cabin = createCockpit( camera );
 	const key = new THREE.DirectionalLight( 0xfff3da, 2.6 );
 	const rim = new THREE.DirectionalLight( 0x72baff, 3.5 );
+	const fill = new THREE.HemisphereLight( 0xe1ebff, 0x6a76a2, 1.35 );
 	key.position.set( - 3, 5, 3 );
 	rim.position.set( 1, 2, - 5 );
-	const fill = new THREE.HemisphereLight( 0xe1ebff, 0x6a76a2, 1.35 );
 	scene.add( camera, key, rim, fill );
+
+	// Build the Shrink pop ring of sparks and flash halo once with the rig so
+	// pressing Shrink never allocates a material or triggers a compile stall.
+	const sparkCount = 48;
+	const sparkPos = new Float32Array( sparkCount * 4 * 3 );
+	const sparkUv = new Float32Array( sparkCount * 4 * 2 );
+	const sparkData = new Float32Array( sparkCount * 4 * 4 );
+	const sparkIndex = new Uint16Array( sparkCount * 6 );
+	const corners = [ [ - 1, - 1 ], [ 1, - 1 ], [ 1, 1 ], [ - 1, 1 ] ];
+	let seed = 0x51a7c3;
+	const nextRand = () => {
+
+		seed = ( Math.imul( seed, 1664525 ) + 1013904223 ) >>> 0;
+		return seed / 4294967296;
+
+	};
+
+	for ( let i = 0; i < sparkCount; i ++ ) {
+
+		const angle = ( i + ( nextRand() - 0.5 ) * 0.55 ) * tau / sparkCount;
+		const speed = 0.55 + 0.75 * nextRand();
+		const tilt = ( nextRand() - 0.5 ) * 0.42;
+		const size = 0.65 + 0.7 * nextRand();
+		const base = i * 4;
+		for ( let c = 0; c < 4; c ++ ) {
+
+			const v = base + c;
+			sparkUv[ v * 2 ] = corners[ c ][ 0 ];
+			sparkUv[ v * 2 + 1 ] = corners[ c ][ 1 ];
+			sparkData[ v * 4 ] = angle;
+			sparkData[ v * 4 + 1 ] = speed;
+			sparkData[ v * 4 + 2 ] = tilt;
+			sparkData[ v * 4 + 3 ] = size;
+
+		}
+
+		const idx = i * 6;
+		sparkIndex[ idx ] = base;
+		sparkIndex[ idx + 1 ] = base + 1;
+		sparkIndex[ idx + 2 ] = base + 2;
+		sparkIndex[ idx + 3 ] = base;
+		sparkIndex[ idx + 4 ] = base + 2;
+		sparkIndex[ idx + 5 ] = base + 3;
+
+	}
+
+	const sparkGeo = new THREE.BufferGeometry();
+	sparkGeo.setAttribute( 'position', new THREE.BufferAttribute( sparkPos, 3 ) );
+	sparkGeo.setAttribute( 'uv', new THREE.BufferAttribute( sparkUv, 2 ) );
+	sparkGeo.setAttribute( 'spark', new THREE.BufferAttribute( sparkData, 4 ) );
+	sparkGeo.setIndex( new THREE.BufferAttribute( sparkIndex, 1 ) );
+
+	const popPhase = uniform( 0 );
+	const sparkHot = uniform( new THREE.Color( 0xb8f8ff ) );
+	const sparkWarm = uniform( new THREE.Color( 0xffdf9a ) );
+	const sparkMat = new THREE.MeshBasicNodeMaterial( {
+		transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+	} );
+	{
+
+		const meta = attribute( 'spark', 'vec4' );
+		const travel = float( 1 ).sub( float( 1 ).sub( popPhase ).pow( 2.4 ) );
+		const radius = float( 4.2 * hullScale ).add( travel.mul( meta.y ).mul( 24 * hullScale ) );
+		const radialDir = vec3( cos( meta.x ), meta.z, sin( meta.x ) ).normalize();
+		const tangent = vec3( sin( meta.x ).negate(), float( 0 ), cos( meta.x ) );
+		const centre = vec3( 0, 1.7 * hullScale, 0 ).add( radialDir.mul( radius ) );
+		const len = meta.w.mul( 3.2 * hullScale ).mul( float( 1.25 ).sub( popPhase.mul( 0.85 ) ) );
+		const width = meta.w.mul( 0.42 * hullScale );
+		sparkMat.positionNode = centre.add( radialDir.mul( uv().x.mul( len ) ) ).add( tangent.mul( uv().y.mul( width ) ) );
+		const falloff = uv().dot( uv() ).mul( - 3.6 ).exp();
+		const fade = tslSmoothstep( 0, 0.08, popPhase ).mul( tslSmoothstep( 0.35, 1, popPhase ).oneMinus() );
+		const tint = mix( sparkHot, sparkWarm, meta.z.abs().mul( 2.4 ).min( 1 ) );
+		sparkMat.colorNode = tint.mul( falloff ).mul( fade ).mul( 2.8 );
+
+	}
+
+	const sparks = new THREE.Mesh( sparkGeo, sparkMat );
+	sparks.name = 'Shrink sparks';
+	sparks.frustumCulled = false;
+	sparks.visible = false;
+	scene.add( sparks );
+
+	const haloGeo = new THREE.RingGeometry( 0.84, 1.0, 48 );
+	const haloAlpha = uniform( 0 );
+	const haloTint = uniform( new THREE.Color( 0xb8f8ff ) );
+	const haloMat = new THREE.MeshBasicNodeMaterial( {
+		transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+	} );
+	haloMat.colorNode = haloTint.mul( haloAlpha );
+	const halo = new THREE.Mesh( haloGeo, haloMat );
+	halo.name = 'Shrink flash';
+	halo.rotation.x = - Math.PI / 2;
+	halo.position.set( 0, 1.65 * hullScale, 0 );
+	halo.frustumCulled = false;
+	halo.visible = false;
+	scene.add( halo );
+
+	function disposePop() {
+
+		sparks.removeFromParent();
+		halo.removeFromParent();
+		sparkGeo.dispose();
+		sparkMat.dispose();
+		haloGeo.dispose();
+		haloMat.dispose();
+
+	}
+
 	const studio = key.position.clone(), white = key.color.clone();
 
 	/**
@@ -525,7 +645,7 @@ function createRig() {
 
 	}
 
-	return { scene, camera, ship, jets, cabin, light };
+	return { scene, camera, ship, jets, cabin, key, rim, fill, light, sparks, halo, popPhase, haloAlpha, compiled: false, disposePop };
 
 }
 
@@ -584,6 +704,8 @@ function createFlightHelp( after, onOpen ) {
 				<tr><th>Low orbit / tilt engines</th><td>O / T</td></tr>
 				<tr><th>Dive or surface</th><td>B</td></tr>
 				<tr><th>Land / board or exit ship</th><td>L / E</td></tr>
+				<tr><th>Shrink / grow</th><td>Z / X</td></tr>
+				<tr><th>Full size</th><td>G</td></tr>
 				<tr><th>Lift off or jump</th><td>Space</td></tr>
 				<tr><th>Show or hide HUD</th><td>H</td></tr>
 				<tr><th>Return to orbit or exit flight in space</th><td>Esc</td></tr>
@@ -648,11 +770,36 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const axis = new THREE.Vector3(), forward = new THREE.Vector3();
 	const coordinate = new THREE.Vector2();
 	const nozzles = element( 'nozzles' );
+	const shrinkButton = element( 'shrink' );
+	const microDownButton = element( 'micro-down' );
+	const microUpButton = element( 'micro-up' );
+	const microFullButton = element( 'micro-full' );
+	let micro = null, microPrepared = '', microReady = Promise.resolve();
+	let microS = 0.5, microStartS = 2.6, microYaw = 0, microPitch = - 0.92;
+	let microAutoPitch = true, microChase = 1, microTravel = null, microReturning = false;
+	let popTime = 0, popActive = false;
+	let shrinkKey = false, growKey = false, shrinkTouch = false, growTouch = false;
+	let shrinkFromLand = false, microWheel = 0;
+	let savedLanded = null, lastViewScale = null;
+	const microVel = new THREE.Vector2();
+	const microDrift = { x: 0, z: 0 };
+	const microUp = new THREE.Vector3( 0, 1, 0 );
+	const microFrame = {
+		s: 0.5, dt: 0, time: 0, sun: null, sunColour: null, up: microUp,
+		yaw: 0, pitch: - 0.92, fov: 65, drift: microDrift
+	};
+	const groundSample = new THREE.Color();
+	const rigKeyDefault = new THREE.Vector3( - 3, 5, 3 );
+	const rigKeyColorDefault = new THREE.Color( 0xfff3da );
+	const rigRimDefault = new THREE.Color( 0x72baff );
+	const popFlashColor = new THREE.Color( 0xc6fbff );
 	const help = createFlightHelp( nozzles, () => {
 
 		pilot.reset();
 		held = false;
 		wheel = touchLift = 0;
+		shrinkKey = growKey = shrinkTouch = growTouch = false;
+		microWheel = 0;
 
 	} );
 	const settings = [ 'Auto', 'Down', 'Aft' ];
@@ -842,7 +989,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		rearButton.hidden = true;
 		if ( rearView ) setLook( false );
 		if ( next !== 'flight' ) nozzleMode = 0;
-		if ( next === 'walk' || next === 'landed' ) {
+		if ( next === 'walk' || next === 'landed' || next === 'micro' ) {
 
 			cockpit = false;
 			setLook( false );
@@ -853,16 +1000,20 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		hud.dataset.mode = next;
 		hud.classList.toggle( 'cockpit', cockpit );
-		pilot.update( 0, next === 'landed' ? 'flight' : next );
+		pilot.update( 0, next === 'landed' ? 'flight' : next === 'micro' ? 'walk' : next );
 		wheel = 0;
 		touchLift = 0;
 		velocity.setScalar( 0 );
-		const entry = mode === 'entry', walk = mode === 'walk', flight = mode === 'flight', parked = mode === 'landed';
-		element( 'flight-weather' ).hidden = ! world.planet.atmosphere || ! world.wet && world.planet.surface !== 'cloud';
+		const entry = mode === 'entry', walk = mode === 'walk', flight = mode === 'flight', parked = mode === 'landed', shrunk = mode === 'micro';
+		element( 'flight-weather' ).hidden = shrunk || ! world.planet.atmosphere || ! world.wet && world.planet.surface !== 'cloud';
 		element( 'takeoff' ).hidden = ! parked;
 		element( 'flight-day' ).hidden = ! parked && ! walk && ! flight;
 		element( 'flight-elements' ).hidden = false;
 		element( 'disembark' ).hidden = ! parked;
+		if ( shrinkButton ) shrinkButton.hidden = ! parked || ! world.solid;
+		if ( microDownButton ) microDownButton.hidden = ! shrunk;
+		if ( microUpButton ) microUpButton.hidden = ! shrunk;
+		if ( microFullButton ) microFullButton.hidden = ! shrunk;
 		element( 'board' ).hidden = ! walk;
 		element( 'orbit' ).hidden = mode === 'ascent';
 		element( 'manual' ).hidden = ! entry && mode !== 'landing';
@@ -872,14 +1023,18 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		element( 'submerge' ).hidden = ! world.wet || ! flight && ! parked;
 		element( 'orbit' ).textContent = 'Return to orbit';
 		element( 'orbit' ).setAttribute( 'aria-keyshortcuts', 'O Escape' );
-		element( 'height-label' ).textContent = 'Altitude';
+		element( 'height-label' ).textContent = shrunk ? 'Ship' : 'Altitude';
+		const speedLabel = element( 'speed-label' );
+		if ( speedLabel ) speedLabel.textContent = shrunk ? 'View' : 'Speed';
 		element( 'flight-lift' ).hidden = ! flight;
 		element( 'flight-map' ).hidden = ! world.outpost?.position || ! walk && ! flight;
 		element( 'pilot-hint' ).textContent = matchMedia( '(pointer: coarse)' ).matches ?
-			( flight || walk ? 'Drag left to move · Drag right to look' : '' ) :
-			walk ? 'WASD to walk · Drag to look · Shift to run · Space to jump · E to board' :
-				flight ? 'WASD to fly · Drag to steer · Space/X to climb or dive · Shift to boost · F to brake · T to tilt engines' :
-					parked ? 'Drag to look around · E to walk · Space to take off' : '';
+			( shrunk ? 'Hold ▼ to shrink · ▲ to grow · Drag left to drift · Drag right to look' : flight || walk ? 'Drag left to move · Drag right to look' : '' ) :
+			shrunk ? 'Hold Z to shrink · X to grow · Scroll to zoom · WASD to drift · Drag to look · G for full size' :
+				walk ? 'WASD to walk · Drag to look · Shift to run · Space to jump · E to board' :
+					flight ? 'WASD to fly · Drag to steer · Space/X to climb or dive · Shift to boost · F to brake · T to tilt engines' :
+						parked ? 'Drag to look around · E to walk · Z to shrink · Space to take off' : '';
+		if ( parked ) prepareMicro();
 
 	}
 
@@ -891,7 +1046,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	function launch( body, camera, distance, land, natural = false ) {
+	function launch( body, camera, distance, land, natural = false, instantLand = false ) {
 
 		const returning = cruising;
 		if ( ! returning ) {
@@ -939,6 +1094,20 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		// Wheel descent over open water holds a hover instead of inventing
 		// an island. The pilot can continue into the sea from here.
 		const dry = ! natural || ! world.wet || world.bed( 0, 0 ) > 1;
+		if ( instantLand && land && world.solid && dry ) {
+
+			phase = 18;
+			pitch = - 0.13;
+			position.set( 0, world.ground( 0, 0 ), 0 );
+			previous.copy( position );
+			world.ship.group.position.copy( position );
+			world.ship.group.rotation.set( 0, 0, 0, 'YXZ' );
+			setMode( 'landed' );
+			element( 'manual' ).hidden = true;
+			return;
+
+		}
+
 		setMode( manualEntry ? 'flight' : land && world.solid && dry ? 'entry' : 'approach' );
 		element( 'manual' ).hidden = manualEntry;
 
@@ -946,9 +1115,12 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	function finish() {
 
+		if ( mode === 'micro' ) exitMicro( false );
+		rig.disposePop();
 		for ( const object of [ rig.jets, rig.cabin, rig.ship ] ) object.dispose();
 		rig = null;
 		cruising = held = false;
+		lastViewScale = null;
 		leaveOrbit();
 		nozzleMode = 0;
 		setCruise( false );
@@ -968,6 +1140,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	function orbit( onward = false ) {
 
 		if ( ! world || mode === 'ascent' ) return;
+		if ( mode === 'micro' ) exitMicro( false );
 		// A local ascent inserts into a circular orbit. A transfer hands
 		// the same rig straight to the destination flight.
 		if ( ! onward ) requestOrbit();
@@ -1029,6 +1202,239 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		yaw = - world.ship.group.rotation.y;
 		pitch = - 0.13;
 		setMode( 'landed', 1.1 );
+
+	}
+
+	function landedScale() {
+
+		const aspect = Math.max( 0.25, renderer.domElement.width / Math.max( 1, renderer.domElement.height ) );
+		const dist = cameraOffset( scratch, aspect ).length();
+		const width = 2 * dist * Math.tan( THREE.MathUtils.degToRad( flightFov() * 0.5 ) ) * aspect;
+		return Math.log10( Math.max( 0.5, width ) );
+
+	}
+
+	function buildSite() {
+
+		const { planet, terrain, geography, wet, natural, sea, bed } = world;
+		const { x, z } = position;
+		const biome = terrain?.biomeAt?.( x, z ) ?? 'Rock';
+		const underwater = Boolean( wet && ( position.y < sea( x, z ) - 0.1 || bed( x, z ) < sea( x, z ) - 0.5 ) );
+		const life = Boolean( planet.life ?? ( planet.surface === 'earth' || planet.surface === 'ocean' ) );
+		const siteSeed = ( ( planet.seed >>> 0 ) ^ Math.imul( Math.round( x ), 73856093 ) ^ Math.imul( Math.round( z ), 19349663 ) ) >>> 0;
+
+		if ( underwater || biome === 'Ocean' ) groundSample.set( 0x1a5c78 );
+		else if ( biome === 'River' ) groundSample.set( 0x2d6f7a );
+		else if ( biome === 'Snow' ) groundSample.set( planet.surface === 'ice' ? 0xc6e5f3 : 0xe4edf7 );
+		else if ( biome === 'Volcanic' ) groundSample.set( 0x362c2b );
+		else if ( biome === 'Beach' ) groundSample.set( 0xd6b984 );
+		else if ( biome === 'Forest' ) groundSample.set( planet.foliage?.shade ?? 0x3b5327 );
+		else if ( biome === 'Grassland' ) groundSample.set( planet.foliage?.meadow ?? 0x879346 );
+		else groundSample.set( planet.color || 0x8a796b );
+
+		if ( geography && natural && ! underwater ) geography.tint( x, z, groundSample, 0.7 );
+
+		return {
+			surface: planet.surface,
+			biome,
+			life,
+			wet: Boolean( wet ),
+			underwater,
+			makeup: planet.makeup,
+			layers: planet.layers,
+			carbide: planet.carbide ?? 0,
+			air: planet.air,
+			temperature: planet.temperature ?? 288,
+			seed: siteSeed,
+			groundColour: '#' + groundSample.getHexString(),
+			foliage: planet.foliage ?? null
+		};
+
+	}
+
+	function prepareMicro() {
+
+		if ( ! world || ! world.solid ) return Promise.resolve();
+		const key = world.planet.seed + ':' + Math.round( position.x ) + ':' + Math.round( position.z ) + ':' + Number( world.natural );
+		if ( micro && microPrepared === key ) return microReady;
+		micro ??= createMicro( renderer );
+		microPrepared = key;
+		const jobs = [ micro.prepare( buildSite() ) ];
+		if ( rig && ! rig.compiled && renderer.compileAsync ) {
+
+			const currentRig = rig;
+			currentRig.compiled = true;
+			currentRig.sparks.visible = currentRig.halo.visible = true;
+			jobs.push( Promise.resolve( renderer.compileAsync( currentRig.scene, currentRig.camera ) ).finally( () => {
+
+				if ( ! popActive ) currentRig.sparks.visible = currentRig.halo.visible = false;
+
+			} ) );
+
+		}
+
+		microReady = Promise.all( jobs ).catch( error => console.warn( 'Micro prepare failed', error ) );
+		return microReady;
+
+	}
+
+	function restoreRigDefaults() {
+
+		if ( ! rig ) return;
+		rig.ship.group.scale.setScalar( hullScale );
+		rig.key.position.copy( rigKeyDefault );
+		rig.key.color.copy( rigKeyColorDefault );
+		rig.key.intensity = 2.6;
+		rig.rim.color.copy( rigRimDefault );
+		rig.rim.intensity = 3.5;
+		rig.fill.intensity = 1.35;
+		rig.sparks.visible = false;
+		rig.halo.visible = false;
+		rig.popPhase.value = 0;
+		rig.haloAlpha.value = 0;
+
+	}
+
+	function exitMicro( restoreMode = true ) {
+
+		if ( mode !== 'micro' ) return;
+		microTravel = null;
+		microReturning = false;
+		popActive = false;
+		shrinkKey = growKey = shrinkTouch = growTouch = shrinkFromLand = false;
+		microWheel = 0;
+		microVel.set( 0, 0 );
+		restoreRigDefaults();
+		if ( savedLanded ) {
+
+			position.copy( savedLanded.position );
+			yaw = savedLanded.yaw;
+			pitch = savedLanded.pitch;
+			bank = savedLanded.bank;
+			if ( world ) {
+
+				if ( rig.ship.group.parent !== world.scene ) world.scene.add( rig.ship.group );
+				rig.ship.group.position.copy( savedLanded.position );
+				rig.ship.group.rotation.set( 0, savedLanded.shipRotY, 0, 'YXZ' );
+				rig.ship.group.scale.setScalar( hullScale );
+				rig.ship.group.visible = true;
+
+			}
+
+			savedLanded = null;
+
+		}
+
+		if ( world ) {
+
+			element( 'flight-world' ).textContent = world.planet.name;
+			element( 'flight-radius' ).textContent = world.planet.kind + ' · ' + range( 2 * world.radius ) + ' across · ' + world.planet.gravity.toFixed( 2 ) + ' g';
+
+		}
+
+		element( 'height-label' ).textContent = 'Altitude';
+		const speedLabel = element( 'speed-label' );
+		if ( speedLabel ) speedLabel.textContent = 'Speed';
+		delete hud.dataset.scale;
+		delete hud.dataset.regime;
+		if ( restoreMode && world ) setMode( 'landed' );
+
+	}
+
+	function shrink( targetS = null, instant = false ) {
+
+		if ( ! world || ! world.solid ) return;
+		if ( mode === 'micro' ) {
+
+			if ( targetS !== null && Number.isFinite( targetS ) ) {
+
+				const goal = clamp( targetS, LOWEST, microStartS );
+				microReturning = false;
+				shrinkFromLand = false;
+				if ( instant ) {
+
+					microS = goal;
+					micro.setScale( microS );
+					microTravel = null;
+
+				} else {
+
+					const span = Math.abs( goal - microS );
+					const travelDuration = reduce.matches ? 0.18 : clamp( 0.65 + span * 0.12, 0.75, 2.8 );
+					microTravel = { startS: microS, endS: goal, elapsed: 0, duration: travelDuration, returning: false };
+
+				}
+
+			}
+
+			return;
+
+		}
+
+		if ( mode !== 'landed' ) return;
+		prepareMicro();
+		savedLanded = {
+			position: position.clone(),
+			yaw, pitch, bank,
+			shipRotY: world.ship.group.rotation.y
+		};
+		microStartS = landedScale();
+		const goal = targetS !== null && Number.isFinite( targetS ) ? clamp( targetS, LOWEST, microStartS ) : - 0.35;
+		microYaw = yaw;
+		microPitch = instant ? - 0.92 : pitch;
+		microAutoPitch = ! instant;
+		microVel.set( 0, 0 );
+		microWheel = 0;
+		microReturning = false;
+
+		if ( instant ) {
+
+			microS = goal;
+			microChase = 1.45;
+			popActive = false;
+			popTime = 1;
+			microTravel = null;
+
+		} else {
+
+			microS = microStartS;
+			microChase = 1.0;
+			popActive = true;
+			popTime = 0;
+			soundtrack.pop?.();
+			const span = Math.abs( goal - microS );
+			const travelDuration = reduce.matches ? 0.22 : targetS !== null ? clamp( 0.8 + span * 0.12, 0.9, 3.0 ) : 2.1;
+			microTravel = { startS: microS, endS: goal, elapsed: 0, duration: travelDuration, returning: false };
+
+		}
+
+		micro.setScale( microS );
+		setMode( 'micro' );
+
+	}
+
+	function fullSize( instant = false ) {
+
+		if ( mode !== 'micro' ) return;
+		if ( instant ) return exitMicro( true );
+		microReturning = true;
+		microAutoPitch = false;
+		popActive = false;
+		rig.sparks.visible = false;
+		rig.halo.visible = false;
+		shrinkKey = growKey = shrinkTouch = growTouch = shrinkFromLand = false;
+		microWheel = 0;
+		const travelDuration = reduce.matches ? 0.18 : clamp( 1.5 + Math.abs( microStartS - microS ) * 0.02, 1.6, 2.2 );
+		microTravel = {
+			startS: microS,
+			endS: microStartS,
+			startYaw: microYaw,
+			startPitch: microPitch,
+			startChase: microChase,
+			elapsed: 0,
+			duration: travelDuration,
+			returning: true
+		};
 
 	}
 
@@ -1151,6 +1557,28 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	element( 'touchdown' ).onclick = touchdown;
 	element( 'board' ).onclick = board;
 	element( 'disembark' ).onclick = walk;
+	if ( shrinkButton ) shrinkButton.onclick = () => shrink();
+	if ( microFullButton ) microFullButton.onclick = () => fullSize();
+	for ( const [ button, down ] of [ [ microDownButton, true ], [ microUpButton, false ] ] ) {
+
+		if ( ! button ) continue;
+		button.onpointerdown = event => {
+
+			button.setPointerCapture( event.pointerId );
+			if ( down ) shrinkTouch = true;
+			else growTouch = true;
+
+		};
+
+		button.onlostpointercapture = () => {
+
+			if ( down ) shrinkTouch = false;
+			else growTouch = false;
+
+		};
+
+	}
+
 	element( 'flight-weather' ).onclick = weatherToggle;
 	element( 'flight-camera' ).onclick = () => {
 
@@ -1199,10 +1627,29 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( event.code === 'KeyR' && ! rearButton.hidden ) rearButton.click();
 		if ( event.code === 'KeyB' && ! dive.hidden ) dive.click();
 		if ( event.code === 'KeyC' && ! lookButton.hidden ) lookButton.click();
-		if ( event.code === 'Space' && mode !== 'walk' ) held = true;
+		if ( event.code === 'Space' && mode !== 'walk' && mode !== 'micro' ) held = true;
 		if ( event.code === 'Escape' && ! document.pointerLockElement ) element( 'orbit' ).click();
 		if ( event.code === 'KeyV' && ! element( 'flight-camera' ).hidden ) element( 'flight-camera' ).click();
 		if ( event.code === 'KeyL' && mode === 'flight' && world ) touchdown();
+		if ( event.code === 'KeyZ' ) {
+
+			if ( mode === 'landed' ) {
+
+				shrinkFromLand = true;
+				shrinkKey = true;
+				shrink();
+
+			} else if ( mode === 'micro' ) {
+
+				shrinkFromLand = false;
+				shrinkKey = true;
+
+			}
+
+		}
+
+		if ( event.code === 'KeyX' && mode === 'micro' ) growKey = true;
+		if ( event.code === 'KeyG' && mode === 'micro' ) fullSize();
 		if ( event.code === 'KeyE' ) {
 
 			if ( mode === 'landed' ) walk();
@@ -1221,12 +1668,22 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	window.addEventListener( 'keyup', event => {
 
 		if ( event.code === 'Space' ) held = false;
+		if ( event.code === 'KeyZ' ) {
+
+			shrinkKey = false;
+			shrinkFromLand = false;
+
+		}
+
+		if ( event.code === 'KeyX' ) growKey = false;
 
 	} );
 	window.addEventListener( 'blur', () => {
 
 		held = false;
 		touchLift = 0;
+		shrinkKey = growKey = shrinkTouch = growTouch = shrinkFromLand = false;
+		microWheel = 0;
 		setCruise( false );
 
 	} );
@@ -1234,6 +1691,14 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		if ( ! world && ! cruising ) return;
 		event.preventDefault();
+		if ( mode === 'micro' ) {
+
+			const delta = Math.sign( event.deltaY ) * Math.min( 120, Math.abs( event.deltaY ) );
+			microWheel = clamp( microWheel + delta * 0.018, - 4, 4 );
+			return;
+
+		}
+
 		if ( freeLook && ! cockpit ) {
 
 			zoom = clamp( zoom * Math.exp( event.deltaY * 0.001 ), 0.62, 2.6 );
@@ -1562,9 +2027,17 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		document.body.classList.add( 'piloting' );
 		hud.dataset.mode = 'space';
 		hud.classList.toggle( 'cockpit', cockpit );
-		for ( const key of [ 'takeoff', 'disembark', 'board', 'manual', 'touchdown', 'flight-weather', 'flight-day', 'flight-elements', 'flight-map', 'flight-heat' ] ) element( key ).hidden = true;
+		for ( const key of [ 'takeoff', 'disembark', 'board', 'manual', 'touchdown', 'flight-weather', 'flight-day', 'flight-elements', 'flight-map', 'flight-heat', 'shrink', 'micro-down', 'micro-up', 'micro-full' ] ) {
+
+			const node = element( key );
+			if ( node ) node.hidden = true;
+
+		}
+
 		for ( const key of [ 'flight-lift', 'flight-camera', 'orbit', 'cruise', 'flight-look' ] ) element( key ).hidden = false;
 		element( 'height-label' ).textContent = 'Distance';
+		const speedLabel = element( 'speed-label' );
+		if ( speedLabel ) speedLabel.textContent = 'Speed';
 		element( 'orbit' ).textContent = 'Exit flight';
 		element( 'orbit' ).setAttribute( 'aria-keyshortcuts', 'Escape' );
 		element( 'pilot-hint' ).textContent = matchMedia( '(pointer: coarse)' ).matches ?
@@ -1809,12 +2282,310 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		orbitButton.hidden = ! local || !! moon;
 		hud.dataset.radialFacing = forward.set( 0, 0, - 1 ).applyQuaternion( facing ).dot( nav.up ).toFixed( 4 );
 		hud.dataset.altitude = height.toFixed( 2 );
+		const viewWidth = 2 * Math.max( distance * factor, 1 ) * Math.tan( THREE.MathUtils.degToRad( camera.fov * 0.5 ) ) * Math.max( 0.25, camera.aspect );
+		lastViewScale = Math.log10( Math.max( 1, viewWidth ) );
 		element( 'height-label' ).textContent = local ? 'Altitude' : 'Range';
+		const speedLabel = element( 'speed-label' );
+		if ( speedLabel ) speedLabel.textContent = 'Speed';
 		element( 'flight-alt' ).textContent = distanceLabel( height );
 		element( 'flight-speed' ).textContent = settled ? ( speed / 1000 ).toFixed( 2 ) + ' km/s' : distanceLabel( speed ) + '/s';
 		element( 'flight-status' ).textContent = circular ? settled ? 'Circular orbit' : 'Entering orbit' : turning ? 'Aligning' : travelling ? 'In transit' : 'Space flight';
 		element( 'flight-world' ).textContent = nav.title;
 		element( 'flight-radius' ).textContent = countdown || ( settled ? 'Orbital period · ' + ( tau / circular.omega / 60 ).toFixed( 1 ) + ' min' : scaleName );
+
+	}
+
+	function stepMicro( dt ) {
+
+		const step = Math.min( 0.1, dt );
+		const input = pilot.update( step, 'walk' );
+		const manualOverride = growKey || growTouch || shrinkTouch || Math.abs( microWheel ) > 0.02 || ( shrinkKey && ! shrinkFromLand );
+		if ( manualOverride && ! microReturning ) microTravel = null;
+		if ( input.yaw || input.pitch ) microAutoPitch = false;
+
+		// Pop on Shrink: 0.08 s squash, overshoot spring, bright rim flash and
+		// spark ring; reduced motion settles smoothly without bounce.
+		if ( popActive ) {
+
+			popTime += step;
+			const popEnd = reduce.matches ? 0.22 : 0.65;
+			if ( popTime >= popEnd ) {
+
+				popActive = false;
+				microChase = 1.45;
+				rig.sparks.visible = false;
+				rig.halo.visible = false;
+				rig.popPhase.value = 0;
+				rig.haloAlpha.value = 0;
+
+			} else if ( reduce.matches ) {
+
+				microChase = lerp( 1.0, 1.45, smoothstep( popTime, 0, popEnd ) );
+
+			} else {
+
+				microChase = lerp( 1.0, 1.45, smoothstep( popTime, 0.06, 0.36 ) );
+
+			}
+
+		}
+
+		if ( microTravel ) {
+
+			microTravel.elapsed += step;
+			const u = microTravel.duration > 0 ? smoothstep( microTravel.elapsed, 0, microTravel.duration ) : 1;
+			microS = lerp( microTravel.startS, microTravel.endS, u );
+			if ( microTravel.returning && savedLanded ) {
+
+				microYaw = lerp( microTravel.startYaw, savedLanded.yaw, u );
+				microPitch = lerp( microTravel.startPitch, savedLanded.pitch, u );
+				microChase = lerp( microTravel.startChase, 1.0, u );
+				position.lerp( savedLanded.position, u );
+
+			}
+
+			if ( u >= 1 ) {
+
+				const doneReturning = microTravel.returning;
+				microTravel = null;
+				shrinkFromLand = false;
+				if ( doneReturning ) {
+
+					exitMicro( true );
+					return false;
+
+				}
+
+			}
+
+		} else {
+
+			// Hold Z / ▼ to shrink (~1 decade per 2.5 s), X / ▲ to grow, wheel to scale.
+			const dir = ( growKey || growTouch ? 1 : 0 ) - ( shrinkKey || shrinkTouch ? 1 : 0 );
+			const baseRate = microS > 0.5 ? 0.65 : 0.4;
+			const rate = baseRate * ( input.boost ? 2.5 : 1 );
+			const deltaS = ( dir * rate + microWheel ) * step;
+			microWheel *= Math.exp( - 8 * step );
+			if ( Math.abs( microWheel ) < 0.001 ) microWheel = 0;
+			if ( deltaS !== 0 ) {
+
+				microS = clamp( microS + deltaS, LOWEST, microStartS );
+				if ( microS >= microStartS - 0.002 && deltaS > 0 ) {
+
+					exitMicro( true );
+					return false;
+
+				}
+
+			}
+
+		}
+
+		// Ground layers look down onto the surface slab; molecular, atomic and
+		// subatomic layers open up to full 3D look around the origin.
+		const free3D = smoothstep( - microS, 8.3, 9.2 );
+		const maxPitch = lerp( - 0.3, Math.PI / 2 - 0.05, free3D );
+		if ( ! microReturning ) {
+
+			microYaw += input.yaw;
+			if ( microAutoPitch ) {
+
+				const progress = smoothstep( microStartS - microS, 0, 1.8 );
+				const goalPitch = lerp( savedLanded?.pitch ?? - 0.13, - 0.92, progress );
+				microPitch = reduce.matches ? goalPitch : damp( microPitch, goalPitch, 6, step );
+
+			} else {
+
+				microPitch = clamp( microPitch + input.pitch, - Math.PI / 2 + 0.04, maxPitch );
+
+			}
+
+		}
+
+		// WASD drifts in view widths per second so movement feels steady at every scale.
+		const driftLimit = input.boost ? 1.8 : 0.75;
+		orientation.set( 0, - microYaw, 0, 'YXZ' );
+		direction.set( input.strafe, 0, - input.forward ).applyEuler( orientation );
+		const accel = direction.lengthSq() > 0 ? 8 : 10;
+		microVel.x = damp( microVel.x, direction.x * driftLimit, accel, step );
+		microVel.y = damp( microVel.y, direction.z * driftLimit, accel, step );
+		microDrift.x = microVel.x * step;
+		microDrift.z = microVel.y * step;
+
+		if ( ! micro.opaque && ! microReturning && ( microDrift.x !== 0 || microDrift.z !== 0 ) ) {
+
+			const spanMetres = Math.pow( 10, microS );
+			position.x += microDrift.x * spanMetres;
+			position.z += microDrift.z * spanMetres;
+			position.y = world.ground( position.x, position.z );
+
+		}
+
+		micro.setScale( microS );
+		return true;
+
+	}
+
+	function poseMicro( aspect ) {
+
+		const halfFov = THREE.MathUtils.degToRad( flightFov() * 0.5 );
+		const viewDistance = 1 / ( 2 * Math.tan( halfFov ) * aspect );
+		const ratio = Math.pow( 10, microS - microStartS );
+		const blend = smoothstep( microStartS - microS, 0.1, 1.3 );
+		cameraOffset( world.camera.position, aspect ).multiplyScalar( ratio ).applyQuaternion( aim );
+		const distMetres = viewDistance * Math.pow( 10, microS );
+		direction.set( 0, 0, distMetres ).applyQuaternion( aim );
+		world.camera.position.lerp( direction, blend ).add( position );
+		const floor = world.bed( world.camera.position.x, world.camera.position.z ) + Math.max( 0.03, 0.12 * distMetres );
+		if ( world.camera.position.y < floor ) world.camera.position.y = floor;
+		world.camera.quaternion.copy( aim );
+		world.camera.fov = flightFov();
+
+	}
+
+	function drawMicroRig( dt, aspect, col ) {
+
+		const { scene, camera, ship, jets, key, rim, fill, sparks, halo, popPhase, haloAlpha } = rig;
+		if ( ship.group.parent !== scene ) scene.add( ship.group );
+		ship.group.visible = true;
+		ship.group.position.setScalar( 0 );
+
+		let sx = hullScale, sy = hullScale, sz = hullScale;
+		let flash = 0;
+		if ( popActive && ! reduce.matches ) {
+
+			if ( popTime < 0.08 ) {
+
+				const q = smoothstep( popTime, 0, 0.08 );
+				sy = hullScale * lerp( 1, 0.56, q );
+				sx = sz = hullScale * lerp( 1, 1.24, q );
+
+			} else {
+
+				const u = popTime - 0.08;
+				const pulse = 1 + 0.26 * Math.exp( - 8.5 * u ) * Math.sin( 21 * u + 0.4 );
+				const stretch = Math.exp( - 11 * u ) * Math.cos( 23 * u );
+				sy = hullScale * pulse * ( 1 + 0.34 * stretch );
+				sx = sz = hullScale * pulse * ( 1 - 0.14 * stretch );
+				flash = Math.exp( - 10 * u );
+				const sparkT = clamp( u / 0.52, 0, 1 );
+				sparks.visible = sparkT > 0 && sparkT < 1;
+				popPhase.value = sparkT;
+				const haloT = clamp( u / 0.32, 0, 1 );
+				halo.visible = haloT > 0 && haloT < 1;
+				halo.scale.setScalar( hullScale * lerp( 5, 22, 1 - ( 1 - haloT ) ** 2.2 ) );
+				haloAlpha.value = ( 1 - haloT ) * ( 1 - haloT ) * 3.2;
+
+			}
+
+		} else {
+
+			sparks.visible = false;
+			halo.visible = false;
+
+		}
+
+		ship.group.scale.set( sx, sy, sz );
+		const depthFactor = smoothstep( microStartS - microS, 0.25, 1.8 );
+		const noseTilt = lerp( 0, clamp( microPitch * 0.38, - 0.42, 0.32 ), depthFactor );
+		const driftRight = microVel.x * Math.cos( microYaw ) + microVel.y * Math.sin( microYaw );
+		const driftRoll = clamp( driftRight * 0.24, - 0.32, 0.32 ) * depthFactor;
+		ship.group.rotation.set( noseTilt, - microYaw, - driftRoll, 'YXZ' );
+
+		const retract = microStartS - microS > 0.25 && ! ( microReturning && microStartS - microS < 0.7 );
+		const driftPower = Math.min( 1, Math.hypot( microVel.x, microVel.y ) );
+		ship.update( dt, {
+			time,
+			thrust: retract ? 0.14 + 0.45 * driftPower : 0,
+			heat: 0,
+			landed: ! retract,
+			gear: ! retract,
+			hover: retract ? 0.35 : 0
+		} );
+		jets.update( dt, { time, altitude: 0, power: 0, engineAngle: ship.engineAngle, thrust: 0, heat: 0, landed: true, submergence: 0, wet: false } );
+
+		const dark = Math.max( col.grey, col.labels );
+		key.position.copy( world.sun ).multiplyScalar( 10 ).lerp( rigKeyDefault, dark * 0.65 );
+		key.color.copy( world.sunColour ).lerp( rigKeyColorDefault, dark * 0.85 );
+		key.intensity = lerp( 2.3, 2.8, dark );
+		rim.color.copy( rigRimDefault ).lerp( popFlashColor, flash );
+		rim.intensity = 3.5 + dark * 2.2 + flash * 19;
+		fill.intensity = lerp( 1.2, 1.45, dark );
+
+		camera.aspect = aspect;
+		camera.fov = flightFov();
+		camera.updateProjectionMatrix();
+		camera.quaternion.copy( aim );
+		cameraOffset( camera.position, aspect ).multiplyScalar( microChase ).applyQuaternion( aim );
+
+		const clear = renderer.autoClear;
+		renderer.autoClear = false;
+		try {
+
+			renderer.clearDepth();
+			renderer.render( scene, camera );
+
+		} finally {
+
+			renderer.autoClear = clear;
+
+		}
+
+	}
+
+	function microSubjectLabel() {
+
+		const plan = micro?.plan;
+		const step = micro?.step;
+		const atom = micro?.atom;
+		const target = micro?.target;
+		const id = step?.id;
+		const matInfo = plan?.material ? materials?.[ plan.material ] : null;
+		const matName = matInfo?.name || ( plan?.material ? plan.material[ 0 ].toUpperCase() + plan.material.slice( 1 ) : '' );
+		if ( id === 'atom' ) return atom?.name ? atom.name + ' atom' : step?.label || 'Atom';
+		if ( id === 'electron-cloud' ) return atom?.name ? atom.name + ' electron cloud' : step?.label || 'Electron cloud';
+		if ( id === 'nucleus' ) return atom?.name && atom?.A ? atom.name + '-' + atom.A + ' nucleus' : step?.label || 'Nucleus';
+		if ( id === 'nucleon' ) return target?.name || step?.label || 'Proton';
+		if ( id === 'quark' ) return step?.label || 'Quark';
+		if ( id === 'unexplored' ) return step?.label || 'Quantum foam';
+		if ( id === 'planck' ) return step?.label || 'Planck length';
+		if ( id === 'molecule' ) return step?.name || matName || step?.label || 'Molecules';
+		return step?.label || matName || world.planet.name;
+
+	}
+
+	function displayMicro( col ) {
+
+		const viewMetres = Math.pow( 10, microS );
+		const viewFmt = formatLength( viewMetres );
+		const shipLength = 12.9 * hullScale * Math.pow( 10, microS - microStartS ) / Math.max( 1, microChase );
+		const shipFmt = formatLength( shipLength );
+
+		hud.dataset.scale = microS.toFixed( 3 );
+		hud.dataset.regime = col.regime;
+		element( 'flight-status' ).textContent = col.label;
+		const subject = microSubjectLabel();
+		element( 'flight-world' ).textContent = subject;
+
+		const plan = micro?.plan;
+		const molStep = plan?.steps?.find( s => s.id === 'molecule' );
+		const detailParts = [ world.planet.name ];
+		if ( molStep?.formula && microS <= - 6 && microS >= - 10.5 ) detailParts.push( molStep.formula );
+		else if ( plan?.material && microS > - 11.5 ) {
+
+			const matName = materials?.[ plan.material ]?.name || plan.material;
+			if ( matName && matName !== subject ) detailParts.push( matName );
+
+		}
+
+		if ( viewFmt.alt ) detailParts.push( viewFmt.alt );
+		element( 'flight-radius' ).textContent = detailParts.join( ' · ' );
+		element( 'height-label' ).textContent = 'Ship';
+		element( 'flight-alt' ).textContent = shipFmt.text;
+		const speedLabel = element( 'speed-label' );
+		if ( speedLabel ) speedLabel.textContent = 'View';
+		element( 'flight-speed' ).textContent = viewFmt.text;
+		element( 'flight-heat' ).hidden = true;
 
 	}
 
@@ -1825,6 +2596,75 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 			if ( ! cruising ) effects( dt, warp );
 			return false;
+
+		}
+
+		if ( mode === 'micro' ) {
+
+			if ( stepMicro( dt ) ) {
+
+				const col = colourAt( microS );
+				const aspect = Math.max( 0.25, renderer.domElement.width / Math.max( 1, renderer.domElement.height ) );
+				orientation.set( microPitch, - microYaw, 0, 'YXZ' );
+				aim.setFromEuler( orientation );
+				microFrame.s = microS;
+				microFrame.dt = dt;
+				microFrame.time = time;
+				microFrame.fov = flightFov();
+				microFrame.yaw = microYaw;
+				microFrame.pitch = microPitch;
+
+				if ( micro.opaque ) {
+
+					microUp.copy( world.syncSun( position ) );
+					microFrame.sun = world.sun;
+					microFrame.sunColour = world.sunColour;
+					renderer.toneMappingExposure = 1;
+					micro.draw( renderer, microFrame );
+
+				} else {
+
+					// The ground is still in view: light and frame it exactly as the
+					// landed view does, so pressing Shrink changes no brightness.
+					poseMicro( aspect );
+					const clear = renderer.autoClear;
+					renderer.toneMappingExposure = lerp( 2.6, 1, world.skylight );
+					const gain = exposure / renderer.toneMappingExposure;
+					world.orbitGain.value = gain / world.brightness;
+					stage.begin();
+					world.background( renderOrbit, dt, gain );
+					renderer.autoClear = false;
+					renderer.clearDepth();
+					craft.speed = 0;
+					craft.dt = dt;
+					craft.cockpit = false;
+					craft.walking = false;
+					const microNear = Math.max( 0.015, Math.min( 0.065, Math.pow( 10, microS ) * 0.025 ) );
+					world.draw( renderer, time, 0, dt, 0, 0, true, false, 0, true, craft, 0, microNear );
+					stage.end( 0 );
+					renderer.autoClear = clear;
+					renderer.toneMappingExposure = 1;
+					microUp.copy( world.syncSun( position ) );
+					microFrame.sun = world.sun;
+					microFrame.sunColour = world.sunColour;
+					micro.draw( renderer, microFrame );
+
+				}
+
+				drawMicroRig( dt, aspect, col );
+				lastViewScale = microS;
+				const quietHeight = height + Math.max( 0, - microS ) * 2500;
+				const audioState = {
+					time, speed: 0, heat: 0, thrust: 0, warp: 0, mode: 'landed', submergence: 0,
+					viewX: 0, viewY: 0, viewZ: 0, altitude: quietHeight, storm: weather === 'storm',
+					wet: world?.wet, atmosphere: world?.planet.atmosphere
+				};
+				soundtrack.flight( audioState );
+				drive.update( dt, audioState );
+				displayMicro( col );
+				return true;
+
+			}
 
 		}
 
@@ -1895,6 +2735,17 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		drawRig( dt, detached, world.camera.aspect );
 		stage.end( space );
 		renderer.autoClear = clear;
+		const viewAspect = Math.max( 0.25, renderer.domElement.width / Math.max( 1, renderer.domElement.height ) );
+		const tanHalf = Math.tan( THREE.MathUtils.degToRad( world.camera.fov * 0.5 ) );
+		if ( mode === 'walk' ) lastViewScale = Math.log10( 2 * 2.5 * tanHalf * viewAspect );
+		else if ( mode === 'landed' ) lastViewScale = landedScale();
+		else {
+
+			const refDist = Math.max( height, cameraOffset( scratch, viewAspect ).length() );
+			lastViewScale = Math.log10( Math.max( 1, 2 * refDist * tanHalf * viewAspect ) );
+
+		}
+
 		effects( dt );
 		display();
 		return true;
@@ -1908,7 +2759,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, prepare, update, dayRate, stage, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get frame() {
+	return { launch, prepare, update, dayRate, stage, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, shrink, fullSize, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get frame() {
 
 		// The flight's own scene, for drawing things beside the ship. Its axes
 		// are the host's turned by the inverse of inverseNorth, in metres.
@@ -1951,6 +2802,22 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	}, get active() {
 
 		return !! world;
+
+	}, get mode() {
+
+		return mode;
+
+	}, get viewScale() {
+
+		return world || cruising ? lastViewScale : null;
+
+	}, get micro() {
+
+		return micro;
+
+	}, get ready() {
+
+		return microReady;
 
 	} };
 

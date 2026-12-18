@@ -43,6 +43,34 @@ const cross = ( a, b ) => [ a[ 1 ] * b[ 2 ] - a[ 2 ] * b[ 1 ], a[ 2 ] * b[ 0 ] -
 const scale = ( a, s ) => [ a[ 0 ] * s, a[ 1 ] * s, a[ 2 ] * s ];
 const normalise = a => scale( a, 1 / Math.hypot( a[ 0 ], a[ 1 ], a[ 2 ] ) );
 
+/**
+ * How far a galaxy's disc has turned at a radius, in radians, after t seconds
+ * of the galaxy clock. radius is in scene units, with the rim at 108. Inner
+ * orbits turn further, which winds the arms. Scene angles grow clockwise seen
+ * from +Y, so handedness is 1 for a galaxy turning anticlockwise from above
+ * and -1 for clockwise. Stars mirror their phase in the arm pattern by the
+ * same handedness, so the arms trail either way. Matches turnAt on the GPU.
+ */
+export function discTurn( t, radius, handedness ) {
+
+	return handedness * ( 0.062 * t + 1.6 * t / ( Math.abs( t ) + 32 ) * ( 1 - radius / 108 ) );
+
+}
+
+/**
+ * Galactic axes (U, V, W) in scene axes at the point (x, z) of a disc turning
+ * with the given handedness. W = U × V is galactic north, so it is +Y for a
+ * clockwise galaxy, as the Milky Way is seen from its north pole.
+ */
+export function galacticAxes( x, z, handedness ) {
+
+	const length = Math.hypot( x, z );
+	const u = length < 1e-6 ? [ 1, 0, 0 ] : [ - x / length, 0, - z / length ];
+	const v = scale( [ - u[ 2 ], 0, u[ 0 ] ], handedness );
+	return [ u, v, cross( u, v ) ];
+
+}
+
 // A repeatable stream of numbers in [0, 1) for one catalogue key, kept apart
 // from the draws that make the planets.
 export function driftRandom( key ) {

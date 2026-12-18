@@ -116,6 +116,8 @@ assert( blocks( saturn, tile( 2, 2.5 ), table ).every( b => b === null ) );
 
 		const ys = heights( k ), h = octave( k ).height, share = ( a, b ) => ys.filter( y => Math.abs( y ) >= a * h && Math.abs( y ) < b * h ).length / ys.length;
 		assert( share( 0, 1 ) > share( 1, 2 ) && share( 1, 2 ) > share( 2, 3 ) && share( 2, 3 ) > share( 4, 5 ) );
+		// A thin core at the plane holds most of them: a dense carpet.
+		assert( share( 0, 0.5 ) > 0.58, 'The carpet at the plane is thin: ' + share( 0, 0.5 ).toFixed( 3 ) );
 		assert( Math.abs( ys.filter( y => y > 0 ).length / ys.length - 0.5 ) < 0.06, 'One side of the plane is fuller' );
 		assert( ys.every( y => Math.abs( y ) < 6.2 * h ) );
 

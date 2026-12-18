@@ -15,18 +15,18 @@
 // ever inside one.
 import * as THREE from 'three/webgpu';
 import {
-	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, modelViewProjection, positionGeometry, smoothstep,
+	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, modelViewProjection, positionGeometry, select, smoothstep,
 	sampler, storage, texture, texture3D, uint, uintBitsToFloat, uniform, uniformArray, unpackHalf2x16, unpackUnorm4x8, varying, vec2, vec3, vec4, vertexIndex, wgslFn
 } from 'three/tsl';
 import { RING_INNER, RING_OUTER, RING_SAMPLES, ringProfile } from './AsteriaGasGiant.js';
 import { giantRing } from './AsteriaCloudTops.js';
-import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, column, depthAt, grooves, noising, octave, ringExtent, shaping } from './AsteriaRingBlocks.js';
+import { CAP, CORE, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, THIN, TILE, bandFill, column, depthAt, grooves, noising, octave, ringExtent, shaping } from './AsteriaRingBlocks.js';
 
 const TAU = Math.PI * 2;
-// Coarsest first: an octahedron, then an icosahedron split up to four times.
+// Coarsest first: a hexagon turned to the eye, then an icosahedron split up to five times.
 // A block takes the next level once it is this many pixels across.
-const SWITCH = [ 6, 12, 30, 90, 280 ], LEVELS = 6;
-const LIMIT = [ 360000, 140000, 40000, 10000, 2400, 640 ];
+const SWITCH = [ 6, 12, 30, 90, 280, 700 ], LEVELS = 7;
+const LIMIT = [ 360000, 140000, 40000, 10000, 2400, 640, 96 ];
 const BASE = LIMIT.map( ( _, l ) => LIMIT.slice( 0, l ).reduce( ( a, b ) => a + b, 0 ) );
 const TOTAL = LIMIT.reduce( ( a, b ) => a + b, 0 ), MAX_TILES = 8192;
 // Blocks clear out of the way of the eye, and in chase view of the hull and the line to it. Metres.
@@ -74,7 +74,8 @@ fn ringPlace(key: u32, cell: u32, k: f32, centre: vec3f, axis: vec4f, phase: f32
 	let u = (f32(cell & 15u)+ringRandom(key,2u)-${ TILE / 2 }.0)*side+drift*sin(6.28318531*(m*phase+ringRandom(key,11u)));
 	let v = (f32(cell >> 4u)+ringRandom(key,3u)-${ TILE / 2 }.0)*axis.z+drift*sin(6.28318531*((m+5.0)*phase+ringRandom(key,12u)));
 	let lift = ringRandom(key,5u);
-	let y = select(-1.0,1.0,lift >= 0.5)*height*(-log(1.0-0.9975*fract(lift*2.0)))+rise*sin(6.28318531*((m+2.0)*phase+ringRandom(key,13u)));
+	let layer = select(height,${ THIN }*height,ringRandom(key,18u) < ${ CORE });
+	let y = select(-1.0,1.0,lift >= 0.5)*layer*(-log(1.0-0.9975*fract(lift*2.0)))+rise*sin(6.28318531*((m+2.0)*phase+ringRandom(key,13u)));
 	let size = smallest/sqrt(1.0-0.75*ringRandom(key,4u));
 	return vec4f(centre+vec3f(axis.x,0.0,axis.y)*u+vec3f(-axis.y,0.0,axis.x)*v+vec3f(0.0,y,0.0),size);
 }
@@ -251,8 +252,8 @@ fn ringDot(at: vec3f, lit: vec4f, tone: vec4f, extra: vec4f, fills: vec2f, light
 	let rim = mix(vec3f(1.0,0.45,0.2),vec3f(1.0),smoothstep(0.0,1.0,extra.x));
 	let solar = sunlight*rim*(extra.x*lit.x*fills.x);
 	let enter = 0.18+0.82*abs(light.y);
-	let ground = sunlight*(enter*extra.x*0.375)*(lit.z+lit.w);
-	let shine = body*sunlight*(lit.y*0.3);
+	let ground = sunlight*(enter*extra.x*0.55)*(lit.z+lit.w);
+	let shine = body*sunlight*(lit.y*0.5);
 	let fill = sunlight*rim*(extra.x*fills.y*(0.45+0.55*lit.x));
 	return 3.2*tone.rgb*(solar*0.5*side+ground+shine+fill+vec3f(0.0015));
 }
@@ -276,13 +277,16 @@ fn ringTurn(q: vec4f, v: vec3f) -> vec3f {
 }
 ` );
 
-// Bright frosted faces, deep blue ice where the frost has broken away, light
-// glowing through thin edges and small glints. extra: day, frost line, size, seed.
+// Bright grainy frost, and blue ice where the frost has broken away: pale
+// and bright where a broken face is thin at its edge, deep within, with white
+// fracture lines through it. Shade is lit by the ring all round and by light
+// that scatters through frost and thin ice. extra: day, frost line, size, seed.
+// surface: whether a face is broken, how hollow it lies, how far inside its face.
 const ringIce = wgslFn( `
-fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: vec3f, object: vec3f, surface: vec2f, lit: vec4f, tone: vec4f, extra: vec4f, fills: vec2f, light: vec3f, sunlight: vec3f, body: vec3f, planet: vec3f, detail: f32) -> vec3f {
+fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: vec3f, object: vec3f, surface: vec4f, lit: vec4f, tone: vec4f, extra: vec4f, fills: vec2f, light: vec3f, sunlight: vec3f, body: vec3f, planet: vec3f, detail: f32) -> vec3f {
 	let v = normalize(-at);
 	let size = extra.z;
-	// Crags follow the size of the block. Frost has the same grain on every block, in metres.
+	// Crags and cracks follow the size of the block. Frost has the same grain on every block, in metres.
 	let metre = object*size;
 	let foot = max(length(dpdx(object)),length(dpdy(object)));
 	let span = foot*size;
@@ -290,10 +294,12 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	var a = vec4f(0.5);
 	var b = vec4f(0.5);
 	var c = vec4f(0.5);
+	var e = vec4f(0.5);
 	if (detail > 0.5) {
 		a = textureSampleLevel(grains,grainsSampler,object*0.625,0.0);
 		if (foot < 0.02) { b = textureSampleLevel(grains,grainsSampler,object*1.625+vec3f(0.59),0.0); }
 		if (span < 0.05) { c = textureSampleLevel(grains,grainsSampler,metre*0.75+vec3f(0.91),0.0); }
+		if (span < 0.012) { e = textureSampleLevel(grains,grainsSampler,metre*3.0+vec3f(0.39),0.0); }
 	}
 	// Each kind of relief fades while its features are still several pixels
 	// across, and is gone before its read is skipped, so pixels never disagree.
@@ -302,16 +308,19 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	let crack = 1.0-smoothstep(0.0096,0.019,foot);
 	let crags = (b.x-0.5)*crack;
 	let chips = (b.y-0.5)*crack;
-	let grain = (c.x-0.5)*(1.0-smoothstep(0.02,0.05,span));
-	let fine = (b.z-0.5)*crack;
+	let coarse = 1.0-smoothstep(0.02,0.05,span);
+	let small = 1.0-smoothstep(0.005,0.012,span);
+	let grain = (c.x-0.5)*coarse;
+	let fine = (e.x-0.5)*small;
 	let sharp = 1.0-smoothstep(0.012,0.03,span);
-	let pit = smoothstep(0.82,0.94,c.y)*sharp;
-	let speck = 0.8*smoothstep(0.8,0.92,c.z)*smoothstep(0.35,0.6,c.w)*sharp;
-	// Where the frost has broken away the ice beneath is blue, with a ragged edge.
+	// Where the frost broke away: a crisp, ragged line, never thinner than a pixel.
+	let edge = surface.x+0.3*(grain+0.5*lumps+0.4*(b.z-0.5)*crack)-extra.y;
 	// A block only a few pixels across shows the sheet's colour, as it will once it is part of it.
-	let blue = smoothstep(extra.y-0.05,extra.y+0.05,surface.x+0.35*(grain+0.5*lumps))*(1.0-speck)*smoothstep(0.3,0.08,foot);
-	// Each kind of relief only while it is wider than a pixel. Broken faces are smoother.
-	let h = (size*(0.05*lumps*fold+0.025*crags+0.01*chips)+0.02*grain-0.01*pit+0.008*fine)*(1.0-0.7*blue);
+	let blue = smoothstep(-1.0,1.0,edge/max(0.02,fwidth(edge)))*(1.0-0.8*smoothstep(0.82,0.92,c.z)*smoothstep(0.35,0.6,c.w)*sharp)*smoothstep(0.3,0.08,foot);
+	// Cracks: thin lines where the noise crosses its middle, dark in frost, white in ice.
+	let seam = abs(b.w-0.5);
+	let line = (1.0-smoothstep(0.0,0.03+fwidth(seam),seam))*crack;
+	let h = (size*(0.05*lumps*fold+0.025*crags+0.01*chips-0.006*line)+0.02*grain+0.006*fine)*(1.0-0.7*blue);
 	let dx = dpdx(at);
 	let dy = dpdy(at);
 	let dhx = dpdx(h);
@@ -322,40 +331,42 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	let det = dot(dx,r1);
 	let raw = abs(det)*n0-sign(det)*(dhx*r1+dhy*r2);
 	let n = select(n0,normalize(raw),dot(raw,raw) > 0.0);
-	let hollow = min(1.0,surface.y+0.5*pit);
+	let hollow = min(1.0,surface.y+0.5*line*(1.0-blue));
 	let nl = dot(n,light);
-	// Seen from afar a block takes the sheet's colour. Close up its frost is clean.
+	// Seen from afar a block takes the sheet's colour. Close up its frost is clean and grainy.
 	let near = smoothstep(0.1,0.02,foot);
-	let frosted = mix(tone.rgb,vec3f(min(1.0,dot(tone.rgb,vec3f(0.2126,0.7152,0.0722))*1.2))*vec3f(0.97,0.99,1.03),0.85*near);
+	let white = vec3f(min(1.0,dot(tone.rgb,vec3f(0.2126,0.7152,0.0722))*1.25))*vec3f(0.97,0.99,1.03);
+	let frosted = mix(tone.rgb,white,0.85*near)*(0.94+0.28*((e.y-0.5)*small+0.6*(c.y-0.5)*coarse));
 	let rim = mix(vec3f(1.0,0.45,0.2),vec3f(1.0),smoothstep(0.0,1.0,extra.x));
 	let solar = sunlight*rim*(extra.x*lit.x*fills.x);
-	// Light from the bright ring all around, and from the planet.
+	// Light from the bright ring all round, and from the planet, cooled by the blue ice about.
 	let enter = 0.18+0.82*abs(light.y);
-	let ground = tone.rgb*sunlight*(enter*extra.x*0.75)*(lit.z*clamp(0.5-0.5*n.y,0.0,1.0)+lit.w*clamp(0.5+0.5*n.y,0.0,1.0));
-	let shine = body*sunlight*(lit.y*0.6*clamp(0.2+0.8*dot(n,planet),0.0,1.0));
+	let ground = tone.rgb*sunlight*(enter*extra.x*1.1)*(lit.z*clamp(0.5-0.5*n.y,0.0,1.0)+lit.w*clamp(0.5+0.5*n.y,0.0,1.0));
+	let shine = body*sunlight*(lit.y*1.0*clamp(0.2+0.8*dot(n,planet),0.0,1.0));
 	let fill = sunlight*rim*(extra.x*fills.y*(0.45+0.55*lit.x));
-	// Shade takes a cool cast from the blue ice all round.
-	let around = (ground+shine+fill+vec3f(0.0015))*(1.0-0.6*hollow)*vec3f(0.92,0.98,1.06);
+	let around = (ground+shine+fill+vec3f(0.002))*(1.0-0.55*hollow)*vec3f(0.86,0.95,1.12);
 	let through = pow(max(0.0,-dot(v,light)),4.0);
 	let thin = pow(1.0-abs(dot(n,v)),2.5);
-	// Frost is rough and bright, brightest with the sun behind the eye.
+	// Frost scatters light into its own shade, brightest with the sun behind the eye.
 	let back = pow(max(0.0,dot(v,light)),6.0);
-	let frost = frosted*(solar*(clamp((nl+0.25)/1.25,0.0,1.0)*(1.0+0.5*back)*(1.0-0.3*hollow)+through*pow(thin,1.2)*0.8)+around);
-	// Ice is clear: a sharp highlight off its faces, and sunlight scattered through it.
+	let wrap = clamp((nl+0.45)/1.45,0.0,1.0);
+	let frost = frosted*(solar*(wrap*(1.0+0.5*back)*(1.0-0.3*hollow)+(through+0.25*max(0.0,-nl))*thin*0.9)+around);
+	// Clear ice: a sharp highlight off its faces, and sunlight scattered within it,
+	// strongest where the face is thin at its edge.
 	let halfway = normalize(light+v);
 	let gloss = pow(max(0.0,dot(n,halfway)),220.0)*(0.04+0.96*pow(1.0-max(0.0,dot(v,halfway)),5.0))*step(0.0,nl)*14.0;
 	let tint = smoothstep(-0.35,0.35,a.y-0.5+0.6*grain);
-	// Lighter where the ice is thin near a frosted edge, deepest in the broken heart of a face.
-	let deep = mix(mix(vec3f(0.06,0.25,0.66),vec3f(0.3,0.58,0.9),tint),vec3f(0.5,0.72,0.95),0.35*(1.0-smoothstep(0.0,0.25,surface.x-extra.y)))*(0.6+0.55*dot(tone.rgb,vec3f(0.333)));
-	let glow = vec3f(0.2,0.55,1.0)*(through*(0.06+2.2*thin)+0.05*clamp(-nl,0.0,1.0));
-	let ice = deep*(solar*clamp(nl,0.0,1.0)*(1.0-0.3*hollow)+around)+solar*(glow*deep*2.2+vec3f(gloss));
+	let depth = smoothstep(0.0,1.0,surface.z);
+	let deep = mix(mix(vec3f(0.55,0.78,0.96),vec3f(0.24,0.52,0.88),smoothstep(0.0,0.35,depth)),mix(vec3f(0.05,0.22,0.62),vec3f(0.12,0.36,0.78),tint),smoothstep(0.3,1.0,depth))*(0.6+0.55*dot(tone.rgb,vec3f(0.333)));
+	let glow = vec3f(0.2,0.55,1.0)*(through*(0.06+2.2*thin)+0.12*clamp(-nl,0.0,1.0)+0.5*(1.0-depth)*(1.0-depth));
+	let ice = deep*(solar*clamp(nl*0.8+0.2,0.0,1.0)*(1.0-0.3*hollow)+around)+solar*(glow*deep*2.2+vec3f(gloss))+solar*vec3f(0.75,0.88,1.0)*line*0.5;
 	// Glints off single crystals of frost, while they are no smaller than a pixel.
 	var flash = 0.0;
 	if (detail > 0.5 && span < 0.083) {
 		let cell = bitcast<vec3u>(vec3i(floor(metre*12.0)));
 		let g = ringHash((cell.x*73856093u) ^ (cell.y*19349663u) ^ (cell.z*83492791u) ^ u32(extra.w*16777216.0));
 		let facet = normalize(n+0.5*(vec3f(f32(g & 255u),f32((g >> 8u) & 255u),f32((g >> 16u) & 255u))/127.5-1.0));
-		flash = pow(max(0.0,dot(reflect(-light,facet),v)),400.0)*step(0.86,f32(g >> 24u)/255.0)*(1.0-smoothstep(0.3,1.0,span*12.0))*25.0*step(0.0,nl);
+		flash = pow(max(0.0,dot(reflect(-light,facet),v)),300.0)*step(0.8,f32(g >> 24u)/255.0)*(1.0-smoothstep(0.3,1.0,span*12.0))*25.0*step(0.0,nl);
 	}
 	return 3.2*(mix(frost,ice,blue)+solar*flash*(1.0-blue));
 }
@@ -394,6 +405,55 @@ fn ringCell(q: vec2f, size: f32, salt: u32) -> f32 {
 }
 `, [ ringHash ] );
 
+// Smooth noise over the ring plane on a lattice of k cells to 4096 m, so it
+// tiles with the anchor. q: metres, wrapped to 4096.
+const ringClump = wgslFn( `
+fn ringClump(q: vec2f, k: f32) -> f32 {
+	let x = q*k/4096.0;
+	let i = floor(x);
+	let f = x-i;
+	let u = f*f*(3.0-2.0*f);
+	let m = i32(k);
+	var n: array<f32,4>;
+	for (var c = 0; c < 4; c++) {
+		let o = ((vec2i(i)+vec2i(c & 1,c >> 1u)) % vec2i(m)+vec2i(m)) % vec2i(m);
+		n[c] = f32(ringHash((bitcast<u32>(o.x)*73856093u) ^ (bitcast<u32>(o.y)*19349663u) ^ u32(k)) >> 8u)/16777216.0;
+	}
+	return mix(mix(n[0],n[1],u.x),mix(n[2],n[3],u.x),u.y);
+}
+`, [ ringHash ] );
+
+// Sun glinting off single grains in the floor, in cells fixed to the ring a
+// pixel or two across. at: from the eye, in metres. Sparkles as you move.
+const ringGlint = wgslFn( `
+fn ringGlint(at: vec3f, anchor: vec2f, light: vec3f) -> f32 {
+	let foot = max(length(dpdx(at)),length(dpdy(at)));
+	let size = exp2(ceil(log2(max(foot*1.3,0.01))));
+	let q = at.xz+anchor;
+	let m = vec2i(i32(4096.0/size));
+	let c = ((vec2i(floor(q/size)) % m)+m) % m;
+	let g = ringHash((bitcast<u32>(c.x)*73856093u) ^ (bitcast<u32>(c.y)*19349663u) ^ 5u);
+	let up = select(-1.0,1.0,at.y < 0.0);
+	let facet = normalize(vec3f(f32(g & 255u)/127.5-1.0,up*1.6,f32((g >> 8u) & 255u)/127.5-1.0));
+	let v = normalize(-at);
+	let lit = pow(max(0.0,dot(reflect(-light,facet),v)),180.0)*step(0.985,f32(g >> 24u)/255.0);
+	return lit*(1.0-smoothstep(150.0,1200.0,foot));
+}
+`, [ ringHash ] );
+
+// The layer beyond the eye, away from the plane, seen as a haze that is
+// opaque at the horizon and thins with height, so the floor meets space
+// softly. dir: the view in the ring's frame. Near the eye only the fine
+// grains are unresolved; along the horizon all of the ring is.
+const ringHaze = wgslFn( `
+fn ringHaze(dir: vec3f, height: f32, tau: f32, away: f32) -> f32 {
+	let s = select(-dir.y,dir.y,height >= 0.0);
+	if (s <= 0.0) { return 0.0; }
+	let unresolved = mix(${ DUST.toFixed( 3 ) },1.0,1.0-smoothstep(0.0,0.15,s));
+	return 1.0-exp(-tau*away*unresolved/max(s,0.002));
+}
+` );
+
 const ringGrain = wgslFn( `
 fn ringGrain(at: vec3f, anchor: vec2f) -> vec2f {
 	let wide = length(dpdx(at));
@@ -408,9 +468,12 @@ fn ringGrain(at: vec3f, anchor: vec2f) -> vec2f {
 	let b = mix(ringCell(q,small,2u),ringCell(q,small*2.0,2u),t);
 	// Cells seen at a grazing angle would stretch into bars. Let them go.
 	let amount = (1.0-smoothstep(25.0,200.0,foot))*(1.0-smoothstep(2.0,5.0,foot/max(min(wide,tall),1e-6)));
-	return vec2f(1.0+0.7*(a-0.5)*amount,1.0+0.5*(b-0.5)*amount);
+	// Drifts and lanes of ice a few hundred metres and a kilometre across, which
+	// keep the floor uneven out to the horizon.
+	let drift = (ringClump(q,22.0)-0.5)*(1.0-smoothstep(40.0,120.0,min(wide,tall)))+0.6*(ringClump(q,4.0)-0.5)*(1.0-smoothstep(200.0,700.0,min(wide,tall)));
+	return vec2f((1.0+0.7*(a-0.5)*amount)*(1.0+0.5*drift),(1.0+0.5*(b-0.5)*amount)*(1.0+0.35*drift));
 }
-`, [ ringCell ] );
+`, [ ringCell, ringClump ] );
 
 // Close in, the field draws the sheet itself. The two halves share its depth across a band.
 const ringHalf = wgslFn( `
@@ -590,7 +653,7 @@ function createEngine( renderer ) {
 			material.positionNode = placed;
 			const { lit, tone, extra, fills } = shading( slot );
 			material.colorNode = ringIce( {
-				grains, grainsSampler: sampler( grains ), normal: varying( ringTurn( { q, v: shape.xyz } ) ), at: varying( placed ), object: varying( object ), surface: varying( more.xy ),
+				grains, grainsSampler: sampler( grains ), normal: varying( ringTurn( { q, v: shape.xyz } ) ), at: varying( placed ), object: varying( object ), surface: varying( more ),
 				lit, tone, extra, fills, light, sunlight, body, planet,
 				// Blocks under thirty pixels across need no grain, relief or glints.
 				detail: float( l >= 2 ? 1 : 0 )
@@ -729,6 +792,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		map.needsUpdate = true;
 		const rings = texture( map, vec2( 0 ) );
 		const here = uniform( new THREE.Vector3() ), sun = uniform( new THREE.Vector3( 0, 1, 0 ) ), anchor = uniform( new THREE.Vector2() ), drop = uniform( new THREE.Vector3() );
+		const tau = uniform( 0 ), away = uniform( 0 );
 		// From the eye in the ring's frame, in metres.
 		const rel = varying( positionGeometry.mul( PATCH ).add( drop ) );
 		const point = here.add( rel.div( metres ) );
@@ -747,7 +811,8 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		const grain = ringGrain( { at: rel, anchor } );
 		// From inside the layer the material near the eye lies in the shade of what is above it, as the blocks do.
 		const shade = mix( float( 1 ), dim, float( 1 ).sub( smoothstep( HAZE * 0.5, HAZE, d ) ) );
-		material.colorNode = colour.rgb.mul( grain.y ).mul( shade ).mul( gain ?? 1 );
+		const day = colour.rgb.mul( grain.y ).mul( shade );
+		material.colorNode = day.add( sunlight.mul( ringGlint( { at: rel, anchor, light: sun } ).mul( 9 ) ) ).mul( gain ?? 1 );
 		material.opacityNode = ringHalf( { alpha: colour.a, left: left.mul( grain.x ), d, radius: float( PATCH ), near: float( 1 ) } );
 		const geometry = new THREE.RingGeometry( 0, 1, 160, 48 ).rotateX( - Math.PI / 2 );
 		const mesh = new THREE.Mesh( geometry, material );
@@ -756,13 +821,34 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		mesh.scale.setScalar( PATCH );
 		// Before any other see-through part of the ship, which it would cover.
 		mesh.renderOrder = - 1;
+		// The haze of the layer beyond the eye, on a sphere round it, coloured as
+		// the floor just below the horizon so the two meet without a line.
+		const dir = varying( positionGeometry );
+		const height = drop.y.negate();
+		const run = height.abs().div( dir.y.abs().max( 1e-4 ) ).min( 2 * PATCH ).div( metres );
+		const ground = here.add( vec3( dir.x, 0, dir.z ).mul( run ) );
+		const glow = giantRing( { rings, ringsSampler: sampler( rings ), point: vec3( ground.x, ground.z, 0 ), eye: here, light: sun, sunlight, body: uniform( body ) } );
+		const veil = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, side: THREE.BackSide } );
+		veil.name = 'Ring haze near';
+		veil.vertexNode = material.vertexNode;
+		const rise = select( height.greaterThanEqual( 0 ), dir.y, dir.y.negate() );
+		veil.colorNode = glow.rgb.mul( mix( float( 1 ), dim, smoothstep( 0.05, 0.4, rise ) ) ).mul( gain ?? 1 );
+		veil.opacityNode = ringHaze( { dir, height, tau, away } );
+		const dome = new THREE.SphereGeometry( 1, 64, 32 );
+		const haze = new THREE.Mesh( dome, veil );
+		haze.name = 'Ring haze near';
+		haze.frustumCulled = false;
+		haze.scale.setScalar( 1000 );
+		haze.renderOrder = - 1;
 		const group = new THREE.Group();
 		group.name = 'Ring sheet near';
-		group.add( mesh );
-		return { group, mesh, here, sun, anchor, drop, dispose() {
+		group.add( mesh, haze );
+		return { group, mesh, here, sun, anchor, drop, tau, away, dispose() {
 
 			geometry.dispose();
+			dome.dispose();
 			material.dispose();
+			veil.dispose();
 			map.dispose();
 
 		} };
@@ -882,6 +968,9 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 				sheet.here.value.set( cx / metres, cy / metres, cz / metres );
 				sheet.sun.value.copy( ringLight );
 				sheet.anchor.value.set( ( cx % 4096 + 4096 ) % 4096, ( cz % 4096 + 4096 ) % 4096 );
+				// The ring's material beyond the eye, away from the plane.
+				sheet.tau.value = Math.min( 6, depthAt( values, Math.hypot( cx, cz ) / metres ).depth );
+				sheet.away.value = 1 - column( Math.abs( cy ) );
 				place( sheet.group );
 
 			}

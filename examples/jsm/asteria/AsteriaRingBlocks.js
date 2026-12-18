@@ -28,7 +28,9 @@ export const SPACING = sqrt( AREA * OCTAVES / ( ( 1 - DUST ) * CAP ) );
 /** Tumbling and drifting repeat after this many seconds, so a float clock keeps its digits. */
 export const PERIOD = 8192;
 /** Distinct block shapes, and the scale height in metres of the layer that shades the blocks. */
-export const SHAPES = 8, LAYER = 16;
+export const SHAPES = 8, LAYER = 10;
+/** Share of blocks in the thin core at the plane, and its height against the halo's. */
+export const CORE = 0.65, THIN = 0.3;
 
 const smooth = ( x, a, b ) => {
 
@@ -182,8 +184,9 @@ export function blockAt( seed, tile, cell, table, metres, time = 0 ) {
 	const m = 8 + floor( 24 * random( key, 14 ) );
 	const u = ( ci + random( key, 2 ) - TILE / 2 ) * o.cell + o.drift * sin( TAU * ( m * phase + random( key, 11 ) ) );
 	const v = ( cj + random( key, 3 ) - TILE / 2 ) * arc / TILE + o.drift * sin( TAU * ( ( m + 5 ) * phase + random( key, 12 ) ) );
-	const lift = random( key, 5 ), side = lift >= 0.5 ? 1 : - 1;
-	const y = side * o.height * - log( 1 - 0.9975 * ( ( lift * 2 ) % 1 ) ) + o.rise * sin( TAU * ( ( m + 2 ) * phase + random( key, 13 ) ) );
+	// Most blocks lie in a thin core at the plane, the rest in a halo above and below.
+	const lift = random( key, 5 ), side = lift >= 0.5 ? 1 : - 1, height = random( key, 18 ) < CORE ? THIN * o.height : o.height;
+	const y = side * height * - log( 1 - 0.9975 * ( ( lift * 2 ) % 1 ) ) + o.rise * sin( TAU * ( ( m + 2 ) * phase + random( key, 13 ) ) );
 	const size = o.size / sqrt( 1 - 0.75 * random( key, 4 ) );
 	return { key, u, v, y, size, shape: floor( random( key, 6 ) * SHAPES ), turn: turnOf( key, size, phase ) };
 
@@ -258,7 +261,7 @@ export function* noising( size = 64, cells = 8 ) {
 
 }
 
-// Unit spheres at rising detail: an octahedron, then an icosahedron split up to four times.
+// Unit spheres at rising detail: an octahedron, then an icosahedron split up to five times.
 function octahedron() {
 
 	const positions = [ 1, 0, 0, - 1, 0, 0, 0, 1, 0, 0, - 1, 0, 0, 0, 1, 0, 0, - 1 ];
@@ -276,7 +279,7 @@ function icosahedron() {
 
 }
 
-function split( { positions, index } ) {
+function subdivide( { positions, index } ) {
 
 	const p = positions.slice(), next = [], middle = new Map();
 	const mid = ( a, b ) => {
@@ -301,13 +304,13 @@ function split( { positions, index } ) {
 
 }
 
-/** Meshes for each level of detail, coarsest first, as unit directions and triangles. */
+/** Meshes for each level of detail, coarsest first, as unit directions and triangles: up to 20,480 of them. */
 export function spheres() {
 
 	const levels = [ octahedron() ];
 	let ico = icosahedron();
 	levels.push( ico );
-	for ( let i = 0; i < 4; i ++ ) levels.push( ico = split( ico ) );
+	for ( let i = 0; i < 5; i ++ ) levels.push( ico = subdivide( ico ) );
 	return levels.map( ( { positions, index } ) => ( { positions: Float32Array.from( positions ), index: Uint16Array.from( index ), count: positions.length / 3 } ) );
 
 }
@@ -337,10 +340,25 @@ function carve( n ) {
 
 	const z = normal( cross( x, side ) ), y = cross( z, x );
 	const ellipse = d => 1 / hypot( dot( d, x ) / axes[ 0 ], dot( d, y ) / axes[ 1 ], dot( d, z ) / axes[ 2 ] );
-	const cuts = Array.from( { length: 3 + floor( 6 * draw( 7 ) ) }, ( _, c ) => {
+	// Large faces where the block split, then small chips knocked off its
+	// edges and corners. A chip is a shallow cut close to the surface.
+	const cuts = Array.from( { length: 2 + floor( 5 * draw( 7 ) ) }, ( _, c ) => {
 
 		const towards = unit( draw( 10 + c * 3 ), draw( 11 + c * 3 ) );
 		return { towards, depth: ( 0.45 + 0.37 * draw( 12 + c * 3 ) ) * ellipse( towards ) };
+
+	} );
+	// A chip sits on the rim of a face: its plane leans halfway between the
+	// face and the side of the block there, and takes off the corner.
+	const chips = Array.from( { length: 5 + floor( 8 * draw( 8 ) ) }, ( _, c ) => {
+
+		const face = cuts[ c % cuts.length ].towards, depth = cuts[ c % cuts.length ].depth;
+		const across = normal( cross( face, abs( face[ 1 ] ) < 0.9 ? [ 0, 1, 0 ] : [ 1, 0, 0 ] ) ), round = normal( cross( face, across ) );
+		const t = TAU * draw( 60 + c * 3 ), lean = Math.acos( min( 0.98, depth / ( 1.15 * ellipse( face ) ) ) );
+		const rim = [ 0, 1, 2 ].map( i => face[ i ] * cos( lean ) + ( across[ i ] * cos( t ) + round[ i ] * sin( t ) ) * sin( lean ) );
+		const towards = normal( face.map( ( f, i ) => f + rim[ i ] ) );
+		const edge = rim.map( c => c * depth / max( 0.05, dot( rim, face ) ) );
+		return { towards, depth: ( 0.93 + 0.05 * draw( 61 + c * 3 ) ) * dot( edge, towards ) };
 
 	} );
 
@@ -366,26 +384,44 @@ function carve( n ) {
 
 	}
 
-	// A slightly rounded edge where two surfaces meet.
+	// The faces where the block split, chipped where they meet the frost.
+	function split( d ) {
+
+		let r = cut( d );
+		for ( const { towards, depth } of chips ) {
+
+			const along = dot( d, towards );
+			if ( along > 0.05 ) r = min( r, depth / along );
+
+		}
+
+		return r;
+
+	}
+
+	// A barely rounded edge where two surfaces meet, so fractures stay sharp.
 	const radius = d => {
 
-		const a = body( d ), b = cut( d ), k = 0.02;
+		const a = body( d ), b = split( d ), k = 0.008;
 		if ( b === Infinity ) return a;
 		const h = max( 0, min( 1, 0.5 + 0.5 * ( b - a ) / k ) );
 		return b + ( a - b ) * h - k * h * ( 1 - h );
 
 	};
 
-	// Fresh faces are blue ice. Frost also flakes off the lumpy body in patches.
-	const fracture = d => max( smooth( body( d ) - cut( d ), - 0.004, 0.03 ), 0.85 * smooth( turbulence( d[ 0 ] * 2.4, d[ 1 ] * 2.4, d[ 2 ] * 2.4, salt + 3 ), 0.18, 0.42 ) );
-	return { radius, fracture };
+	// Fresh faces are blue ice, frost elsewhere. inner: how far a point lies
+	// inside its face, so the ice can be thin and pale at the edge, deep within.
+	const fracture = d => smooth( body( d ) - split( d ), - 0.003, 0.012 );
+	const inner = d => smooth( body( d ) - split( d ), 0.01, 0.16 );
+	return { radius, fracture, inner };
 
 }
 
 /**
  * Shapes for every level of detail, sampled from the same surfaces so the
- * levels agree. Each vertex of each shape holds a normal and radius, then the
- * chance its frost has broken away and how hollow it lies. A block is one
+ * levels agree. Each vertex of each shape holds a normal and radius, then
+ * whether its frost has broken away, how hollow it lies, and how far inside
+ * a broken face it is. A block is one
  * across, measured as twice its root mean square radius.
  */
 export function blockShapes( levels = spheres() ) {
@@ -431,7 +467,7 @@ export function* shaping( levels = spheres() ) {
 		offsets.push( base );
 		for ( let s = 0; s < SHAPES; s ++ ) {
 
-			const { radius, fracture } = shapes[ s ], scale = scales[ s ];
+			const { radius, fracture, inner } = shapes[ s ], scale = scales[ s ];
 			for ( let i = 0; i < level.count; i ++ ) {
 
 				if ( i % 384 === 383 ) yield;
@@ -467,7 +503,7 @@ export function* shaping( levels = spheres() ) {
 				}
 
 				const o = ( base + s * level.count + i ) * 8;
-				data.set( [ n[ 0 ], n[ 1 ], n[ 2 ], r * scale, fracture( d ), min( 1, max( 0, ( around - r ) / ( 0.05 * r ) ) ), 0, 0 ], o );
+				data.set( [ n[ 0 ], n[ 1 ], n[ 2 ], r * scale, fracture( d ), min( 1, max( 0, ( around - r ) / ( 0.05 * r ) ) ), inner( d ), 0 ], o );
 
 			}
 

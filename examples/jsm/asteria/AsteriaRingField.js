@@ -255,6 +255,18 @@ fn ringDot(at: vec3f, lit: vec4f, tone: vec4f, extra: vec4f, fills: vec2f, light
 }
 ` );
 
+// Depth for the blocks. Up to the knee it is the lens's own, so ship, cabin and
+// blocks hide each other properly. Beyond, where only blocks are, it climbs to
+// the far plane on a logarithm and keeps its precision however near the lens begins.
+const ringDistance = wgslFn( `
+fn ringDistance(clip: vec4f, near: f32, knee: f32, far: f32) -> vec4f {
+	if (knee <= 0.0 || clip.w <= knee) { return clip; }
+	let base = far/(far-near)*(1.0-near/knee);
+	let t = min(log(clip.w/knee)/log(far/knee),1.0);
+	return vec4f(clip.xy,mix(base,1.0,t)*clip.w,clip.w);
+}
+` );
+
 const ringTurn = wgslFn( `
 fn ringTurn(q: vec4f, v: vec3f) -> vec3f {
 	return v+2.0*cross(q.xyz,cross(q.xyz,v)+q.w*v);
@@ -426,6 +438,7 @@ function createEngine( renderer ) {
 	const counts = storage( args, 'uint' ).toAtomic();
 
 	const seed = uniform( 0, 'uint' ), candidates = uniform( 0, 'uint' ), phase = uniform( 0 ), metres = uniform( 1 ), camY = uniform( 0 );
+	const lens = uniform( new THREE.Vector3() );
 	const eye = uniform( new THREE.Vector3() ), light = uniform( new THREE.Vector3( 0, 1, 0 ) ), focal = uniform( 1000 ), reach = uniform( 1 );
 	const ship = uniform( new THREE.Vector3() ), bubble = uniform( new THREE.Vector4() ), planes = uniformArray( Array.from( { length: 6 }, () => new THREE.Vector4() ), 'vec4' );
 	const sunlight = uniform( new THREE.Color( 1, 1, 1 ) ), body = uniform( new THREE.Color() ), planet = uniform( new THREE.Vector3( 1, 0, 0 ) ), gain = uniform( 1 );
@@ -561,6 +574,7 @@ function createEngine( renderer ) {
 
 		}
 
+		material.vertexNode = ringDistance( { clip: modelViewProjection, near: lens.x, knee: lens.y, far: lens.z } );
 		geometry.setIndirect( args, l * 20 );
 		args.array[ l * 5 ] = geometry.index.count;
 		const mesh = new THREE.Mesh( geometry, material );
@@ -582,7 +596,7 @@ function createEngine( renderer ) {
 
 		},
 		tileData, tileKeys, frustum, camera, args, group,
-		uniforms: { seed, phase, metres, camY, eye, light, focal, reach, ship, bubble, planes, sunlight, body, planet, gain },
+		uniforms: { seed, phase, metres, camY, eye, light, focal, reach, ship, bubble, planes, sunlight, body, planet, gain, lens },
 		// Upload a ring's table the first time it is drawn after another.
 		own( field, values ) {
 
@@ -930,6 +944,8 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			view.near = cockpit ? view.near : 1;
 			view.far = Math.max( view.far, camera.far );
 			view.updateProjectionMatrix();
+			// The knee lies past everything of the ship's: the cabin, or the hull in chase view.
+			u.lens.value.set( view.near, cockpit ? COCKPIT[ 0 ] : 420, view.far );
 			field.cpu = performance.now() - began;
 			// Pull the reach in before a level fills up, and let it out again slowly.
 			if ( count > 0.85 * MAX_TILES ) budget = Math.max( 0.3, budget * 0.95 );

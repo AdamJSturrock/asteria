@@ -122,7 +122,9 @@ try {
 		assert.equal( b.mode, mode );
 		assert.notEqual( a.range, b.range, mode + ' should report live ship range' );
 		const shift = Math.hypot( a.x - b.x, a.y - b.y );
-		assert( mode === 'web' ? shift > 1 : shift < 1, mode + ' ship projection' );
+		// The chart is a small dial now, so the web ship moves under a pixel
+		// (about 0.8 px here) while the star and galaxy ships do not move at all.
+		assert( mode === 'web' ? shift > 0.25 : shift < 0.25, mode + ' ship projection' );
 
 	}
 

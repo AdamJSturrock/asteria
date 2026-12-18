@@ -229,6 +229,7 @@ export function createGround( { planet, radius, east, south } ) {
 	const means = uniformArray( list.map( layer => layer ? new THREE.Vector4( layer.color.r, layer.color.g, layer.color.b, layer.follow ) : new THREE.Vector4() ), 'vec4' );
 	const broads = uniformArray( list.map( layer => layer?.broad ?? 0 ), 'float' );
 	const normal = property( 'vec3', 'GroundNormal' ), rough = property( 'float', 'GroundRoughness' ), glow = property( 'vec3', 'GroundGlow' );
+	const sandOut = property( 'float', 'GroundSand' ), grainOut = property( 'float', 'GroundGrain' );
 
 	// bank: metres outside the nearest river, or nothing on a dry world.
 	function apply( material, bank = null ) {
@@ -359,6 +360,7 @@ export function createGround( { planet, radius, east, south } ) {
 			body.assign( top.body );
 			tilt.assign( top.tilt );
 			gloss.assign( top.gloss );
+			const reliefH = top.height.toVar();
 			if ( lava ) crack.assign( select( one.equal( int( 4 ) ), top.crack, 0 ) );
 			If( share2.greaterThan( 0.004 ), () => {
 
@@ -370,6 +372,7 @@ export function createGround( { planet, radius, east, south } ) {
 				body.assign( mix( top.body, next.body, m ) );
 				tilt.assign( mix( top.tilt, next.tilt, m ) );
 				gloss.assign( mix( top.gloss, next.gloss, m ) );
+				reliefH.assign( mix( top.height, next.height, m ) );
 				if ( lava ) crack.assign( select( two.equal( int( 4 ) ), next.crack.mul( m ), crack.mul( m.oneMinus() ) ) );
 
 			} );
@@ -379,6 +382,12 @@ export function createGround( { planet, radius, east, south } ) {
 			const grade = hills.add( u.mul( tilt.x ) ).add( v.mul( tilt.y ) ).toVar();
 			normal.assign( n.sub( grade.sub( n.mul( n.dot( grade ) ) ) ).normalize() );
 			rough.assign( gloss.mul( sheen ) );
+			if ( wet ) {
+
+				sandOut.assign( share[ 4 ] );
+				grainOut.assign( mix( near.a, reliefH, sharp ) );
+
+			}
 			if ( lava ) {
 
 				// The same crust again at 100 m, 1.6 km and 6.5 km, so a lake seen
@@ -416,6 +425,6 @@ export function createGround( { planet, radius, east, south } ) {
 
 	}
 
-	return { apply, dispose, layers: list, gain, update: set.update, bake: set.bake, ready: set.ready };
+	return { apply, dispose, layers: list, gain, normal, sand: sandOut, grain: grainOut, update: set.update, bake: set.bake, ready: set.ready };
 
 }

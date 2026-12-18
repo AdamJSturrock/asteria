@@ -633,6 +633,10 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 			const s = u / STEP, t = v / STEP, i = Math.floor( s ), j = Math.floor( t );
 			const across = smooth( s - i, 0.5 - band, 0.5 + band ), down = smooth( t - j, 0.5 - band, 0.5 + band );
 			const corners = cornersOf( face, i, j );
+			// Surveys that do not own the place only stand in for an owner that
+			// is not ready yet. With every owner ready, they are not read at all.
+			let missing = false;
+			for ( let n = 0; n < 4 && ! missing; n ++ ) missing = ! corners[ n ] && ( n & 1 ? across : 1 - across ) * ( n >> 1 ? down : 1 - down ) > 0;
 			for ( let n = 0; n < 4; n ++ ) {
 
 				const a = i + ( n & 1 ), b = j + ( n >> 1 );
@@ -640,7 +644,7 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 				if ( ! entry ) continue;
 				const cx = u - a * STEP + HALF, cy = v - b * STEP + HALF;
 				const share = ( n & 1 ? across : 1 - across ) * ( n >> 1 ? down : 1 - down );
-				const cover = 1 - smooth( Math.max( Math.abs( cx - HALF ), Math.abs( cy - HALF ) ), 120, 222 );
+				const cover = missing ? 1 - smooth( Math.max( Math.abs( cx - HALF ), Math.abs( cy - HALF ) ), 120, 222 ) : 0;
 				const w = weight * ( share + SPARE * cover );
 				if ( w <= 0 ) continue;
 				const main = water && w > best;

@@ -96,7 +96,7 @@ for ( let k = 0; k < dry.rivers.count; k += 3 ) {
 }
 
 assert( banks < 1e-9, 'A dry channel reshaped its banks by ' + banks.toFixed( 2 ) + ' m' );
-assert( Number.isFinite( water.edge ), 'Dry channels should still say where they run' );
+assert( water.valley < 2000, 'Dry channels should still say where they run' );
 
 // The finest wear adds gullies, benches and hollows that average out to
 // nothing, and that disappear on rings too coarse to draw them.

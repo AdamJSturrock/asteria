@@ -966,22 +966,9 @@ export function carve( survey, x, y, h, water = null ) {
 	ground = Math.max( Math.min( h, 1 ), ground );
 	const first = rivers.starts[ cell ], last = rivers.starts[ cell + 1 ];
 	if ( first === last ) return ground;
-	if ( survey.wear && survey.wear.liquid !== 'water' ) {
-
-		// A dry bed is the floor of its own valley. Only say how far off it is.
-		if ( water ) for ( let i = first; i < last; i ++ ) {
-
-			const { edge, level, width } = measure( survey, rivers.links[ i ], x, y, hit );
-			if ( edge >= water.edge ) continue;
-			water.edge = edge;
-			water.level = level;
-			water.width = width;
-
-		}
-
-		return ground;
-
-	}
+	// A dry bed is the floor of its own valley, and holds no water to find.
+	// How far off it lies is already in water.valley.
+	if ( survey.wear && survey.wear.liquid !== 'water' ) return ground;
 
 	// Raise hollows beside a river first, or its water would hang in the air.
 	let lift = - Infinity;

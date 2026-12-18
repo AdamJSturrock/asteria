@@ -644,7 +644,7 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 				if ( ! entry ) continue;
 				const cx = u - a * STEP + HALF, cy = v - b * STEP + HALF;
 				const share = ( n & 1 ? across : 1 - across ) * ( n >> 1 ? down : 1 - down );
-				const cover = missing ? 1 - smooth( Math.max( Math.abs( cx - HALF ), Math.abs( cy - HALF ) ), 120, 222 ) : 0;
+				const cover = missing ? 1 - smooth( Math.max( Math.abs( cx - HALF ), Math.abs( cy - HALF ) ), 120, 254 ) : 0;
 				const w = weight * ( share + SPARE * cover );
 				if ( w <= 0 ) continue;
 				const main = water && w > best;
@@ -653,7 +653,7 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 				total += w;
 				if ( ! main ) continue;
 				best = w;
-				if ( frost ) water.drift = drift( entry.survey, cx, cy );
+				if ( frost ) water.drift = drift( entry.survey, cx, cy, water.valley );
 
 			}
 

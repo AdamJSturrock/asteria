@@ -6,7 +6,6 @@ import { applyDistantWater } from './AsteriaWater.js';
 import { applyRivers, createBasin, findBanks } from './AsteriaRivers.js';
 import { applyShore, hasLiquidOcean } from './AsteriaShore.js';
 import { wearOf } from './AsteriaWear.js';
-import { applyStrata } from './AsteriaWeathering.js';
 
 // X and Z are tangent-plane metres. Keep one absolute height function for
 // contact, vegetation, shoreline depth and all levels of the terrain mesh.
@@ -65,9 +64,14 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
+	let px2 = 0, py2 = 0, pz2 = 0;
 	function locate( x, z ) {
 
 		point.set( x, Math.sqrt( Math.max( 0, radius * radius - x * x - z * z ) ), z ).applyMatrix3( axes );
+		const inv = 1 / Math.max( 1e-6, point.x * point.x + point.y * point.y + point.z * point.z );
+		px2 = point.x * point.x * inv;
+		py2 = point.y * point.y * inv;
+		pz2 = point.z * point.z * inv;
 
 	}
 
@@ -105,9 +109,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// most where it is tangent to the sphere, including at either pole.
 	function planetNoise( period ) {
 
-		const x = point.x / period, y = point.y / period, z = point.z / period;
-		return ( x * x * noise( y + 41, z ) + y * y * noise( z + 73, x ) + z * z * noise( x + 17, y ) ) /
-			( x * x + y * y + z * z );
+		const inv = 1 / period, x = point.x * inv, y = point.y * inv, z = point.z * inv;
+		return px2 * noise( y + 41, z ) + py2 * noise( z + 73, x ) + pz2 * noise( x + 17, y );
 
 	}
 
@@ -268,12 +271,12 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	const wear = wearOf( planet );
 	const frost = wet || icy || ( planet.temperature ?? 300 ) < 255 && ( planet.air?.pressure ?? 0 ) > 1e-4;
 	const basin = wear ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, wear.limit ), margin: landingMargin, wear, frost } ) : null;
-	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity, drift: 0 };
+	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity, drift: 0, orig: 0 };
 	let revision = 0, refresh = 0, woods = false;
 
 	function elevation( x, z, limit = 0 ) {
 
-		const h = original( x, z, limit );
+		const h = river.orig = original( x, z, limit );
 		return basin ? basin.shape( x, z, h, river, limit ) : h;
 
 	}
@@ -434,12 +437,11 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// The ground is drawn by two copies of one material. The solid one lets
 	// the depth buffer reject hidden pixels early. The other dissolves into
 	// the globe, and only ever covers the rings that are still fading.
-	const ground = createGround( { planet, radius, natural,
+	const ground = createGround( { planet, radius, natural, beds: wear?.beds ?? 0,
 		east: natural ? frame.east.clone().applyMatrix3( inward ) : new THREE.Vector3( 1, 0, 0 ),
 		south: natural ? frame.south.clone().applyMatrix3( inward ) : new THREE.Vector3( 0, 0, 1 ) } );
 	const solid = new THREE.MeshStandardNodeMaterial( { name: 'Planet ground' } );
-	ground.apply( solid, basin ? findBanks( basin, radius ).edge : null );
-	applyStrata( solid, radius, wear, planet.seed ?? seed );
+	ground.apply( solid, basin && wear.liquid === 'water' ? findBanks( basin, radius ).edge : null );
 
 	const clock = TSL.uniform( 0 );
 	let tile = null;
@@ -568,7 +570,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		const h = height[ k ] = elevation( wx, wz, 2 * step );
 		trait[ k * 4 ] = relief ? relief.traits.rough : 0;
 		trait[ k * 4 + 1 ] = relief ? relief.traits.sand : 0;
-		trait[ k * 4 + 2 ] = relief ? relief.traits.melt : 0;
+		// Wet worlds carry no melt; reuse slot 2 for unworn elevation so inland
+		// flats cut near sea level never turn into pale coastal beach sand.
+		trait[ k * 4 + 2 ] = wet ? river.orig : relief ? relief.traits.melt : 0;
 		// Past the banks, the distance to the river's middle.
 		trait[ k * 4 + 3 ] = Number.isFinite( river.edge ) ? river.edge : river.valley;
 		drift[ k ] = river.drift;
@@ -749,13 +753,17 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 			if ( known[ k ] ) continue;
 			const n = k * SAMPLE;
-			const dx = raw[ k % row ? n - SAMPLE : n ] - raw[ k % row < cells ? n + SAMPLE : n ];
-			const dz = raw[ k >= row ? n - row * SAMPLE : n ] - raw[ k < count - row ? n + row * SAMPLE : n ];
+			const hasL = k % row > 0, hasR = k % row < cells, hasU = k >= row, hasD = k < count - row;
+			const dx = raw[ hasL ? n - SAMPLE : n ] - raw[ hasR ? n + SAMPLE : n ];
+			const dz = raw[ hasU ? n - row * SAMPLE : n ] - raw[ hasD ? n + row * SAMPLE : n ];
 			const inv = 1 / Math.sqrt( dx * dx + dz * dz + 4 * step * step );
 			raw[ n + 2 ] = dx * inv;
 			raw[ n + 3 ] = 2 * step * inv;
 			raw[ n + 4 ] = dz * inv;
-			paint( position.getX( k ), position.getZ( k ), raw[ n + 1 ], 1 - raw[ n + 3 ], step, k * 4, raw, n + 5 );
+			const hollow = hasL && hasR && hasU && hasD
+				? ( ( raw[ n - SAMPLE + 1 ] + raw[ n + SAMPLE + 1 ] + raw[ n - row * SAMPLE + 1 ] + raw[ n + row * SAMPLE + 1 ] ) * 0.25 - raw[ n + 1 ] ) / Math.max( 4, step )
+				: 0;
+			paint( position.getX( k ), position.getZ( k ), raw[ n + 1 ], 1 - raw[ n + 3 ], step, k * 4, hollow, raw, n + 5 );
 			// Nothing takes root on a slope that sheds its own soil (biomeAt).
 			if ( woods && natural && traits[ k * 4 ] > 0.12 && raw[ n + 3 ] < 0.833 ) raw[ n + 13 ] = 0;
 
@@ -768,13 +776,14 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	function scatter( x, z, step, h, low, high ) {
 
 		if ( h < low - 260 || h > high + 260 ) return 0;
-		const fade = Math.min( 1, 24 / step );
-		return 140 * fade * ( natural ? planetNoise( 97 ) + 0.55 * planetNoise( 31 ) : noise( x / 97 + 11, z / 97 ) + 0.55 * noise( x / 31, z / 31 + 7 ) );
+		const fade = Math.min( 1, 32 / step );
+		if ( natural ) return 140 * fade * ( 0.65 * planetNoise( 211 ) + 0.55 * planetNoise( 89 ) + 0.35 * planetNoise( 29 ) );
+		return 140 * fade * ( 0.65 * noise( x / 211 + 5, z / 211 ) + 0.55 * noise( x / 89 + 11, z / 89 ) + 0.35 * noise( x / 29, z / 29 + 7 ) );
 
 	}
 
 	// Regional colour and cover for one sample of the ground.
-	function paint( x, z, h, slope, step, t, out, at ) {
+	function paint( x, z, h, slope, step, t, hollow, out, at ) {
 
 		const rough = traits[ t ], edge = traits[ t + 3 ];
 		const d = natural ? Infinity : Math.sqrt( x * x + z * z );
@@ -789,7 +798,13 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 			tint.lerp( straw, 0.3 * smooth( broad, 0.15, 1.1 ) );
 			const { snow: line, trees } = climateLines( x, z );
-			fine = 1 - smooth( h + m, 2.2, 5.6 );
+			const orig = traits[ t + 2 ];
+			// Restrict beach sand to actual ocean coasts so inland flats and
+			// low carved valleys never read as pale sand plates.
+			const coast = h < 0 || ! natural || ! geography
+				? 1
+				: h < 7 && orig < 9 ? smooth( geography.seaAt( x, z ), 0.05, 0.25 ) * ( 1 - smooth( orig, 3.5, 9 ) ) : 0;
+			fine = coast > 0 ? ( 1 - smooth( h + m + 0.8 * broad, 1.8, 4.8 ) ) * coast : 0;
 			patches = 0.3 + 0.3 * smooth( m, 0, 0.6 ) + 0.16 * smooth( h, trees - 500, trees );
 			if ( h < 0 ) {
 
@@ -800,16 +815,18 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			} else {
 
 				bedrock = 0.11 * smooth( h, trees, line );
-				broken = 0.62 * smooth( h + 180 * broad, trees - 200, trees + 500 );
+				broken = 0.78 * smooth( h + 180 * broad, trees - 200, trees + 500 );
 				// The wind lowers the snow line in the lee and in hollows, and
 				// lifts it on the crests it scours. Near the line, noise that
 				// never repeats breaks its edge into drifts and bare patches.
-				const lifted = h + m * 120 + broad * 160 + 300 * drifts[ t / 4 ];
+				const wind = drifts[ t / 4 ];
+				const pocket = THREE.MathUtils.clamp( hollow, - 0.5, 0.5 ) * 200 * Math.min( 1, 16 / step );
+				const lifted = h + m * 120 + broad * 160 + ( wind < 0 ? 360 : 300 ) * wind + pocket;
 				snow = smooth( lifted + scatter( x, z, step, lifted, line - 250, line + 350 ), line - 250, line + 350 );
 				// Woods keep more of their own colour than open country. In a dry
 				// belt the map's dust covers nearly all of it.
 				const dry = dryness( x, z ), dust = 0.3 * dry;
-				if ( natural ) geography.landTint( x, z, tint, Math.min( 1, 0.14 + ( 0.66 - 0.26 * smooth( m, 0.1, 0.7 ) + dust ) * smooth( h, 0, 12 ) ) );
+				if ( natural ) geography.landTint( x, z, tint, Math.min( 1, 0.14 + ( 0.66 - 0.26 * smooth( m, 0.1, 0.7 ) + dust ) * smooth( h, 0, 4 + 8 * coast ) ) );
 				else if ( geography ) {
 
 					// Beyond the prepared valley the map takes over. Within it, only
@@ -820,8 +837,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 				}
 
 				tint.multiplyScalar( 1 + 0.15 * broad * smooth( h, 1, 18 ) );
-				// There the green keeps to the valleys.
-				if ( dry > 0 && edge < 760 && step < 600 ) tint.lerp( verdant, 0.92 * dry * Math.min( 1, 240 / step ) * ( 1 - smooth( edge + 90 * broad, 60, 760 ) ) * ( 1 - smooth( h, trees * 0.5, trees ) ) );
+				// There the green keeps to the valleys, softly varied so basins
+				// do not read as uniform strips.
+				if ( dry > 0 && edge < 560 && step < 600 ) tint.lerp( verdant, 0.68 * dry * Math.min( 1, 240 / step ) * ( 1 - smooth( edge + 140 * broad, 40, 480 ) ) * ( 1 - smooth( h, trees * 0.5, trees ) ) );
 				if ( edge < 110 ) {
 
 					// Damp meadows along the water. A ring too coarse to follow
@@ -846,6 +864,17 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			fine = traits[ t + 1 ];
 			broken = 0.3 * rough + 0.3 * smooth( broad, 0.3, 1.1 );
 			bedrock = 0.03 * rough;
+			if ( desert ) {
+
+				// Expose stratified bedrock on steep canyon walls, broken scree
+				// on 32-degree debris aprons, and dusty alluvial wash on canyon floors.
+				bedrock += 0.14 * smooth( slope, 0.13, 0.24 );
+				broken += 0.42 * smooth( slope, 0.06, 0.14 ) * ( 1 - smooth( slope, 0.17, 0.26 ) );
+				// Fade narrow wash strips before coarse rings turn them into beads.
+				if ( edge < 160 && step < 128 ) fine = Math.max( fine, 0.32 * Math.min( 1, 24 / step ) * ( 1 - smooth( step, 48, 128 ) ) * ( 1 - smooth( edge, 0, 160 ) ) * ( 1 - smooth( slope, 0.015, 0.055 ) ) );
+
+			}
+
 			patches = lava ? 0.5 : icy ? 0.5 - 0.16 * rough : 0.4 + 0.1 * smooth( - broad, 0, 1 );
 			const wind = drifts[ t / 4 ];
 			if ( icy ) {
@@ -860,7 +889,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 				// Frost on a cold dry world: on its summits and towards its poles,
 				// thickest in the lee and in hollows.
 				const { snow: line } = climateLines( x, z );
-				const lifted = h + broad * 140 + 420 * wind;
+				const pocket = THREE.MathUtils.clamp( hollow, - 0.5, 0.5 ) * 220 * Math.min( 1, 16 / step );
+				const lifted = h + broad * 140 + ( wind < 0 ? 480 : 420 ) * wind + pocket;
 				snow = smooth( lifted + scatter( x, z, step, lifted, line + 900, line + 1800 ), line + 900, line + 1800 );
 
 			}
@@ -950,7 +980,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// before either is needed: while the ground fades in from orbit, one
 	// empty triangle keeps the solid material warm.
 	let fade = 0, warm = null, frames = 0, lastClearance = 0;
-	function dress() {
+	function assignMaterials() {
 
 		for ( const level of levels ) {
 
@@ -960,6 +990,11 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 		}
 
+	}
+
+	function dress() {
+
+		assignMaterials();
 		if ( fade === 0 || ! levels.some( Boolean ) ) return;
 		frames ++;
 		if ( warm === null && frames === 12 ) {
@@ -1055,6 +1090,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		}
 
 		for ( ; index < levels.length; index ++ ) if ( levels[ index ] ) levels[ index ].mesh.visible = false;
+		assignMaterials();
 
 	}
 

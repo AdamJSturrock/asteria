@@ -1,8 +1,7 @@
 // CPU checks that river surveys belong to the planet. Run with
 // node test/e2e/asteria-surveys.js.
 import assert from 'node:assert/strict';
-import { carve } from '../../examples/jsm/asteria/AsteriaDrainage.js';
-import { finish } from '../../examples/jsm/asteria/AsteriaDrainage.js';
+import { carve, finish, flatRelief, sampleGrad, sampleGrid } from '../../examples/jsm/asteria/AsteriaDrainage.js';
 import { STEP, STRIDE, createLattice, createSurveys, runSurvey } from '../../examples/jsm/asteria/AsteriaSurveys.js';
 
 const radius = 6371000, seed = 4242;
@@ -184,6 +183,59 @@ assert( border < Math.max( 1, beside * 1.5 ), 'A step of ' + border.toFixed( 2 )
 	let mouth = false;
 	for ( let k = 0; k < drained.count; k ++ ) if ( drained.next[ k ] < 0 && Math.hypot( drained.px[ k ] - ox, drained.py[ k ] - oy ) < 1 ) mouth = true;
 	assert( mouth, 'No river leaves a layered survey through its outlet' );
+
+}
+
+// Planet-fixed relief for flats stays bounded, smooth and varied, and
+// sampleGrad agrees with finite differences of sampleGrid.
+{
+
+	let least = Infinity, most = - Infinity, jump = 0;
+	for ( let j = - 20; j < 20; j ++ ) for ( let i = - 20; i < 20; i ++ ) {
+
+		const u = i * 5, v = j * 5, h = flatRelief( u, v, seed );
+		assert( Number.isFinite( h ) && h >= 0 && h <= 1, 'flatRelief out of range: ' + h );
+		assert.equal( h, flatRelief( u, v, seed ), 'flatRelief is not deterministic' );
+		least = Math.min( least, h );
+		most = Math.max( most, h );
+		jump = Math.max( jump, Math.abs( flatRelief( u + 0.05, v, seed ) - h ) );
+
+	}
+
+	assert( least < 0.3 && most > 0.6, 'flatRelief has no troughs or swells: ' + least.toFixed( 2 ) + '..' + most.toFixed( 2 ) );
+	assert( jump < 0.1, 'flatRelief is not smooth: ' + jump.toFixed( 3 ) );
+
+	const size = 16, vals = Float32Array.from( { length: size * size }, ( _, k ) => {
+
+		const x = k % size, y = ( k - x ) / size;
+		return 50 + 3.2 * x - 1.7 * y + 0.4 * Math.sin( x * 0.6 ) * Math.cos( y * 0.5 );
+
+	} );
+	const out = [ 0, 0, 0 ], eps = 1e-4;
+	for ( const [ x, y ] of [ [ 4.25, 6.7 ], [ 8.3, 5.1 ], [ 11.8, 10.2 ] ] ) {
+
+		sampleGrad( vals, size, x, y, out );
+		assert( Math.abs( out[ 0 ] - sampleGrid( vals, size, x, y ) ) < 1e-6, 'sampleGrad value disagrees' );
+		const gx = ( sampleGrid( vals, size, x + eps, y ) - sampleGrid( vals, size, x - eps, y ) ) / ( 2 * eps );
+		const gy = ( sampleGrid( vals, size, x, y + eps ) - sampleGrid( vals, size, x, y - eps ) ) / ( 2 * eps );
+		assert( Math.abs( out[ 1 ] - gx ) < 1e-4 && Math.abs( out[ 2 ] - gy ) < 1e-4, 'sampleGrad derivative disagrees' );
+
+	}
+
+	// Channels across broad basins bend instead of running in straight ranks.
+	const { rivers } = A.survey;
+	let bends = 0;
+	for ( let k = 0; k < rivers.count; k ++ ) {
+
+		const a = rivers.trunk[ k ], b = rivers.next[ k ];
+		if ( a < 0 || b < 0 ) continue;
+		const cross = Math.abs( ( rivers.px[ k ] - rivers.px[ a ] ) * ( rivers.py[ b ] - rivers.py[ k ] ) -
+			( rivers.py[ k ] - rivers.py[ a ] ) * ( rivers.px[ b ] - rivers.px[ k ] ) );
+		if ( cross > 0.08 ) bends ++;
+
+	}
+
+	assert( bends > 10, 'Rivers ran straight instead of meandering: ' + bends );
 
 }
 

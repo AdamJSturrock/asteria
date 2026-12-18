@@ -274,6 +274,22 @@ for ( let j = 0; j < row; j ++ ) {
 
 a.terrain.dispose();
 
+// Newly added inner rings after full fade take the solid material at once,
+// so adjacent rings never meet across an opaque-to-transparent seam.
+{
+
+	const descent = frame( new THREE.Quaternion() );
+	descent.terrain.update( 0, 0, 12000 );
+	descent.terrain.setFade( 1 );
+	descent.terrain.update( 0, 0, descent.terrain.heightAt( 0, 0 ) + 300 );
+	const shown = descent.grids.filter( mesh => mesh.visible );
+	assert( shown.length > 1 );
+	assert.equal( shown[ 0 ].material.transparent, false, 'New inner ring stayed transparent after descent' );
+	assert( shown.every( mesh => mesh.material === shown[ 0 ].material ), 'Adjacent rings switched between solid and transparent' );
+	descent.terrain.dispose();
+
+}
+
 // A two-millimetre crossing formerly moved this ridge by 118 metres.
 const guided = frame( new THREE.Quaternion(), false );
 guided.terrain.update( 255.999, 800, 12 );

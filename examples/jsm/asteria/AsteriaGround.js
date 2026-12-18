@@ -6,11 +6,11 @@
 // follows the approach of SphereCraft's ground shader. No code was copied.
 import * as THREE from 'three/webgpu';
 import {
-	Fn, If, attribute, dFdx, dFdy, float, int, mix, normalLocal, positionWorld, property, select, smoothstep, texture,
-	transformNormalToView, uniformArray, vec2, vec3
+	Fn, If, attribute, cameraPosition, cos, dFdx, dFdy, float, floor, fract, fwidth, int, mix, normalLocal,
+	positionWorld, property, select, sin, smoothstep, texture, transformNormalToView, uniformArray, vec2, vec3
 } from 'three/tsl';
 import { MIDDLE, TILE, bakeGround } from './AsteriaGroundBake.js';
-import { frost } from './AsteriaWeathering.js';
+import { EDGE, FAR } from './AsteriaWeathering.js';
 
 // Every scale is TILE times a power of two, and every turn is a 3-4-5
 // triangle. Coordinates may then drop this many metres without a seam.
@@ -212,6 +212,30 @@ function textures( kinds, size, seed ) {
 const turned = p => vec2( p.x.mul( 0.8 ).add( p.y.mul( 0.6 ) ), p.y.mul( 0.8 ).sub( p.x.mul( 0.6 ) ) );
 const back = s => vec2( s.x.mul( 0.8 ).sub( s.y.mul( 0.6 ) ), s.y.mul( 0.8 ).add( s.x.mul( 0.6 ) ) );
 
+// Sin-free 2D hash and smooth value noise in -0.5..0.5, steady across
+// planet-sized coordinates with no trig banding or tile repeats.
+const hash12 = p => {
+
+	const q = fract( vec3( p.x, p.y, p.x ).mul( vec3( 0.1031, 0.1030, 0.0973 ) ) ).toVar();
+	const s = q.add( q.dot( vec3( q.y, q.z, q.x ).add( 33.33 ) ) ).toVar();
+	return fract( s.x.add( s.y ).mul( s.z ) );
+
+};
+
+const vnoise = p => {
+
+	const q = p.toVar();
+	const i = floor( q ).toVar(), f = fract( q ).toVar();
+	const u = f.mul( f ).mul( f.mul( - 2 ).add( 3 ) ).toVar();
+	const a = hash12( i ), b = hash12( i.add( vec2( 1, 0 ) ) );
+	const c = hash12( i.add( vec2( 0, 1 ) ) ), d = hash12( i.add( vec2( 1, 1 ) ) );
+	return mix( mix( a, b, u.x ), mix( c, d, u.x ), u.y ).sub( 0.5 );
+
+};
+
+// Distinct orthonormal turns so procedural snow octaves share no grid axes.
+const spin = ( p, c, s ) => vec2( p.x.mul( c ).add( p.y.mul( s ) ), p.y.mul( c ).sub( p.x.mul( s ) ) );
+
 /**
  * Attributes read from the terrain mesh:
  *   uv         metres across the ground along east and south
@@ -219,7 +243,7 @@ const back = s => vec2( s.x.mul( 0.8 ).sub( s.y.mul( 0.6 ) ), s.y.mul( 0.8 ).add
  *   color      regional colour, and in alpha how much of it is patches
  *   cover      extra bedrock, broken stone, fine sand or melt, and snow
  */
-export function createGround( { planet, radius, east, south } ) {
+export function createGround( { planet, radius, east, south, beds = 0 } ) {
 
 	const { list, rock, scree, gain = 1, gloss: sheen = 1 } = layersOf( planet );
 	const lava = planet.surface === 'lava', wet = planet.surface === 'earth' || planet.surface === 'ocean';
@@ -264,27 +288,79 @@ export function createGround( { planet, radius, east, south } ) {
 			// Drop each square before its repeats shrink to a few pixels.
 			const close = smoothstep( 1.4, 5, pixel ).oneMinus().toVar();
 			const middle = smoothstep( 4, 14, pixel ).oneMinus().toVar();
-			const grain = near.a.sub( 0.5 ).mul( close ).toVar();
+			// Non-repeating warped noise for material breakup so tiled relief
+			// channels never stamp a pale lace net or grid across hills.
+			const bWarp = vec2( vnoise( spin( place, 0.8, 0.6 ).div( 137 ) ), vnoise( spin( place, - 0.6, 0.8 ).div( 137 ).add( vec2( 17.3, - 9.1 ) ) ) ).mul( 28 ).toVar();
+			const noisePos = place.add( bWarp ).toVar();
+			const bFar = vnoise( spin( noisePos, 0.92, 0.39 ).div( 190 ) ).mul( middle ).toVar();
+			const bMid = vnoise( spin( noisePos, - 0.38, 0.925 ).div( 47 ) ).mul( close ).toVar();
+			const bFine = vnoise( spin( noisePos, 0.93, - 0.368 ).div( 13 ) ).mul( smoothstep( 0.5, 2.2, pixel ).oneMinus() ).toVar();
+			const grain = bMid.mul( 0.62 ).add( bFine.mul( 0.38 ) ).toVar();
 			// Strong in some places and weak in others, or the repeats line up.
+			const macroMod = vnoise( spin( place, 0.6, - 0.8 ).div( 5100 ) ).mul( 0.75 ).add( 0.8 ).toVar();
 			const spur = back( slope( read( set.normal, place2, px2, py2, hill, int( relief ) ) ) )
 				.mul( smoothstep( 0.2, 1.1, pixel ).mul( smoothstep( 2, 5, pixel ).oneMinus() ).mul( far.a.mul( 1.1 ).add( 0.1 ) ) );
 			const range = slope( read( set.normal, place, px, py, ridge, int( relief ) ) ).mul( smoothstep( 2.5, 8, pixel ).mul( smoothstep( 16, 36, pixel ).oneMinus() ).mul( far.a.oneMinus().mul( 0.6 ).add( 0.5 ) ) )
-				.add( back( slope( read( set.normal, place2, px2, py2, 1 / ( TILE * 1024 ), int( relief ) ) ) ).mul( smoothstep( 9, 24, pixel ) ) );
+				.add( back( slope( read( set.normal, place2, px2, py2, 1 / ( TILE * 1024 ), int( relief ) ) ) ).mul( smoothstep( 9, 24, pixel ) ).mul( macroMod ) );
 			const flat = n.dot( up ).toVar();
-			const bold = smoothstep( 0.003, 0.09, flat.oneMinus() ).mul( 0.75 ).add( 0.25 );
-			const fold = spur.mul( 0.5 ).mul( bold ).add( range.mul( 0.75 ).mul( bold.sub( 0.2 ) ) ).mul( steep.element( int( relief ) ) ).toVar();
+			// Keep mild relief on wet flats without tiling flat desert plains from 10 km.
+			const flatFloor = wet ? 0.16 : 0.06;
+			const bold = smoothstep( 0.002, 0.08, flat.oneMinus() ).mul( 1 - flatFloor ).add( flatFloor );
+			const fold = spur.mul( 0.5 ).mul( bold ).add( range.mul( 0.75 ).mul( bold.mul( 0.88 ) ) ).mul( steep.element( int( relief ) ) ).toVar();
 			const hills = a.mul( fold.x ).add( b.mul( fold.y ) ).toVar();
 			const wide = n.sub( hills.sub( n.mul( n.dot( hills ) ) ) ).normalize().toVar();
 			const lean = wide.dot( up ).oneMinus().toVar();
 
 			const share = [];
-			const patches = smoothstep( 0.41, 0.67, far.a.sub( 0.5 ).mul( middle.mul( 0.42 ) ).add( grain.mul( 0.14 ) ).add( region.a ) );
+			const patches = smoothstep( 0.41, 0.67, bFar.mul( 0.42 ).add( grain.mul( 0.14 ) ).add( region.a ) );
 			const bare = smoothstep( rock * 0.72, rock * 1.25, lean.add( cover.x ).add( grain.mul( rock * 0.5 ) ) );
-			const broken = smoothstep( 0.35, 0.65, cover.y.add( grain.mul( 0.5 ) ) ).max( smoothstep( scree * 0.6, scree * 1.4, lean.add( grain.mul( scree * 0.8 ) ) ).mul( 0.62 ) ).toVar();
+			const broken = smoothstep( 0.35, 0.65, cover.y.add( grain.mul( 0.42 ) ) ).max( smoothstep( scree * 0.6, scree * 1.4, lean.add( grain.mul( scree * 0.8 ) ) ).mul( 0.62 ) ).toVar();
 			// Washed stone along the water, thinning out once it is under a pixel.
 			if ( bank ) broken.assign( broken.max( smoothstep( 1.2, 5, bank.add( grain.mul( 2.6 ) ) ).oneMinus().mul( float( 5 ).div( pixel.max( 5 ) ) ) ) );
 			const sand = list[ 4 ] ? smoothstep( 0.3, 0.7, cover.z.add( grain.mul( 0.45 ) ) ) : float( 0 );
-			const snow = list[ 5 ] ? frost( { cover: cover.w, grain, close, lean, place, normal: n, east: a, south: b, pixel } ) : float( 0 );
+			const snow = float( 0 ).toVar();
+			if ( list[ 5 ] ) {
+
+				// Irregular multi-scale drifts in hollows, bare crests and
+				// streaks down the fall line, with no cosine lattice or tile grid.
+				If( cover.w.greaterThan( 0.002 ), () => {
+
+					const fall = vec2( n.dot( a ), n.dot( b ) ).toVar();
+					const down = fall.div( fall.length().max( 1e-4 ) ).toVar();
+					const slope = smoothstep( 0.03, 0.18, lean ).toVar();
+					const w1 = smoothstep( 18, 48, pixel ).oneMinus().toVar();
+					const w2 = smoothstep( 5.5, 16, pixel ).oneMinus().toVar();
+					const w3 = smoothstep( 1.4, 4.2, pixel ).oneMinus().toVar();
+					const drift = vnoise( spin( noisePos, 0.92, 0.39 ).div( 95 ) ).mul( 0.24 ).mul( w1 );
+					// Average samples along the fall line to form natural snow chutes
+					// without grid-aligned waves or swirl on curved hills.
+					const step2 = down.mul( slope.mul( 11 ) ).toVar();
+					const m0 = vnoise( spin( noisePos.sub( step2.mul( 2 ) ), - 0.38, 0.925 ).div( 22 ) );
+					const m1 = vnoise( spin( noisePos.sub( step2 ), - 0.38, 0.925 ).div( 22 ) );
+					const m2 = vnoise( spin( noisePos, - 0.38, 0.925 ).div( 22 ) );
+					const m3 = vnoise( spin( noisePos.add( step2 ), - 0.38, 0.925 ).div( 22 ) );
+					const m4 = vnoise( spin( noisePos.add( step2.mul( 2 ) ), - 0.38, 0.925 ).div( 22 ) );
+					const mid = m0.add( m1 ).add( m2 ).add( m3 ).add( m4 ).mul( mix( 0.08, 0.135, slope ) ).mul( w2 ).toVar();
+					const step3 = down.mul( slope.mul( 5 ) ).toVar();
+					const f0 = vnoise( spin( noisePos.sub( step3.mul( 1.5 ) ), 0.93, - 0.368 ).div( 8.5 ) );
+					const f1 = vnoise( spin( noisePos.sub( step3.mul( 0.5 ) ), 0.93, - 0.368 ).div( 8.5 ) );
+					const f2 = vnoise( spin( noisePos.add( step3.mul( 0.5 ) ), 0.93, - 0.368 ).div( 8.5 ) );
+					const f3 = vnoise( spin( noisePos.add( step3.mul( 1.5 ) ), 0.93, - 0.368 ).div( 8.5 ) );
+					const fine = f0.add( f1 ).add( f2 ).add( f3 ).mul( mix( 0.065, 0.115, slope ) ).mul( w3 ).toVar();
+					const streaks = mid.add( fine ).toVar();
+					const away = positionWorld.xz.sub( cameraPosition.xz ).length();
+					const spread = float( 600 ).div( away.max( 1 ) ).min( 1 ).oneMinus().mul( FAR )
+						.add( w1.oneMinus().mul( 0.06 ) )
+						.add( w2.oneMinus().mul( 0.12 ) )
+						.add( w3.oneMinus().mul( 0.07 ) )
+						.min( EDGE[ 0 ] - 0.005 );
+					// Steep chutes hold snow longer than the bare ribs between them.
+					const shed = smoothstep( 0.16, 0.34, lean.sub( streaks.mul( 0.18 ) ) ).oneMinus();
+					snow.assign( smoothstep( spread.negate().add( EDGE[ 0 ] ), spread.add( EDGE[ 1 ] ), cover.w.add( drift ).add( streaks ) ).mul( shed ) );
+
+				} );
+
+			}
 
 			// Each cover lies over the ones before it. The shares add up to one.
 			let rest = float( 1 );
@@ -367,11 +443,12 @@ export function createGround( { planet, radius, east, south } ) {
 			if ( lava ) crack.assign( select( one.equal( int( 4 ) ), top.crack, 0 ) );
 			If( share2.greaterThan( 0.004 ), () => {
 
-				// Whichever stands higher shows first. Once single stones are
-				// too small to see, the border softens to keep the same mean.
+				// Whichever stands higher shows first. Fade height-interlocking out
+				// from the air so repeating tile heights never pattern distant borders.
 				const next = sample( two );
 				const soft = mix( 0.2, 0.75, smoothstep( 0.01, 0.2, pixel ) );
-				const m = share2.mul( 2 ).sub( 1 ).mul( soft.add( 1 ) ).add( next.height.sub( top.height ).mul( 0.95 ) ).div( soft.mul( 2 ) ).add( 0.5 ).clamp( 0, 1 ).toVar();
+				const interlock = smoothstep( 0.2, 1.2, pixel ).oneMinus().mul( 0.95 );
+				const m = share2.mul( 2 ).sub( 1 ).mul( soft.add( 1 ) ).add( next.height.sub( top.height ).mul( interlock ) ).div( soft.mul( 2 ) ).add( 0.5 ).clamp( 0, 1 ).toVar();
 				body.assign( mix( top.body, next.body, m ) );
 				tilt.assign( mix( top.tilt, next.tilt, m ) );
 				gloss.assign( mix( top.gloss, next.gloss, m ) );
@@ -381,9 +458,54 @@ export function createGround( { planet, radius, east, south } ) {
 			} );
 
 			// Ground seen from far off is never one even colour.
-			const cloud = mix( vec3( 1 ), near.rgb.div( MIDDLE ), close.mul( 0.3 ) ).mul( mix( vec3( 1 ), far.rgb.div( MIDDLE ), middle.mul( 0.35 ) ) );
+			const cloud = mix( vec3( 1 ), near.rgb.div( MIDDLE ), close.mul( 0.18 ) ).mul( mix( vec3( 1 ), far.rgb.div( MIDDLE ), middle.mul( 0.32 ) ) );
 			const grade = hills.add( u.mul( tilt.x ) ).add( v.mul( tilt.y ) ).toVar();
-			normal.assign( n.sub( grade.sub( n.mul( n.dot( grade ) ) ) ).normalize() );
+			const groundNormal = n.sub( grade.sub( n.mul( n.dot( grade ) ) ) ).normalize().toVar();
+			if ( beds > 0 ) {
+
+				// Stratified rock on canyon walls and cliffs: alternating iron-stained
+				// shale and paler caprock bands, plus stepped bench normals so hard
+				// ledges catch the sun and cast dark bands across the risers below.
+				const vp = fwidth( height ).max( 0.002 ).toVar();
+				const dip = vnoise( place.div( 640 ) ).mul( 14 ).add( vnoise( place.div( 170 ) ).mul( 3.5 ) );
+				const sh = height.add( dip ).toVar();
+				const phase0 = ( ( ( planet.seed ?? 0 ) >>> 0 ) % 997 ) * 0.37;
+				const band = ( metres, colourGain, ledgeGain, skew, offset ) => {
+
+					const lp = sh.div( metres ).add( phase0 + offset );
+					const ba = lp.mul( 6.283185 ).add( sin( lp.mul( 1.37 + skew ) ).mul( 1.7 ) ).toVar();
+					const s1 = sin( ba ).toVar(), c1 = cos( ba ).toVar();
+					// Second harmonic sharpens hard caprock shelves and dark recessed seams, zero-mean.
+					const s2 = s1.mul( c1 ).mul( 2 ), c2 = c1.mul( c1 ).mul( 2 ).sub( 1 );
+					const vis = smoothstep( 0.16, 0.48, vp.div( metres ) ).oneMinus().toVar();
+					return {
+						c: s1.add( c2.mul( 0.35 ) ).mul( colourGain ).mul( vis ),
+						s: c1.add( s2.mul( 0.45 ) ).mul( ledgeGain ).mul( vis )
+					};
+
+				};
+
+				const b0 = band( 58, 0.24, 0.28, 0, 0 );
+				const b1 = band( 18, 0.19, 0.3, 0.29, 1.7 );
+				const b2 = band( 5.2, 0.12, 0.22, 0.51, 3.1 );
+				const b3 = band( 1.5, 0.07, 0.12, 0.73, 4.9 );
+				const colSum = b0.c.add( b1.c ).add( b2.c ).add( b3.c ).toVar();
+				const shelfSum = b0.s.add( b1.s ).add( b2.s ).add( b3.s ).toVar();
+				const bareRock = list[ 5 ] ? snow.oneMinus() : float( 1 );
+				const wallMask = smoothstep( 0.045, 0.2, lean ).mul( beds ).mul( bareRock ).toVar();
+				const ledgeMask = smoothstep( 0.075, 0.23, lean ).mul( beds ).mul( bareRock );
+				const tone = vec3( 1 ).add( vec3( 1, 1.12, 1.32 ).mul( colSum ).mul( wallMask ) ).clamp( vec3( 0.42 ), vec3( 1.52 ) );
+				body.assign( body.mul( tone ) );
+				// Recessed shale bands stay dustier while proud caprock shelves catch slightly more sheen.
+				gloss.assign( gloss.sub( colSum.mul( wallMask ).mul( 0.08 ) ).clamp( 0.25, 0.98 ) );
+				const slopeVec = up.sub( n.mul( flat ) ).toVar();
+				const uphill = slopeVec.div( slopeVec.length().max( 1e-4 ) );
+				const tiltBench = shelfSum.mul( ledgeMask ).clamp( - 0.58, 0.58 );
+				groundNormal.assign( groundNormal.add( uphill.mul( tiltBench ) ).normalize() );
+
+			}
+
+			normal.assign( groundNormal );
 			rough.assign( gloss.mul( sheen ) );
 			if ( wet ) {
 

@@ -1,6 +1,6 @@
 // CPU checks for erosion on dry worlds. Run with node test/e2e/asteria-wear.js.
 import assert from 'node:assert/strict';
-import { WET, carve, finish, surveyDrainage } from '../../examples/jsm/asteria/AsteriaDrainage.js';
+import { WET, carve, finish, sampleGrid, surveyDrainage } from '../../examples/jsm/asteria/AsteriaDrainage.js';
 import { REPOSE, drift, wearOf, weather } from '../../examples/jsm/asteria/AsteriaWear.js';
 import { transfers } from '../../examples/jsm/asteria/AsteriaSurveys.js';
 import { EDGE, FAR } from '../../examples/jsm/asteria/AsteriaWeathering.js';
@@ -119,6 +119,45 @@ for ( let q = 0; q < 20000; q ++ ) {
 assert( deepest > 2, 'No gullies were cut' );
 assert( Math.abs( total / count ) < 0.6, 'The finest wear moves the ground ' + ( total / count ).toFixed( 2 ) + ' m on average' );
 assert( coarse < 1e-9, 'Coarse rings draw detail they cannot show' );
+
+// Canyon benches and broad gullies also show on 3 km rings (limit = 64 m and 128 m).
+let midRange = 0, farWall = 0;
+for ( let q = 0; q < 4000; q ++ ) {
+
+	const x = 45 + next() * 70, y = 72 + next() * 16, h = upland( x, y ), worn = carve( dry, x, y, h );
+	midRange = Math.max( midRange, Math.abs( weather( dry, x, y, worn, 64 ) - worn ) );
+	farWall = Math.max( farWall, Math.abs( weather( dry, x, y, worn, 128 ) - worn ) );
+
+}
+
+assert( midRange > 1, 'Canyon walls show no benches or gullies at 3 km: ' + midRange.toFixed( 2 ) + ' m' );
+assert( farWall > 0.5, 'Canyon walls lose benches and gullies at limit 128 m: ' + farWall.toFixed( 2 ) + ' m' );
+
+// A diagonal dry canyon carves a continuous trough instead of beaded pits,
+// including rising tributaries where uplift exceeds single-pass incision.
+for ( const [ along, lift, label ] of [ [ 3.5, desert.lift, 'trunk' ], [ 1.4, 1.8, 'rising tributary' ] ] ) {
+
+	const m = 96;
+	const diag = Float32Array.from( { length: m * m }, ( _, idx ) => {
+
+		const x = idx % m, y = ( idx - x ) / m;
+		return 800 + ( x + y ) * along + 140 * Math.hypot( x - y, 1 ) / 14;
+
+	} );
+	const canyon = finish( surveyDrainage( { heights: diag, n: m, spacing, seed: 11, wear: { ...desert, lift } } ) );
+	let beadSum = 0, beadCount = 0;
+	for ( let k = 34; k <= 60; k ++ ) {
+
+		const mid = sampleGrid( canyon.surface, m, k + 0.5, k + 0.5 );
+		const ends = 0.5 * ( sampleGrid( canyon.surface, m, k, k ) + sampleGrid( canyon.surface, m, k + 1, k + 1 ) );
+		beadSum += mid - ends;
+		beadCount ++;
+
+	}
+
+	assert( beadSum / beadCount < 1.5, 'Diagonal dry ' + label + ' beaded into pits: ' + ( beadSum / beadCount ).toFixed( 2 ) + ' m' );
+
+}
 
 // Snow blows off the windward side of a ridge and settles in its lee. A
 // ridge runs north to south across the square, and the wind blows east.

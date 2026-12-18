@@ -1008,3 +1008,304 @@ export function beltSource( { key, seed, inner, outer, thickness, kinds } ) {
 	};
 
 }
+
+// Stylised belts. Real belts are nearly empty, so Realistic keeps the sparse
+// field above. Stylised fills a belt you fly into with rock from pebbles to
+// kilometre bodies, crowded like a planet's rings seen from inside.
+export const BELT_MODES = [ 'stylised', 'realistic' ];
+
+// Nine size levels, each four times the last, from pebbles a few cm across to
+// bodies of a few km. Within a level, sizes follow a steep power law: the
+// number larger than r falls as r^-3, as in a collisional cascade.
+const DENSE_STEP = 4, DENSE_SLOPE = 3, DENSE_SMALLEST = 0.012;
+// Each level is laid out in cells 48 of its smallest bodies across, out to 10
+// cells from the camera's cell. A body at the edge of its level's reach is a
+// few pixels across, so every level fills the view to the same depth in
+// pixels and a field looks alike at any scale. The levels are crowded and
+// short-sighted: near and middling rocks pack the view, and beyond their
+// reach the haze stands in for the rest.
+export const DENSE_CELL = 48, DENSE_SPAN = 10;
+// How much of the sky each level covers at average density. Boulders from
+// house to hill size crowd the view most, so large rocks fill the near
+// field, with fewer pebbles and kilometre bodies.
+const DENSE_COVER = [ 0.026, 0.031, 0.041, 0.048, 0.06, 0.066, 0.049, 0.027, 0.013 ];
+// Drifts hold up to this many times the average.
+export const CLUMP_PEAK = 2.7;
+// A real belt is far thicker than the eye can see across. Stylised gathers
+// the field round you into a thin, bright layer on the belt's plane: this
+// half-thickness in metres, with soft faces, and this much more crowded
+// inside. Seen along the layer it closes into a sheet that ends at a sharp
+// horizon; seen across it, it is mostly black space between rocks.
+export const SLAB_HALF = 4000, SLAB_EDGE = 0.025, SLAB_CROWD = 12;
+// The haze of unresolved rock: e-foldings straight through the layer.
+export const SLAB_DEPTH = 0.08;
+/** How full the layer is at height y (m) above the belt's plane, 0 to 1. */
+export const slabProfile = y => 1 - smooth( Math.abs( y ), SLAB_HALF * ( 1 - SLAB_EDGE ), SLAB_HALF );
+// Mean of r² for the power law above, in units of a level's smallest radius.
+const MEAN_AREA = DENSE_SLOPE / ( DENSE_SLOPE - 2 ) * ( 1 - DENSE_STEP ** ( 2 - DENSE_SLOPE ) ) / ( 1 - DENSE_STEP ** - DENSE_SLOPE );
+const GOLDEN = 0x9e3779b9;
+
+/** The k-th number of stream( seed ), without running through the others. */
+export function streamAt( seed, k ) {
+
+	const state = ( seed + Math.imul( k + 1, GOLDEN ) ) >>> 0;
+	let x = Math.imul( state ^ state >>> 16, 0x7feb352d );
+	x = Math.imul( x ^ x >>> 15, 0x846ca68b );
+	return ( ( x ^ x >>> 16 ) >>> 0 ) / 4294967296;
+
+}
+
+/** A body's radius in metres, from a uniform number u, within its level. */
+export function denseSize( level, u ) {
+
+	return level.radius * ( 1 - u * ( 1 - DENSE_STEP ** - DENSE_SLOPE ) ) ** ( - 1 / DENSE_SLOPE );
+
+}
+
+/** The size levels: smallest radius, cell size (m), mean bodies per cell, slots and reach. */
+export function denseLevels( seed = 0 ) {
+
+	return DENSE_COVER.map( ( cover, index ) => {
+
+		const radius = DENSE_SMALLEST * DENSE_STEP ** index, cell = DENSE_CELL * radius;
+		// Cover = density × mean cross-section × reach.
+		const mean = cover * DENSE_CELL * DENSE_CELL / ( Math.PI * DENSE_SPAN * MEAN_AREA );
+		return {
+			index, radius, top: radius * DENSE_STEP, cell, mean, cover,
+			slots: Math.ceil( mean * crowding( CLUMP_PEAK ) * SLAB_CROWD ), reach: DENSE_SPAN * cell,
+			seed: cellSeed( index, 0x51, 0x2b, seed ) // each level its own field
+		};
+
+	} );
+
+}
+
+// Smooth noise between hashed lattice corners, 0 to 1.
+function latticeNoise( seed, x, y, z ) {
+
+	const i = Math.floor( x ), j = Math.floor( y ), k = Math.floor( z );
+	const fx = x - i, fy = y - j, fz = z - k;
+	const u = fx * fx * ( 3 - 2 * fx ), v = fy * fy * ( 3 - 2 * fy ), w = fz * fz * ( 3 - 2 * fz );
+	const at = ( a, b, c ) => cellSeed( i + a, j + b, k + c, seed ) / 4294967296;
+	const lerp = ( a, b, t ) => a + ( b - a ) * t;
+	return lerp(
+		lerp( lerp( at( 0, 0, 0 ), at( 1, 0, 0 ), u ), lerp( at( 0, 1, 0 ), at( 1, 1, 0 ), u ), v ),
+		lerp( lerp( at( 0, 0, 1 ), at( 1, 0, 1 ), u ), lerp( at( 0, 1, 1 ), at( 1, 1, 1 ), u ), v ), w );
+
+}
+
+// Drifts six km across, with finer ones on turned axes so the lattice never shows.
+export const CLUMP_SCALES = [ 6000, 1700 ];
+export const CLUMP_TURN = [ 0.36, 0.48, - 0.8, - 0.8, 0.6, 0, 0.48, 0.64, 0.6 ];
+const turnAxes = ( x, y, z ) => [
+	CLUMP_TURN[ 0 ] * x + CLUMP_TURN[ 1 ] * y + CLUMP_TURN[ 2 ] * z,
+	CLUMP_TURN[ 3 ] * x + CLUMP_TURN[ 4 ] * y + CLUMP_TURN[ 5 ] * z,
+	CLUMP_TURN[ 6 ] * x + CLUMP_TURN[ 7 ] * y + CLUMP_TURN[ 8 ] * z
+];
+
+// Open lanes where the noise is low, drifts where it is high. The gain
+// brings the average back to 1.
+export const CLUMP_GAIN = 2.7;
+export const clumpShape = n => Math.min( CLUMP_PEAK, CLUMP_GAIN * smooth( n, 0.3, 0.74 ) ** 1.5 );
+// The crowded layer keeps this share of its average even in an open lane,
+// so drifts stand out without leaving the view bare.
+export const LANE_FILL = 0.5;
+/** How crowded the layer is, from the drifts' density, averaging 1. */
+export const crowding = clump => LANE_FILL + ( 1 - LANE_FILL ) * clump;
+
+/** How crowded the field is at x, y, z (m, in the field's frame), relative to its average. */
+export function clumpDensity( seed, x, y, z ) {
+
+	const [ u, v, w ] = turnAxes( x, y, z );
+	const a = latticeNoise( seed, x / CLUMP_SCALES[ 0 ], y / CLUMP_SCALES[ 0 ], z / CLUMP_SCALES[ 0 ] );
+	const b = latticeNoise( seed ^ 0x5bd1e995, u / CLUMP_SCALES[ 1 ], v / CLUMP_SCALES[ 1 ], w / CLUMP_SCALES[ 1 ] );
+	return clumpShape( 0.62 * a + 0.38 * b );
+
+}
+
+// Cells this much smaller than the finest drifts take one density for all
+// their bodies, worked out at their middle.
+export const SHARED_CELL = CLUMP_SCALES[ 1 ] / 4;
+
+/**
+ * The bodies of one cell of one level, as [ kind, x, y, z, radius, shade,
+ * qx, qy, qz, qw ] with x, y, z in metres in the field's frame. kinds:
+ * cumulative shares, last 1. thin: the share of bodies drawn, 0 to 1.
+ */
+export function denseCell( source, level, i, j, k, { thin = 1 } = {} ) {
+
+	const seed = cellSeed( i, j, k, level.seed ), bodies = [];
+	const { cell, slots, mean } = level;
+	const shared = cell < SHARED_CELL ? clumpDensity( source.seed, ( i + 0.5 ) * cell, ( j + 0.5 ) * cell, ( k + 0.5 ) * cell ) : null;
+	for ( let s = 0; s < slots; s ++ ) {
+
+		const r = n => streamAt( seed, s * 16 + n );
+		const x = ( i + r( 0 ) ) * cell, y = ( j + r( 1 ) ) * cell, z = ( k + r( 2 ) ) * cell;
+		// Each slot holds a body with the chance that keeps the density.
+		const density = crowding( shared ?? clumpDensity( source.seed, x, y, z ) ) * source.fullness * slabProfile( y ) * SLAB_CROWD;
+		if ( r( 3 ) * slots >= mean * density || r( 4 ) >= thin ) continue;
+		const u = r( 6 );
+		let kind = 0;
+		while ( kind < source.cumulative.length - 1 && u >= source.cumulative[ kind ] ) kind ++;
+		// A uniformly random turn (Shoemake).
+		const a = r( 8 ), b = 2 * Math.PI * r( 9 ), c = 2 * Math.PI * r( 10 );
+		const p = Math.sqrt( 1 - a ), q = Math.sqrt( a );
+		bodies.push( [ kind, x, y, z, denseSize( level, r( 5 ) ), 0.8 + 0.4 * r( 7 ), p * Math.sin( b ), p * Math.cos( b ), q * Math.sin( c ), q * Math.cos( c ) ] );
+
+	}
+
+	return bodies;
+
+}
+
+/**
+ * A belt in Stylised mode. Its frame turns with the belt's material, once
+ * per period days, so a camera that follows the belt sees the field hold
+ * still. Positions in that frame are metres; the plane's are AU.
+ */
+export function denseBeltSource( { key, seed, belt, kinds, period, thickness = 0.2 } ) {
+
+	const { inner, outer, kind, gaps = [] } = belt;
+	const width = outer - inner;
+	const levels = denseLevels( seed );
+
+	// Spread of the belt above its plane, as a share of the distance from the star.
+	const height = kind === 'trojan' ? 0.19 : kind === 'ice' ? 0.15 : 0.13;
+	const source = {
+		key, seed, levels, palette: [], cumulative: [], period, kind, inner, outer, height, thickness,
+		giantOrbit: belt.giantOrbit, phase: belt.phase, fullness: 1,
+
+		/** Take the colours and shares of the belt's kinds of rock, up to eight. */
+		mix( kinds ) {
+
+			const palette = kinds.slice( 0, 8 );
+			let total = 0, sum = 0;
+			for ( const k of palette ) total += k.share;
+			this.palette = palette.map( k => k.rgb );
+			this.metal = palette.map( k => k.metal ?? 0 );
+			this.cumulative = palette.map( ( k, i ) => i === palette.length - 1 ? 1 : sum += k.share / total );
+
+		},
+
+		/** The frame's turn on day days, radians round +Y in the sense of atan2( z, x ). */
+		angle: days => - 2 * Math.PI * ( ( days / period ) % 1 ),
+
+		/** A point in the belt's plane (AU) in the turning frame on day days, into out. */
+		toFrame( x, y, z, days, out = {} ) {
+
+			const angle = this.angle( days ), cos = Math.cos( angle ), sin = Math.sin( angle );
+			out.x = x * cos + z * sin;
+			out.y = y;
+			out.z = z * cos - x * sin;
+			return out;
+
+		},
+
+		inside: ( x, y, z ) => {
+
+			const r = Math.hypot( x, z );
+			return r > inner && r < outer && Math.abs( y ) < thickness * r;
+
+		},
+
+		/** How full the belt is at a point in its plane (AU), 0 to 1, on day days. */
+		profile( x, y, z, days ) {
+
+			const r = Math.hypot( x, z );
+			if ( r <= inner || r >= outer ) return 0;
+			let full = 1 - smooth( Math.abs( y ) / r, thickness * 0.7, thickness );
+			if ( kind === 'trojan' ) {
+
+				// A cloud round each Lagrange point, 60 degrees from the giant.
+				const giant = 2 * Math.PI * ( belt.phase - days / belt.giantPeriod );
+				const lead = Math.atan2( z, x ) - giant;
+				const off = Math.abs( Math.abs( Math.atan2( Math.sin( lead ), Math.cos( lead ) ) ) - Math.PI / 3 );
+				full *= Math.exp( - 0.5 * ( off / 0.28 ) ** 2 ) * Math.exp( - 0.5 * ( ( r - belt.giantOrbit ) / ( 0.07 * belt.giantOrbit ) ) ** 2 );
+
+			} else {
+
+				full *= smooth( r, inner, inner + width * 0.06 ) * ( 1 - smooth( r, outer - width * 0.06, outer ) );
+				// The Kirkwood gaps are nearly empty.
+				for ( const gap of gaps ) full *= 1 - 0.94 * Math.exp( - ( ( ( r - gap.a ) / gap.width ) ** 2 ) );
+
+			}
+
+			return full * Math.exp( - 0.5 * ( y / ( height * r ) ) ** 2 );
+
+		},
+
+		/**
+		 * How strongly the belt's haze shows from a point in its plane (AU), 0
+		 * to 1, on day days. It carries on past a belt's edges and fades over
+		 * a belt's width or so, so the belt reads as a band from just outside.
+		 * A Trojan cloud's haze stays within the cloud.
+		 */
+		haze( x, y, z, days ) {
+
+			const r = Math.hypot( x, z );
+			if ( kind === 'trojan' ) {
+
+				const giant = 2 * Math.PI * ( belt.phase - days / belt.giantPeriod );
+				const lead = Math.atan2( z, x ) - giant;
+				const off = Math.abs( Math.abs( Math.atan2( Math.sin( lead ), Math.cos( lead ) ) ) - Math.PI / 3 );
+				if ( ! this.inside( x, y, z ) ) return 0;
+				return smooth( r, inner, inner + width * 0.06 ) * ( 1 - smooth( r, outer - width * 0.06, outer ) ) * ( 1 - smooth( Math.abs( y ) / r, thickness * 0.7, thickness ) ) * ( 1 - smooth( off, 0.3, 0.45 ) );
+
+			}
+
+			const beyond = Math.hypot( Math.max( 0, inner - r, r - outer ), Math.max( 0, Math.abs( y ) - thickness * r ) );
+			return 1 - smooth( beyond, width * 0.15, width * 1.5 );
+
+		}
+
+	};
+	source.mix( kinds );
+	source.slab = SLAB_HALF;
+	// Haze per metre of layer.
+	source.slabFog = SLAB_DEPTH / ( 2 * SLAB_HALF );
+	return source;
+
+}
+
+/**
+ * Metres of the layer a ray passes through, from eye (x, z in AU in the
+ * turning frame; y in metres above the plane) in the unit direction dir, out
+ * to limit metres: inside the layer's faces and over the belt's ring.
+ */
+export function slabPath( source, eye, dir, limit = Infinity ) {
+
+	const half = source.slab;
+	let t0 = 0, t1 = limit;
+	if ( Math.abs( dir.y ) < 1e-12 ) {
+
+		if ( Math.abs( eye.y ) >= half ) return 0;
+
+	} else {
+
+		const a = ( half - eye.y ) / dir.y, b = ( - half - eye.y ) / dir.y;
+		t0 = Math.max( t0, Math.min( a, b ) );
+		t1 = Math.min( t1, Math.max( a, b ) );
+
+	}
+
+	if ( t1 <= t0 ) return 0;
+	// Where the ray is within radius R of the star, in metres along it.
+	const within = R => {
+
+		const A = dir.x * dir.x + dir.z * dir.z, B = 2 * ( eye.x * dir.x + eye.z * dir.z ), C = eye.x * eye.x + eye.z * eye.z - R * R;
+		if ( A < 1e-12 ) return C < 0 ? [ - Infinity, Infinity ] : null;
+		const disc = B * B - 4 * A * C;
+		if ( disc <= 0 ) return null;
+		const q = Math.sqrt( disc );
+		return [ ( - B - q ) / ( 2 * A ) * AU_M, ( - B + q ) / ( 2 * A ) * AU_M ];
+
+	};
+
+	const outer = within( source.outer ), inner = within( source.inner );
+	if ( ! outer ) return 0;
+	const o0 = Math.max( t0, outer[ 0 ] ), o1 = Math.min( t1, outer[ 1 ] );
+	if ( o1 <= o0 ) return 0;
+	const hole = inner ? Math.max( 0, Math.min( o1, inner[ 1 ] ) - Math.max( o0, inner[ 0 ] ) ) : 0;
+	return o1 - o0 - hole;
+
+}

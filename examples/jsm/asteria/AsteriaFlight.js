@@ -13,6 +13,7 @@ import { createFlora } from './AsteriaFlora.js';
 import { createScatter } from './AsteriaScatter.js';
 import { createShip } from './AsteriaShip.js';
 import { createPilot } from './AsteriaPilot.js';
+import { createFlightHud, formatLocalTime } from './AsteriaFlightHud.js';
 import { createDrive } from './AsteriaDrive.js';
 import { createOutpost } from './AsteriaOutpost.js';
 import { CSMShadowNode } from '../csm/CSMShadowNode.js';
@@ -654,91 +655,6 @@ function createRig() {
 
 }
 
-function createFlightHelp( after, onOpen ) {
-
-	const styles = document.createElement( 'style' );
-	styles.textContent = `
-		#flight-help { display:block; pointer-events:auto; margin-top:8px; padding:8px 14px; border:1px solid #c3e2f557; border-radius:20px; color:#b8f5e8; background:#07142adc }
-		#flight-help:hover { border-color:#9fffed }
-		#flight-guide { width:min(390px,94vw); max-height:90dvh; padding:0 18px 14px; border:1px solid #a7ceef55; border-radius:20px; color:#eaf3ff; background:linear-gradient(130deg,#101e32,#060c18); overscroll-behavior:contain; scrollbar-width:thin }
-		#flight-guide::backdrop { background:#01041096; backdrop-filter:blur(5px) }
-		#flight-guide h2 { margin:0; font-size:18px; font-weight:500; display:flex; align-items:center; justify-content:space-between; position:sticky; top:0; background:#0e1b2e; padding:6px 0 }
-		#flight-guide button { font-size:20px; padding:0; width:44px; height:44px; color:#b8f5e8 }
-		#flight-guide table { width:100%; font-size:13px; border-collapse:collapse }
-		#flight-guide th { text-align:left; font-weight:400 }
-		#flight-guide td { color:#b8f5e8; font:12px ui-monospace,monospace; text-align:right }
-		#flight-guide :is(th,td) { padding:6px 0; border-top:1px solid #c3e2f526 }
-		#flight-guide p { margin:2px 0 12px; font-size:13px; line-height:1.5; color:#bfd2eb }
-		#flight-guide summary { cursor:pointer; color:#b8f5e8; padding:10px 0 }
-		@media(pointer:coarse) { #flight-help { min-height:40px } }
-		@media(max-height:480px) { #flight-help { margin-top:4px; padding:5px 12px; min-height:32px } }
-	`;
-	document.head.append( styles );
-
-	const button = document.createElement( 'button' );
-	button.id = 'flight-help';
-	button.type = 'button';
-	button.textContent = 'Controls ?';
-	button.setAttribute( 'aria-haspopup', 'dialog' );
-	button.setAttribute( 'aria-controls', 'flight-guide' );
-	button.setAttribute( 'aria-keyshortcuts', 'Shift+/' );
-	after.after( button );
-
-	const dialog = document.createElement( 'dialog' );
-	dialog.id = 'flight-guide';
-	dialog.setAttribute( 'aria-labelledby', 'flight-guide-title' );
-	dialog.innerHTML = `
-		<h2><span id="flight-guide-title">Flight controls</span><button aria-label="Close controls">×</button></h2>
-		<p>Steering takes over from cruise. Use Free look to look around without changing course.</p>
-		<details><summary>Touch controls</summary>
-			<p>Drag on the left to move. Push beyond the circle to boost. Drag on the right to steer. Hold ↑ or ↓ to climb or descend.</p>
-			<p>Tap Cockpit or Chase to switch cameras. In space, tap a destination or use Scan planets.</p>
-		</details>
-		<details><summary>Keyboard and mouse</summary>
-			<table>
-				<tr><th>Steer or look</th><td>Drag or arrow keys</td></tr>
-				<tr><th>Capture mouse</th><td>Double-click</td></tr>
-				<tr><th>Fly or walk</th><td>W A S D</td></tr>
-				<tr><th>Roll or bank</th><td>Q / E</td></tr>
-				<tr><th>Climb / descend</th><td>Space / X</td></tr>
-				<tr><th>Boost or run / brake</th><td>Shift / F</td></tr>
-				<tr><th>Free look / switch camera</th><td>C / V</td></tr>
-				<tr><th>Look back in space · Chase</th><td>R</td></tr>
-				<tr><th>Hologram / scan planets</th><td>N / P</td></tr>
-				<tr><th>Near-infrared vision</th><td>I</td></tr>
-				<tr><th>Low orbit / tilt engines</th><td>O / T</td></tr>
-				<tr><th>Dive or surface</th><td>B</td></tr>
-				<tr><th>Land / board or exit ship</th><td>L / E</td></tr>
-				<tr><th>Shrink / grow</th><td>Z / X</td></tr>
-				<tr><th>Full size</th><td>G</td></tr>
-				<tr><th>Lift off or jump</th><td>Space</td></tr>
-				<tr><th>Show or hide HUD</th><td>H</td></tr>
-				<tr><th>Return to orbit or exit flight in space</th><td>Esc</td></tr>
-			</table>
-		</details>
-	`;
-	document.body.append( dialog );
-	dialog.querySelectorAll( 'details' )[ matchMedia( '(pointer: coarse)' ).matches ? 0 : 1 ].open = true;
-	dialog.querySelector( 'button' ).onclick = () => dialog.close();
-	dialog.onkeydown = event => {
-
-		event.stopPropagation();
-		if ( event.key === '?' && ! event.repeat ) dialog.close();
-
-	};
-
-	button.onclick = () => {
-
-		onOpen();
-		dialog.showModal();
-		dialog.scrollTop = 0;
-
-	};
-
-	return button;
-
-}
-
 export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit ) {
 
 	const canvas = renderer.domElement;
@@ -750,6 +666,13 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const drive = createDrive( { canvas } );
 	const stage = createStage( renderer );
 	const hud = element( 'flight-hud' );
+	const flightHud = createFlightHud( { root: hud, pilot } );
+	const hudVp = new THREE.Matrix4();
+	const hudBaseColor = new THREE.Color();
+	const hudSampleColor = new THREE.Color();
+	const hudOutpostPos = { x: 0, y: 0, z: 0 };
+	let hudSampler = null;
+	let boosting = false;
 	const reduce = matchMedia( '(prefers-reduced-motion: reduce)' );
 	const position = new THREE.Vector3(), velocity = new THREE.Vector3();
 	const orientation = new THREE.Euler( 0, 0, 0, 'YXZ' );
@@ -760,7 +683,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	let world, mode = 'idle', time = 0, phase = 0, heat = 0, thrust = 0, weather = 'auto';
 	let yaw = 0, pitch = 0, bank = 0, transition = 0, duration = 0;
 	let dayMode = 0;
-	let speed = 0, height = 0, cockpit = false, jump = false, wheel = 0, touchLift = 0;
+	let speed = 0, height = 0, cockpit = false, jump = false, wheel = 0;
 	let homeSite = false, berth = null, lift = false, startHeight = 0, startYaw = 0, startPitch = 0;
 	let exposure, shadows, rig;
 	const craft = { position, velocity, speed: 0, dt: 0, cockpit: false, walking: false };
@@ -781,11 +704,21 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const microDownButton = element( 'micro-down' );
 	const microUpButton = element( 'micro-up' );
 	const microFullButton = element( 'micro-full' );
+	const controlsBar = element( 'flight-controls' );
+	const actionsRow = element( 'flight-actions' );
+	const toolsRow = element( 'flight-tools' );
+	const morePanel = element( 'flight-more-panel' );
+	const moreButton = element( 'flight-more' );
+	const visionButton = element( 'flight-vision' );
+	const cameraButton = element( 'flight-camera' );
+	const weatherButton = element( 'flight-weather' );
+	const orbitExitButton = element( 'orbit' );
 	let micro = null, microPrepared = '', microReady = Promise.resolve();
 	let microS = 0.5, microStartS = 2.6, microYaw = 0, microPitch = - 0.92;
 	let microAutoPitch = true, microChase = 1, microTravel = null, microReturning = false;
 	let popTime = 0, popActive = false;
 	let shrinkKey = false, growKey = false, shrinkTouch = false, growTouch = false;
+	let microDownPointer = null, microUpPointer = null;
 	let shrinkFromLand = false, microWheel = 0;
 	let savedLanded = null, lastViewScale = null;
 	const microVel = new THREE.Vector2();
@@ -800,20 +733,45 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const rigKeyColorDefault = new THREE.Color( 0xfff3da );
 	const rigRimDefault = new THREE.Color( 0x72baff );
 	const popFlashColor = new THREE.Color( 0xc6fbff );
-	const help = createFlightHelp( nozzles, () => {
+	function clearInput() {
 
 		pilot.reset();
 		held = false;
-		wheel = touchLift = 0;
-		shrinkKey = growKey = shrinkTouch = growTouch = false;
+		wheel = 0;
+		shrinkKey = growKey = shrinkTouch = growTouch = shrinkFromLand = false;
 		microWheel = 0;
+		boosting = false;
+		if ( microDownPointer !== null ) {
 
-	} );
+			const id = microDownPointer;
+			microDownPointer = null;
+			try {
+
+				if ( microDownButton?.hasPointerCapture?.( id ) ) microDownButton.releasePointerCapture( id );
+
+			} catch { /* Ignore capture release failures on synthetic events. */ }
+
+		}
+
+		if ( microUpPointer !== null ) {
+
+			const id = microUpPointer;
+			microUpPointer = null;
+			try {
+
+				if ( microUpButton?.hasPointerCapture?.( id ) ) microUpButton.releasePointerCapture( id );
+
+			} catch { /* Ignore capture release failures on synthetic events. */ }
+
+		}
+
+	}
 	const settings = [ 'Auto', 'Down', 'Aft' ];
 	let nozzleMode = 0;
 	nozzles.onclick = () => {
 
 		nozzleMode = ( nozzleMode + 1 ) % settings.length;
+		syncFlightBar();
 
 	};
 
@@ -836,12 +794,87 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const rearButton = element( 'flight-rear' );
 	let rearView = false;
 	const burn = element( 'cruise' );
+
+	function setMoreOpen( open ) {
+
+		if ( ! morePanel || ! moreButton ) return;
+		morePanel.hidden = ! open;
+		moreButton.setAttribute( 'aria-expanded', String( open ) );
+		moreButton.setAttribute( 'aria-pressed', String( open ) );
+
+	}
+
+	function placeControl( node, inPrimary, anchor ) {
+
+		if ( ! node || ! actionsRow || ! toolsRow ) return;
+		if ( inPrimary ) {
+
+			if ( node.parentNode !== actionsRow ) actionsRow.insertBefore( node, anchor || moreButton );
+
+		} else if ( node.parentNode !== toolsRow ) {
+
+			toolsRow.append( node );
+
+		}
+
+	}
+
+	function syncFlightBar() {
+
+		if ( ! actionsRow || ! toolsRow ) return;
+		const isSpace = cruising;
+		const visionActive = visionButton?.getAttribute( 'aria-pressed' ) === 'true';
+		const lookActive = lookButton?.getAttribute( 'aria-pressed' ) === 'true';
+		const rearActive = rearButton?.getAttribute( 'aria-pressed' ) === 'true';
+
+		placeControl( burn, isSpace || cruise, cameraButton?.parentNode === actionsRow ? cameraButton : orbitExitButton );
+		placeControl( cameraButton, isSpace || mode === 'flight', weatherButton?.parentNode === actionsRow ? weatherButton : orbitExitButton );
+		placeControl( weatherButton, ! isSpace && ( mode === 'flight' || mode === 'landed' ), orbitExitButton );
+		placeControl( nozzles, nozzleMode !== 0, orbitExitButton );
+		placeControl( visionButton, visionActive, orbitExitButton );
+		placeControl( lookButton, lookActive, orbitExitButton );
+		placeControl( rearButton, rearActive, orbitExitButton );
+
+		if ( moreButton ) {
+
+			const hiddenInMode = mode === 'micro' ? new Set( [ 'flight-chart', 'flight-vision', 'flight-route' ] ) :
+				mode === 'ascent' ? new Set( [ 'flight-chart', 'flight-elements', 'flight-route' ] ) : null;
+			const hasMore = Array.from( toolsRow.children ).some( child => ! child.hidden && ! hiddenInMode?.has( child.id ) );
+			moreButton.hidden = ! hasMore;
+			if ( ! hasMore ) setMoreOpen( false );
+
+		}
+
+	}
+
+	if ( moreButton && morePanel ) {
+
+		moreButton.onclick = () => setMoreOpen( morePanel.hidden );
+		document.addEventListener( 'pointerdown', event => {
+
+			if ( ! morePanel.hidden && controlsBar && ! controlsBar.contains( event.target ) ) setMoreOpen( false );
+
+		}, true );
+		for ( const id of [ 'flight-chart', 'flight-elements', 'flight-help-button' ] ) {
+
+			element( id )?.addEventListener( 'click', () => setMoreOpen( false ) );
+
+		}
+
+		element( 'flight-route' )?.addEventListener( 'change', () => setMoreOpen( false ) );
+
+	}
+
+	visionButton?.addEventListener( 'click', () => syncFlightBar() );
+	element( 'gs-infrared' )?.addEventListener( 'change', () => syncFlightBar() );
+
 	function setCruise( enabled ) {
 
 		if ( enabled === cruise ) return;
 		cruise = enabled;
 		burn.textContent = cruise ? 'Stop cruise' : 'Cruise out';
 		burn.setAttribute( 'aria-pressed', cruise );
+		syncFlightBar();
 
 	}
 
@@ -853,14 +886,14 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		freeLook = enabled;
 		lookButton.setAttribute( 'aria-pressed', enabled && ! rear );
 		lookButton.textContent = enabled && ! rear ? 'Centre view' : 'Free look';
+		syncFlightBar();
 
 	}
 
 	function resetView() {
 
-		pilot.reset();
-		held = false;
-		wheel = touchLift = lookYaw = lookPitch = 0;
+		clearInput();
+		lookYaw = lookPitch = 0;
 		zoom = 1;
 		look.identity();
 		setLook( false );
@@ -898,13 +931,13 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		look.setFromEuler( orientation.set( lookPitch, - lookYaw, 0 ) );
 		// Steering overrides cruise. A free look only moves the camera, so
 		// its yaw and pitch have already been consumed above.
-		if ( input.yaw || input.pitch || input.roll || input.brake || input.lift || held || touchLift ||
+		if ( input.yaw || input.pitch || input.roll || input.brake || input.lift || held ||
 			Math.abs( wheel ) > 0.1 || input.forward || input.strafe ) setCruise( false );
 		if ( input.brake ) {
 
 			input.lift = input.forward = input.strafe = wheel = 0;
 
-		} else input.lift = clamp( input.lift + ( held || cruise ? 1 : 0 ) + touchLift + wheel, - 1, 1 );
+		} else input.lift = clamp( input.lift + ( held || cruise ? 1 : 0 ) + wheel, - 1, 1 );
 		wheel *= Math.exp( - 3 * dt );
 		return input;
 
@@ -1008,9 +1041,9 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		hud.dataset.mode = next;
 		hud.classList.toggle( 'cockpit', cockpit );
+		boosting = false;
 		pilot.update( 0, next === 'landed' ? 'flight' : next === 'micro' ? 'walk' : next );
 		wheel = 0;
-		touchLift = 0;
 		velocity.setScalar( 0 );
 		const entry = mode === 'entry', walk = mode === 'walk', flight = mode === 'flight', parked = mode === 'landed', shrunk = mode === 'micro';
 		element( 'flight-weather' ).hidden = shrunk || ! world.planet.atmosphere || ! world.wet && world.planet.surface !== 'cloud';
@@ -1043,6 +1076,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 					flight ? 'WASD to fly · Drag to steer · Space/X to climb or dive · Shift to boost · F to brake · T to tilt engines' :
 						parked ? 'Drag to look around · E to walk · Z to shrink · Space to take off' : '';
 		if ( parked ) prepareMicro();
+		setMoreOpen( false );
+		syncFlightBar();
 
 	}
 
@@ -1071,12 +1106,54 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		submergence = depth = 0;
 		setCruise( false );
 		world = surfaceFrame( body, camera, distance, rig, natural );
+		hudBaseColor.set( body.planet.color || 0x8a796b );
+		const landFallback = ( body.planet.surface === 'earth' || body.planet.surface === 'ocean' ) && body.planet.foliage?.orbit ?
+			new THREE.Color( body.planet.foliage.orbit ) : hudBaseColor;
+		const baseRgb = [
+			Math.round( Math.sqrt( clamp( landFallback.r, 0, 1 ) ) * 255 ),
+			Math.round( Math.sqrt( clamp( landFallback.g, 0, 1 ) ) * 255 ),
+			Math.round( Math.sqrt( clamp( landFallback.b, 0, 1 ) ) * 255 )
+		];
+		hudSampler = world.solid && world.terrain ? {
+			wet: world.wet,
+			surface: body.planet.surface,
+			baseRgb,
+			get revision() {
+
+				return world?.terrain?.revision ?? 0;
+
+			},
+			heightAt( wx, wz ) {
+
+				return world.terrain.heightAt( wx, wz ) - world.sea( wx, wz );
+
+			},
+			tintAt: world.geography ? ( wx, wz, out ) => {
+
+				if ( ! world.natural && wx * wx + wz * wz < 3400 * 3400 ) {
+
+					out[ 0 ] = baseRgb[ 0 ];
+					out[ 1 ] = baseRgb[ 1 ];
+					out[ 2 ] = baseRgb[ 2 ];
+					return;
+
+				}
+
+				hudSampleColor.copy( hudBaseColor );
+				world.geography.tint( wx, wz, hudSampleColor, 0.85 );
+				out[ 0 ] = Math.round( Math.sqrt( clamp( hudSampleColor.r, 0, 1 ) ) * 255 );
+				out[ 1 ] = Math.round( Math.sqrt( clamp( hudSampleColor.g, 0, 1 ) ) * 255 );
+				out[ 2 ] = Math.round( Math.sqrt( clamp( hudSampleColor.b, 0, 1 ) ) * 255 );
+
+			} : null
+		} : null;
 		hud.dataset.terrain = natural ? 'geographic' : 'site';
 		exposure = renderer.toneMappingExposure;
 		shadows = renderer.shadowMap.enabled;
 		renderer.shadowMap.enabled = true;
 		document.body.classList.add( 'piloting' );
 		hud.hidden = false;
+		flightHud.show( true );
 		time = phase = heat = thrust = yaw = bank = height = speed = 0;
 		weather = 'auto';
 		element( 'flight-weather' ).textContent = 'Weather · Auto';
@@ -1133,6 +1210,10 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		nozzleMode = 0;
 		setCruise( false );
 		setLook( false );
+		setMoreOpen( false );
+		boosting = false;
+		hudSampler = null;
+		flightHud.show( false );
 		hud.hidden = true;
 		document.body.classList.remove( 'piloting' );
 		mode = 'idle';
@@ -1487,6 +1568,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( mode === 'landed' ) manual();
 		if ( mode !== 'flight' ) return;
 		setCruise( false );
+		boosting = false;
 		lift = false;
 		diveFrom.copy( position );
 		const waterline = world.sea( position.x, position.z );
@@ -1572,18 +1654,48 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( ! button ) continue;
 		button.onpointerdown = event => {
 
-			button.setPointerCapture( event.pointerId );
-			if ( down ) shrinkTouch = true;
-			else growTouch = true;
+			event.preventDefault();
+			try {
+
+				button.setPointerCapture?.( event.pointerId );
+
+			} catch { /* Ignore capture failures on synthetic events. */ }
+
+			if ( down ) {
+
+				microDownPointer = event.pointerId;
+				shrinkTouch = true;
+
+			} else {
+
+				microUpPointer = event.pointerId;
+				growTouch = true;
+
+			}
 
 		};
 
-		button.onlostpointercapture = () => {
+		const endHold = event => {
 
-			if ( down ) shrinkTouch = false;
-			else growTouch = false;
+			if ( down ) {
+
+				if ( microDownPointer !== null && event.pointerId !== microDownPointer ) return;
+				microDownPointer = null;
+				shrinkTouch = false;
+
+			} else {
+
+				if ( microUpPointer !== null && event.pointerId !== microUpPointer ) return;
+				microUpPointer = null;
+				growTouch = false;
+
+			}
 
 		};
+
+		button.onpointerup = endHold;
+		button.onpointercancel = endHold;
+		button.onlostpointercapture = endHold;
 
 	}
 
@@ -1605,25 +1717,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	};
 
-	for ( const id of [ 'rise', 'dive' ] ) {
-
-		const button = element( id );
-		button.onpointerdown = event => {
-
-			button.setPointerCapture( event.pointerId );
-			touchLift = id === 'rise' ? 1 : - 1;
-
-		};
-
-		button.onlostpointercapture = () => touchLift = 0;
-
-	}
-
 	window.addEventListener( 'keydown', event => {
 
-		if ( ! world && ! cruising || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.target.closest?.( 'select,input,textarea' ) ) return;
+		if ( ! world && ! cruising || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
+			event.target?.isContentEditable || event.target?.closest?.( 'select,input,textarea,[role="textbox"],[role="slider"]' ) ) return;
 		if ( document.querySelector( 'dialog[open]' ) ) return;
-		if ( event.key === '?' ) help.click();
 		if ( event.code === 'KeyT' && ! nozzles.hidden ) nozzles.click();
 		if ( event.code === 'KeyO' ) {
 
@@ -1636,7 +1734,20 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( event.code === 'KeyB' && ! dive.hidden ) dive.click();
 		if ( event.code === 'KeyC' && ! lookButton.hidden ) lookButton.click();
 		if ( event.code === 'Space' && mode !== 'walk' && mode !== 'micro' ) held = true;
-		if ( event.code === 'Escape' && ! document.pointerLockElement ) element( 'orbit' ).click();
+		if ( event.code === 'Escape' && ! document.pointerLockElement ) {
+
+			if ( morePanel && ! morePanel.hidden ) {
+
+				event.preventDefault();
+				event.stopImmediatePropagation();
+				setMoreOpen( false );
+				return;
+
+			}
+
+			element( 'orbit' ).click();
+
+		}
 		if ( event.code === 'KeyV' && ! element( 'flight-camera' ).hidden ) element( 'flight-camera' ).click();
 		if ( event.code === 'KeyL' && mode === 'flight' && world ) touchdown();
 		if ( event.code === 'KeyZ' ) {
@@ -1688,13 +1799,25 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	} );
 	window.addEventListener( 'blur', () => {
 
-		held = false;
-		touchLift = 0;
-		shrinkKey = growKey = shrinkTouch = growTouch = shrinkFromLand = false;
-		microWheel = 0;
+		clearInput();
 		setCruise( false );
 
 	} );
+	document.addEventListener( 'visibilitychange', () => {
+
+		if ( document.hidden ) clearInput();
+
+	} );
+	document.addEventListener( 'focusin', () => {
+
+		if ( document.querySelector( 'dialog[open]' ) ) clearInput();
+
+	}, true );
+	document.addEventListener( 'close', () => {
+
+		clearInput();
+
+	}, true );
 	canvas.addEventListener( 'wheel', event => {
 
 		if ( ! world && ! cruising ) return;
@@ -1729,7 +1852,12 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( waterCourse ) {
 
 			if ( input.brake || input.forward || input.strafe || input.lift || input.yaw || input.pitch || input.roll ) waterCourse = null;
-			else return guideDive( dt );
+			else {
+
+				boosting = false;
+				return guideDive( dt );
+
+			}
 
 		}
 
@@ -1751,6 +1879,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		orientation.set( walk ? 0 : pitch, - yaw, 0 );
 		direction.set( input.strafe, 0, - input.forward ).applyEuler( orientation );
 		// A level heading holds depth. Strafe is lateral even while banking.
+		boosting = Boolean( input.boost );
 		const air = ( 54 + 1.38 * height ) * ( input.boost ? 2.4 : 1 );
 		// Speed up in open water and ease back to manoeuvring speed as
 		// either the surface or the seabed comes into range.
@@ -1996,6 +2125,71 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		if ( mode === 'walk' ) element( 'board' ).textContent = 'Board ship · ' + range( position.distanceTo( world.ship.group.position ) );
 
+		// Feed the instruments HUD with the current planetary telemetry.
+		const obs = world.observe( position, yaw, height );
+		const sunLocal = obs.body.localLight.value;
+		const sunLon = Math.hypot( sunLocal.x, sunLocal.z ) > 1e-6 ? Math.atan2( - sunLocal.z, sunLocal.x ) : NaN;
+		const localTime = formatLocalTime( obs.longitude, sunLon, world.spin );
+		const walk = mode === 'walk';
+		const offshore = smoothstep( Math.min( depth, aboveBed ), 190, 850 );
+		const baseTop = walk ? 3.2 : lerp( 54 + 1.38 * height, 110 * ( 1 + 3 * offshore ), submergence );
+		const boostTop = walk ? 7.5 : lerp( ( 54 + 1.38 * height ) * 2.4, 275 * ( 1 + 3 * offshore ), submergence );
+		const activeBoost = boosting && ( mode === 'flight' || walk );
+		const topSpeed = mode === 'flight' || walk ? ( activeBoost ? boostTop : baseTop ) : Math.max( baseTop, speed );
+		const r2 = x * x + z * z;
+		const upY = Math.sqrt( Math.max( 0, world.radius * world.radius - r2 ) );
+		const invR = 1 / world.radius;
+		const sunUp = ( x * world.sun.x + upY * world.sun.y + z * world.sun.z ) * invR;
+		const cosN = Math.cos( obs.northYaw );
+		const sinN = Math.sin( obs.northYaw );
+		const sunEast = cosN * world.sun.x + sinN * world.sun.z;
+		const sunNorth = sinN * world.sun.x - cosN * world.sun.z;
+		if ( site ) {
+
+			hudOutpostPos.x = site.x;
+			hudOutpostPos.y = site.y + 10;
+			hudOutpostPos.z = site.z;
+			world.camera.updateMatrixWorld();
+			hudVp.multiplyMatrices( world.camera.projectionMatrix, world.camera.matrixWorldInverse );
+
+		}
+
+		flightHud.update( {
+			mode: waterCourse || depth > 0 || submergence > 0.5 ? 'diving' : mode,
+			space: false,
+			hasGround: world.solid && !! world.terrain,
+			worldKey: world,
+			worldName: world.planet.name,
+			altitude: height,
+			depth,
+			overWater: world.wet && world.bed( x, z ) < world.sea( x, z ),
+			solid: world.solid,
+			localTime,
+			speed,
+			topSpeed,
+			boost: activeBoost,
+			heat,
+			time,
+			x,
+			z,
+			northYaw: obs.northYaw,
+			bearing: obs.bearing,
+			planetRadius: world.radius,
+			sunUp,
+			sunEast,
+			sunNorth,
+			sampler: hudSampler,
+			outpost: site ? hudOutpostPos : null,
+			outpostDistance: site ? Math.hypot( site.x - x, site.z - z ) : 0,
+			viewProj: site ? hudVp.elements : null,
+			canCamera: ! element( 'flight-camera' ).hidden,
+			canFreeLook: ! lookButton.hidden,
+			canLand: ! element( 'touchdown' ).hidden,
+			canDive: ! dive.hidden,
+			canShrink: ! shrinkButton?.hidden,
+			canNavChart: mode !== 'ascent'
+		} );
+
 	}
 
 	function startSpace( camera ) {
@@ -2024,6 +2218,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		}
 
 		mode = 'flight';
+		boosting = false;
+		hudSampler = null;
 		nozzles.hidden = false;
 		orbitButton.hidden = true;
 		dive.hidden = true;
@@ -2032,6 +2228,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		rearButton.hidden = cockpit;
 		lastEye.copy( camera.position );
 		hud.hidden = false;
+		flightHud.show( true );
 		document.body.classList.add( 'piloting' );
 		hud.dataset.mode = 'space';
 		hud.classList.toggle( 'cockpit', cockpit );
@@ -2052,6 +2249,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 			'Drag left to fly · Drag right to look · Tap a destination' : 'WASD to fly · Drag to steer · Space/X to climb or dive · Shift to boost · T to tilt engines';
 		pilot.update( 0, mode );
 		heat = hover = 0;
+		setMoreOpen( false );
+		syncFlightBar();
 
 	}
 
@@ -2063,7 +2262,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	orbitButton.setAttribute( 'aria-keyshortcuts', 'O' );
 	orbitButton.title = 'Enter or release a circular orbit (O)';
 	orbitButton.hidden = true;
-	burn.before( orbitButton );
+	( actionsRow || burn.parentNode ).insertBefore( orbitButton, element( 'submerge' ) || burn );
 	const plane = new THREE.Vector3(), tangent = new THREE.Vector3(), zenith = new THREE.Vector3();
 	const frame = new THREE.Matrix4();
 	const orbitStart = new THREE.Quaternion();
@@ -2095,7 +2294,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		orbitButton.setAttribute( 'aria-pressed', 'true' );
 		setCruise( false );
 		held = false;
-		touchLift = wheel = 0;
+		wheel = 0;
 
 	}
 
@@ -2169,6 +2368,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		const step = Math.min( dt, 0.1 );
 		const input = readInput( step );
+		boosting = Boolean( input.boost );
 		if ( next ) {
 
 			shift.subVectors( next, target );
@@ -2299,7 +2499,30 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		element( 'flight-speed' ).textContent = settled ? ( speed / 1000 ).toFixed( 2 ) + ' km/s' : distanceLabel( speed ) + '/s';
 		element( 'flight-status' ).textContent = circular ? settled ? 'Circular orbit' : 'Entering orbit' : turning ? 'Aligning' : travelling ? 'In transit' : 'Space flight';
 		element( 'flight-world' ).textContent = nav.title;
-		element( 'flight-radius' ).textContent = countdown || ( settled ? 'Orbital period · ' + ( tau / circular.omega / 60 ).toFixed( 1 ) + ' min' : scaleName );
+		element( 'flight-radius' ).textContent = countdown || ( settled ? 'Orbital period ' + ( tau / circular.omega / 60 ).toFixed( 1 ) + ' min' : scaleName );
+		flightHud.update( {
+			mode: 'space',
+			space: true,
+			hasGround: false,
+			worldName: nav.title,
+			altitude: height,
+			depth: 0,
+			altitudeLabel: local ? 'Altitude' : 'Range',
+			status: element( 'flight-status' ).textContent,
+			detail: element( 'flight-radius' ).textContent,
+			speed,
+			thrustShare: circular ? ( settled ? 0 : throttle ) : travelling ? ( turning ? 0 : 1 ) : throttle,
+			boost: boosting && ! circular && ! travelling,
+			heat: 0,
+			time,
+			outpost: null,
+			canCamera: true,
+			canFreeLook: true,
+			canLand: false,
+			canDive: false,
+			canShrink: false,
+			canNavChart: true
+		} );
 
 	}
 
@@ -2594,6 +2817,27 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( speedLabel ) speedLabel.textContent = 'View';
 		element( 'flight-speed' ).textContent = viewFmt.text;
 		element( 'flight-heat' ).hidden = true;
+		flightHud.update( {
+			mode: 'micro',
+			space: false,
+			hasGround: false,
+			hideAltitudeTape: true,
+			worldName: subject,
+			subline: col.label + ' · ' + element( 'flight-radius' ).textContent,
+			speedText: viewFmt.text,
+			speedLabel: 'View',
+			thrustShare: 0,
+			boost: false,
+			heat: 0,
+			time,
+			outpost: null,
+			canCamera: false,
+			canFreeLook: false,
+			canLand: false,
+			canDive: false,
+			canShrink: false,
+			canNavChart: false
+		} );
 
 	}
 
@@ -2767,7 +3011,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, prepare, update, dayRate, stage, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, shrink, fullSize, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get frame() {
+	return { launch, prepare, update, dayRate, stage, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, clearInput, turnTo, shrink, fullSize, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get frame() {
 
 		// The flight's own scene, for drawing things beside the ship. Its axes
 		// are the host's turned by the inverse of inverseNorth, in metres.

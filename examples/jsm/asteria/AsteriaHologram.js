@@ -241,18 +241,26 @@ export function createHologram( button, onVisit ) {
 
 	panel.innerHTML = `
 		<style>
-			#flight-projection {position:absolute;left:50%;top:50%;width:min(65vh,55vw);transform:translate(-50%,-50%);pointer-events:none;user-select:none;color:#d0fff7;--dial:40vh;--key:34px}
-			#flight-projection.compact {left:calc(50% + min(36vh,30vw));top:55%;width:clamp(226px,36vh,316px);--dial:clamp(148px,22vh,210px)}
+			#flight-projection {position:absolute;left:50%;top:50%;width:min(65vh,55vw);transform:translate(-50%,-50%);pointer-events:none;user-select:none;color:#e6f4ff;--dial:40vh;--key:34px;z-index:3}
+			#flight-hud:not([data-mode="space"]) #flight-projection.compact {display:none}
+			#flight-projection.compact {left:max(24px,env(safe-area-inset-left));top:max(20px,env(safe-area-inset-top));width:180px;transform:none;display:flex;flex-direction:column;align-items:center;--dial:180px;--key:26px}
 			#flight-projection canvas {display:block;position:static;width:100%;height:var(--dial);touch-action:none;pointer-events:auto;cursor:grab;background:radial-gradient(ellipse,#02122433,transparent 74%)}
+			#flight-projection.compact canvas {border-radius:50%;background:rgba(10,18,32,0.44);box-shadow:0 8px 28px rgba(2,7,18,0.46),inset 0 0 0 1px rgba(220,238,255,0.3);backdrop-filter:blur(12px)}
 			#flight-projection .scales {position:absolute;top:calc((var(--dial) + 20px)/2);transform:translateY(-50%);display:grid;gap:3px}
 			#flight-projection .port {left:0}
 			#flight-projection .starboard {right:0}
-			#flight-projection button {display:grid;place-items:center;width:var(--key);height:var(--key);cursor:pointer;border-radius:50%;pointer-events:auto;touch-action:manipulation;background:#021428bd;color:inherit;border:1px solid #80d8ed44;padding:0;font-size:20px;backdrop-filter:blur(7px)}
-			#flight-projection button svg {width:57%;height:57%}
-			#flight-projection button:hover:not(:disabled),#flight-projection button:focus-visible {outline:1px solid #cefff3;background:#073348}
-			#flight-projection button[aria-pressed=true],#flight-projection button.plot {color:#032128;background:#acf9ed;box-shadow:0 0 13px #69ffe434}
-			#flight-projection button:disabled {opacity:.36;cursor:default}
+			#flight-projection.compact .scales {top:calc(var(--dial) / 2);gap:3px;padding:4px;background:rgba(10,18,32,0.44);border:1px solid rgba(220,236,255,0.2);backdrop-filter:blur(12px)}
+			#flight-projection.compact .port {left:calc(100% + 10px);padding-right:2px;border-right:0;border-radius:12px 0 0 12px}
+			#flight-projection.compact .starboard {left:calc(100% + var(--key) + 17px);right:auto;padding-left:2px;border-left:0;border-radius:0 12px 12px 0}
+			#flight-projection button {display:grid;place-items:center;width:var(--key);height:var(--key);cursor:pointer;border-radius:50%;pointer-events:auto;touch-action:manipulation;background:rgba(10,18,32,0.52);color:rgba(226,240,255,0.88);border:1px solid rgba(215,235,255,0.24);padding:0;font-size:20px;backdrop-filter:blur(10px);transition:background .15s ease,border-color .15s ease,color .15s ease}
+			#flight-projection.compact .scales button {border-radius:8px;background:transparent;border-color:transparent;backdrop-filter:none;color:rgba(224,238,255,0.78)}
+			#flight-projection button svg {width:56%;height:56%}
+			#flight-projection button:hover:not(:disabled),#flight-projection button:focus-visible,#flight-projection.compact .scales button:hover:not(:disabled),#flight-projection.compact .scales button:focus-visible {outline:1px solid #cefff3;background:rgba(20,42,64,0.78);color:#fff}
+			#flight-projection button[aria-pressed=true],#flight-projection.compact .scales button[aria-pressed=true],#flight-projection button.plot {color:#05171a;background:rgba(194,245,235,0.92);border-color:rgba(218,255,247,0.94);box-shadow:0 0 10px rgba(184,245,232,0.26)}
+			#flight-projection button:disabled {opacity:.32;cursor:default}
 			#flight-projection .caption {display:block;text-align:center;color:#b3f7ed;text-transform:uppercase;letter-spacing:.1em;font:600 11px/20px ui-monospace,monospace;text-shadow:0 0 3px black,0 0 6px black}
+			#flight-projection.compact .caption {order:2;margin-top:-11px;position:relative;z-index:2;display:inline-flex;align-items:baseline;gap:8px;padding:3px 11px;border-radius:8px;border:1px solid rgba(220,236,255,0.28);background:rgba(10,18,32,0.78);backdrop-filter:blur(12px);color:#b8f5e8;text-transform:none;letter-spacing:.01em;font:500 12px/1.3 system-ui,sans-serif;text-shadow:none;box-shadow:0 3px 12px rgba(2,7,18,0.45);max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+			#flight-projection .caption-deg {font:500 11px/1.3 ui-monospace,monospace;color:#f1f5fb}
 			#flight-projection .actions {display:flex;gap:6px;align-items:center;justify-content:center;text-align:center;text-shadow:0 0 4px #000,0 0 7px #000}
 			#flight-projection.compact .actions {display:none}
 			#flight-projection .actions button {flex-shrink:0}
@@ -262,31 +270,28 @@ export function createHologram( button, onVisit ) {
 			#flight-projection b,#flight-projection output {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 			#flight-projection b {font-size:13px;color:#ffdd93}
 			#flight-projection output {font:11px ui-monospace,monospace;margin-top:2px}
-			@media(pointer:coarse){#flight-projection {--key:40px}}
+			@media(pointer:coarse){#flight-projection {--key:40px} #flight-projection.compact {--key:30px}}
+			@media(max-width:720px),(max-height:560px) {
+				#flight-projection.compact {left:max(14px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));width:132px;--dial:132px;--key:24px}
+				#flight-projection.compact .port {left:calc(100% + 7px)}
+				#flight-projection.compact .starboard {left:calc(100% + var(--key) + 14px)}
+			}
 			@media(max-width:780px) and (orientation:portrait) {
 				#flight-projection {width:calc(100vw - 24px);top:55%;--dial:min(29vh,72vw)}
-				#flight-projection.compact {width:min(70vw,278px);left:41%;top:48%;--dial:clamp(162px,22vh,204px)}
+				#flight-projection.compact {left:max(14px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));width:132px;--dial:132px;--key:26px}
 				#flight-lift {z-index:1}
 				#flight-hud:has(#flight-projection:not(.compact)) #flight-lift {display:none}
 				#flight-hud:has(#flight-projection:not(.compact)) #flight-deck {bottom:max(8px, env(safe-area-inset-bottom))}
 			}
-			@media(max-height:760px) and (orientation:portrait) {
-				#flight-hud #flight-chart {display:none}
-				#flight-hud :is(#flight-help,#flight-route,#flight-vision,#nozzles) {margin-top:4px;padding-block:6px}
-				#flight-projection.compact {--dial:clamp(128px,21vh,155px);top:47%;--key:36px}
-			}
-			@media(max-height:625px) and (orientation:portrait) {
-				#flight-radius,#pilot-hint {display:none}
-				#flight-projection.compact {--dial:108px;--key:32px}
-				#flight-hud.cockpit #flight-deck {bottom:12px}
-			}
 			@media(max-height:570px) and (orientation:landscape) {
 				#flight-projection {width:min(56vw,400px);--dial:31vh;--key:35px}
-				#flight-projection.compact {left:69%;top:43%;width:min(38vw,292px);--dial:26vh}
-				#flight-projection .scales {grid-template-columns:1fr 1fr;gap:2px}
+				#flight-projection.compact {left:max(14px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));width:100px;--dial:100px;--key:22px}
+				#flight-projection.compact .scales {gap:2px;padding:3px}
+				#flight-projection.compact .port {left:calc(100% + 6px)}
+				#flight-projection.compact .starboard {left:calc(100% + var(--key) + 12px)}
 			}
 		</style>
-		<span class="caption"></span>
+		<span class="caption"><span class="caption-name"></span><span class="caption-deg" hidden></span></span>
 		<canvas aria-label="Navigation chart. The teal marker shows your ship. Tap to expand or drag to rotate."></canvas>
 		<div class="scales port">${icon( 'auto' )}${icon( 'world' )}${icon( 'local' )}${icon( 'system' )}</div>
 		<div class="scales starboard">${icon( 'stars' )}${icon( 'galaxies' )}${icon( 'web' )}${icon( 'expand' )}</div>
@@ -301,7 +306,8 @@ export function createHologram( button, onVisit ) {
 	const ctx = canvas.getContext( '2d' );
 	const close = panel.querySelector( '.expand' );
 	const [ back, next, plot ] = panel.querySelectorAll( '.actions button' );
-	const heading = panel.querySelector( 'span' ), name = panel.querySelector( 'b' ), detail = panel.querySelector( 'output' );
+	const heading = panel.querySelector( '.caption-name' ), headingDegEl = panel.querySelector( '.caption-deg' );
+	const name = panel.querySelector( 'b' ), detail = panel.querySelector( 'output' );
 	const scales = panel.querySelectorAll( '[data-scope]' );
 	let scope = 'auto', zoom = 1;
 	const projected = [];
@@ -316,7 +322,7 @@ export function createHologram( button, onVisit ) {
 		panel.classList.toggle( 'compact', ! open );
 		button.setAttribute( 'aria-expanded', String( open ) );
 		button.setAttribute( 'aria-pressed', String( open ) );
-		button.textContent = open ? 'Shrink chart' : 'Expand chart';
+		button.textContent = open ? 'Close chart' : 'Nav chart';
 		close.querySelector( 'path' ).setAttribute( 'd', open ? shrink : expand );
 		close.title = open ? 'Shrink navigation chart (N)' : 'Expand navigation chart (N)';
 		close.setAttribute( 'aria-label', close.title );
@@ -423,9 +429,33 @@ export function createHologram( button, onVisit ) {
 
 		}
 
+		const closedInFlight = ! expanded && hud.dataset.mode !== 'space';
 		const visible = ! hud.hidden && chart && ! document.body.classList.contains( 'clean' );
-		if ( deck ) deck.base.visible = !! visible && ! chart.observer;
+		if ( deck ) deck.base.visible = !! visible && ! closedInFlight && ! chart.observer;
 		if ( ! visible ) return;
+		if ( closedInFlight ) {
+
+			// Keep dataset.chart current even while closed in planetary flight so
+			// mode queries and transitions stay accurate without rendering pixels.
+			if ( chart.observer ) {
+
+				const { body, altitude } = chart.observer;
+				const radius = body.planet.radius * 6371000;
+				const altitudeRatio = Math.max( 0, altitude ) / radius;
+				const auto = ( Math.max( 0, altitude ) + 420 ) * 5 * ( 1 + ( altitudeRatio * 52 ) ** 2 );
+				const range = scope === 'world' ? radius : scope === 'local' ? Math.min( auto, radius * 0.05 ) : auto;
+				const extent = THREE.MathUtils.clamp( Math.min( range, radius ) / zoom, 220, radius );
+				panel.dataset.chart = extent < radius ? 'local' : 'world';
+
+			} else {
+
+				panel.dataset.chart = chart.mode;
+
+			}
+
+			return;
+
+		}
 		const now = performance.now();
 		const refreshed = chart.ground?.pixels && chart.ground.pixels !== lastImage;
 		if ( ! refreshed && last && now - last < ( expanded ? 33 : 60 ) && chart.mode === data?.mode ) return;
@@ -447,8 +477,11 @@ export function createHologram( button, onVisit ) {
 		const active = items.find( item => item.id === chosen ) || items.find( item => item.selected ) || items[ 0 ];
 		chosen = active?.id;
 		const label = system ? 'Orbits' : mode === 'stars' ? 'Nearby stars' : mode === 'galaxies' ? 'Galaxies' : 'Cosmic web';
+		const headingDeg = observer && ! expanded ? String( ( Math.round( THREE.MathUtils.radToDeg( observer.bearing ) ) + 360 ) % 360 ).padStart( 3, '0' ) + '°' : '';
 		const caption = observer ? title : expanded ? label + ' · ' + title : label;
 		if ( heading.textContent !== caption ) heading.textContent = caption;
+		if ( headingDegEl.textContent !== headingDeg ) headingDegEl.textContent = headingDeg;
+		if ( headingDegEl.hidden !== ! headingDeg ) headingDegEl.hidden = ! headingDeg;
 		const target = observer ? title : active?.name || 'Scanning…';
 		const distance = observer ? coordinate( observer.latitude, 'N', 'S' ) + ' · ' + coordinate( observer.longitude, 'E', 'W' ) : active?.detail || '';
 		if ( name.textContent !== target ) name.textContent = target;
@@ -609,7 +642,7 @@ export function createHologram( button, onVisit ) {
 		const size = patch ? ( expanded ? 88 : 56 ) : expanded ? 220 : 128;
 		const unit = extent / radius;
 		const cx = w / 2, cy = h / 2;
-		const r = Math.min( h * 0.41, w * 0.35 );
+		const r = expanded ? Math.min( h * 0.41, w * 0.35 ) : Math.min( h, w ) * 0.47;
 		if ( atlas.width !== size ) {
 
 			atlas.width = atlas.height = size;
@@ -700,66 +733,89 @@ export function createHologram( button, onVisit ) {
 		ctx.save();
 		ctx.translate( cx, cy );
 		ctx.lineWidth = 1;
-		ctx.shadowColor = '#00101f';
-		ctx.shadowBlur = 5;
 		ctx.beginPath();
 		ctx.arc( 0, 0, r, 0, tau );
-		ctx.fillStyle = '#01192c';
+		ctx.fillStyle = '#071426';
 		ctx.fill();
 		ctx.save();
 		ctx.clip();
 		ctx.drawImage( atlas, - r, - r, 2 * r, 2 * r );
-		ctx.strokeStyle = '#cbfff344';
+		ctx.strokeStyle = 'rgba( 226, 242, 255, 0.22 )';
 		ctx.beginPath();
-		ctx.arc( 0, 0, r * 0.58, 0, tau );
+		ctx.arc( 0, 0, r * 0.54, 0, tau );
 		ctx.stroke();
 		ctx.restore();
 		ctx.beginPath();
 		ctx.arc( 0, 0, r, 0, tau );
-		ctx.strokeStyle = '#acfff0';
+		ctx.strokeStyle = expanded ? '#acfff0' : 'rgba( 222, 240, 255, 0.42 )';
 		ctx.stroke();
 		for ( let i = 0; i < 36; i ++ ) {
 
 			ctx.rotate( tau / 36 );
-			ctx.fillStyle = '#aefff5';
-			ctx.fillRect( - 0.5, r + 2, 1, i % 3 ? 2 : 4 );
+			ctx.fillStyle = i % 9 === 0 ? 'rgba( 241, 245, 251, 0.85 )' : 'rgba( 206, 228, 248, 0.45 )';
+			ctx.fillRect( - 0.5, - r + 1, 1, i % 9 === 0 ? 5 : i % 3 === 0 ? 3.5 : 2 );
 
 		}
 
 		ctx.textAlign = 'center';
-		ctx.fillStyle = '#e1fffa';
-		ctx.font = 'bold 11px ui-monospace,monospace';
+		ctx.textBaseline = 'middle';
+		ctx.lineJoin = 'round';
+		ctx.strokeStyle = 'rgba( 2, 6, 14, 0.88 )';
+		ctx.lineWidth = 2.6;
+		ctx.fillStyle = '#f1f5fb';
+		ctx.font = '600 11px system-ui, sans-serif';
 		const heading = ( Math.round( THREE.MathUtils.radToDeg( bearing ) ) + 360 ) % 360;
-		ctx.fillText( 'N', 0, - r + 13 );
-		ctx.fillText( String( heading ).padStart( 3, '0' ) + '°', 0, - r + 25 );
+		ctx.strokeText( 'N', 0, - r + 14 );
+		ctx.fillText( 'N', 0, - r + 14 );
+		if ( expanded ) {
+
+			ctx.font = '500 11px ui-monospace, monospace';
+			ctx.strokeText( String( heading ).padStart( 3, '0' ) + '°', 0, - r + 29 );
+			ctx.fillText( String( heading ).padStart( 3, '0' ) + '°', 0, - r + 29 );
+
+		}
+
 		ctx.save();
 		ctx.rotate( bearing );
+		ctx.strokeStyle = 'rgba( 255, 224, 152, 0.65 )';
+		ctx.lineWidth = 1;
 		ctx.setLineDash( [ 3, 4 ] );
 		ctx.beginPath();
-		ctx.moveTo( 0, - 12 );
-		ctx.lineTo( 0, - r * 0.69 );
+		ctx.moveTo( 0, - 11 );
+		ctx.lineTo( 0, - r * 0.62 );
 		ctx.stroke();
 		ctx.setLineDash( [] );
 		ctx.beginPath();
-		ctx.moveTo( 0, - 11 );
-		ctx.lineTo( 7, 8 );
-		ctx.lineTo( 0, 5 );
-		ctx.lineTo( - 7, 8 );
+		ctx.moveTo( 0, - 9 );
+		ctx.lineTo( 6.5, 7 );
+		ctx.lineTo( 0, 4 );
+		ctx.lineTo( - 6.5, 7 );
 		ctx.closePath();
 		ctx.fillStyle = '#ffe291';
 		ctx.fill();
-		ctx.strokeStyle = '#472d11';
+		ctx.strokeStyle = '#081524';
+		ctx.lineWidth = 1.4;
 		ctx.stroke();
 		ctx.restore();
 		const metres = radius * Math.asin( 0.34 * unit ) * 2;
 		const distanceLabel = metres >= 1000 ? Math.round( metres / 1000 ).toLocaleString( 'en-US' ) + ' km' : Math.round( metres ) + ' m';
-		ctx.fillText( distanceLabel, 0, r - 16 );
-		ctx.beginPath();
-		ctx.moveTo( - 0.34 * r, r - 14 );
-		ctx.lineTo( - 0.34 * r, r - 10 );
-		ctx.lineTo( 0.34 * r, r - 10 );
-		ctx.lineTo( 0.34 * r, r - 14 );
-		ctx.stroke();
+		ctx.font = '500 10.5px ui-monospace, monospace';
+		ctx.fillStyle = 'rgba( 236, 246, 255, 0.92 )';
+		ctx.strokeText( distanceLabel, 0, expanded ? r - 21 : r - 22 );
+		ctx.fillText( distanceLabel, 0, expanded ? r - 21 : r - 22 );
+		if ( expanded ) {
+
+			ctx.strokeStyle = 'rgba( 226, 242, 255, 0.55 )';
+			ctx.lineWidth = 1;
+			ctx.beginPath();
+			ctx.moveTo( - 0.3 * r, r - 14 );
+			ctx.lineTo( - 0.3 * r, r - 10 );
+			ctx.lineTo( 0.3 * r, r - 10 );
+			ctx.lineTo( 0.3 * r, r - 14 );
+			ctx.stroke();
+
+		}
+
 		ctx.restore();
 		panel.dataset.chart = near ? 'local' : 'world';
 		back.disabled = extent >= radius;

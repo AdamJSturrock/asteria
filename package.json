@@ -7,7 +7,7 @@
     "dev": "npm run build && npm start",
     "build": "node scripts/build.js",
     "start": "vite preview --host 127.0.0.1",
-    "test": "node --test test/e2e/asteria-orbits.js test/e2e/asteria-terrain.js test/e2e/asteria-photometry.js test/e2e/asteria-cosmos.js test/e2e/asteria-weather.js test/e2e/asteria-flora.js test/e2e/asteria-rivers.js test/e2e/asteria-elements.js test/e2e/asteria-plants.js test/e2e/asteria-belts.js test/e2e/asteria-dense-belts.js test/e2e/asteria-drift.js test/e2e/asteria-giants.js test/e2e/asteria-scale.js test/e2e/asteria-rings.js",
+    "test": "node --test test/e2e/asteria-orbits.js test/e2e/asteria-terrain.js test/e2e/asteria-photometry.js test/e2e/asteria-cosmos.js test/e2e/asteria-weather.js test/e2e/asteria-flora.js test/e2e/asteria-rivers.js test/e2e/asteria-elements.js test/e2e/asteria-plants.js test/e2e/asteria-belts.js test/e2e/asteria-dense-belts.js test/e2e/asteria-drift.js test/e2e/asteria-giants.js test/e2e/asteria-scale.js test/e2e/asteria-rings.js test/e2e/asteria-hud.js test/e2e/asteria-pilot.js",
     "test:flight": "npm run build && node test/e2e/asteria-flight.js"
   },
   "dependencies": {

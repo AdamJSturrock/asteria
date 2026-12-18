@@ -244,8 +244,9 @@
 			#explore-system { width:100%; margin-top:7px; border:1px solid #a4f2e94d; background:#13313f; color:#c4fff1; font-size:12px; padding:7px }
 			#explore-system:hover { background:#225567 }
 			body.planetary :is(#survey,#caption,#observatory,#measure,#galaxy-settings,#explorer-log,header dl) { display:none !important }
-			body.planetary nav button:not(#real-light,#home,#here,#web,#pause,#cinematic,#timeline,#pilot-space) { display:none }
+			body.planetary nav button:not(#real-light,#home,#here,#web,#pause,#cinematic,#timeline,#pilot-space,#galaxy-help) { display:none }
 			body.piloting > :is(footer,header,#survey,#galaxy-settings,#explorer-log,#hint,#divide), body.clean #flight-hud, #flight-hud [hidden], #boarding [hidden] { display:none !important }
+			.hud-replaced { position:absolute !important; width:1px !important; height:1px !important; padding:0 !important; margin:-1px !important; overflow:hidden !important; clip-path:inset(50%) !important; white-space:nowrap !important; border:0 !important; pointer-events:none !important }
 			#boarding { display:flex; flex-wrap:wrap; justify-content:center; gap:7px; pointer-events:auto; margin:9px 0 0 }
 			#flight-hud { position:fixed; inset:0; z-index:2; padding:max(23px,env(safe-area-inset-top)) 3vw; pointer-events:none; text-shadow:0 1px 5px #02060d; background:linear-gradient(#03081990,transparent 22%,transparent 72%,#020713aa); font-variant-numeric:tabular-nums }
 			#flight-world { font-size:24px; font-weight:540; letter-spacing:.02em }
@@ -260,14 +261,42 @@
 			#flight-bearing { display:inline-block; color:#c0fff1; font:20px system-ui }
 			#flight-deck { position:absolute; bottom:max(22px,env(safe-area-inset-bottom)); inset-inline:8px; text-align:center }
 			#pilot-hint { font-size:13px; margin:0 0 11px; color:#f3faff }
-			#flight-actions { display:flex; flex-wrap:wrap; gap:5px; justify-content:center; margin:auto; width:fit-content; max-width:100% }
-			#flight-actions button,#boarding button,#flight-lift button { pointer-events:auto; font-size:13px; color:#eef6ff; border:1px solid #d4e5ff50; background:#091327eb; border-radius:22px; padding:10px 16px; touch-action:none }
+			#flight-controls { position:absolute; right:max(18px,env(safe-area-inset-right)); bottom:max(16px,env(safe-area-inset-bottom)); z-index:3; display:flex; flex-direction:column; align-items:flex-end; gap:6px; max-width:min(460px,42vw); pointer-events:none }
+			#flight-tools, #flight-actions { display:flex; flex-wrap:wrap; gap:5px; justify-content:flex-end; align-items:center; width:fit-content; max-width:100% }
+			#flight-controls button, #flight-route { pointer-events:auto; min-height:44px; min-width:44px; padding:0 13px; border:1px solid #a7ceef42; border-radius:14px; background:#081326c8; color:#eef6ff; font:500 12.5px/1.15 system-ui,sans-serif; backdrop-filter:blur(14px); text-shadow:none; touch-action:manipulation; transition:background .15s ease,border-color .15s ease }
+			#flight-route { max-width:min(176px,42vw); color:#c0f9ed; text-align:left; cursor:pointer; padding-inline:11px }
+			#boarding button { pointer-events:auto; font-size:13px; color:#eef6ff; border:1px solid #d4e5ff50; background:#091327eb; border-radius:22px; padding:10px 16px; touch-action:manipulation }
 			#moon-route { max-width:155px; color:#c0f9ed; border:1px solid #d4e5ff50; background:#091327eb; padding:6px 11px; border-radius:22px; font:inherit; cursor:pointer }
-			#boarding button:first-child,#flight-actions .burn { background:#b8f5e8; color:#041d22; border-color:#aaffdf }
-			#flight-actions button:hover,#boarding button:hover,#flight-lift button:active { border-color:#9fffed; box-shadow:0 0 0 1px #9fffed }
-			#flight-lift { display:none; position:absolute; right:3vw; top:41% }
-			#flight-lift button { display:block; margin-bottom:8px; font-size:22px; user-select:none }
-			@media(pointer:coarse) { #flight-lift {display:block} }
+			#boarding button:first-child, #flight-actions .burn, #flight-controls button[aria-pressed=true] { background:#b8f5e8; color:#05171a; border-color:#aaffdf }
+			#flight-controls button:hover, #flight-route:hover, #boarding button:hover { border-color:#9fffed; background:#102238dc }
+			#flight-actions .burn:hover, #flight-controls button[aria-pressed=true]:hover { background:#d4fff5; color:#05171a }
+			#flight-controls :focus-visible, #touch-pads :focus-visible { outline:2px solid #b8f5e8; outline-offset:2px }
+			#flight-help-button { color:#b8f5e8 }
+			#flight-help-button kbd { display:inline-block; margin-left:5px; padding:1px 5px; border:1px solid #a7ceef4a; border-radius:5px; background:#0c1d35c4; color:#b8f5e8; font:500 11px/1.2 ui-monospace,monospace }
+			#flight-help { display:none !important }
+			#touch-pads { display:none; position:fixed; inset:0; z-index:3; pointer-events:none }
+			html[data-input="touch"] #flight-hud:is([data-mode=flight],[data-mode=space],[data-mode=walk],[data-mode=micro]) #touch-pads { display:block }
+			html[data-input="touch"] #flight-hud:is([data-mode=walk],[data-mode=micro]) #touch-thrust { display:none }
+			#touch-stick { position:fixed; left:max(18px,env(safe-area-inset-left)); bottom:max(18px,env(safe-area-inset-bottom)); width:144px; height:144px; border-radius:50%; border:1px solid #a7ceef4c; background:radial-gradient(circle,#0d1f3899 0%,#071326b0 72%); backdrop-filter:blur(14px); pointer-events:auto; touch-action:none; user-select:none; display:grid; place-items:center }
+			#touch-stick.active { border-color:#9fffed }
+			.touch-stick-ring { position:absolute; width:36px; height:36px; border-radius:50%; border:1px dashed #a7ceef40; pointer-events:none }
+			.touch-stick-thumb { width:48px; height:48px; border-radius:50%; border:1px solid #d4fff5aa; background:radial-gradient(circle at 35% 35%,#e4fff8ee,#8fe8dcbf); box-shadow:0 2px 14px #02081490; pointer-events:none; transition:background .12s ease }
+			#touch-stick.active .touch-stick-thumb { background:radial-gradient(circle at 35% 35%,#ffffff,#b8f5e8ee) }
+			#touch-right { position:fixed; right:max(18px,env(safe-area-inset-right)); bottom:max(18px,env(safe-area-inset-bottom)); display:flex; align-items:flex-end; gap:10px; pointer-events:none; user-select:none }
+			#touch-thrust { position:relative; width:52px; height:156px; border-radius:26px; border:1px solid #a7ceef4c; background:#071326b0; backdrop-filter:blur(14px); pointer-events:auto; touch-action:none; overflow:hidden }
+			#touch-thrust.active { border-color:#9fffed }
+			.touch-thrust-track { position:absolute; inset:24px 8px 8px; border-radius:16px; background:#030a1680; overflow:hidden; pointer-events:none }
+			.touch-thrust-fill { position:absolute; left:0; right:0; bottom:0; height:0%; background:linear-gradient(to top,#4cd9c899,#b8f5e8eb); pointer-events:none }
+			.touch-thrust-thumb { position:absolute; left:4px; right:4px; bottom:calc(var(--thrust,0) * (100% - 14px)); height:14px; border-radius:7px; background:#e2fff9; box-shadow:0 0 10px #8ff6e888; pointer-events:none }
+			.touch-thrust-label { position:absolute; inset-inline:0; top:7px; text-align:center; font:600 10px/1 ui-monospace,monospace; color:#d2ebfb; text-shadow:0 1px 4px #000; pointer-events:none }
+			#touch-right-buttons { display:flex; flex-direction:column; gap:8px; pointer-events:none }
+			#flight-lift { display:flex; flex-direction:column; gap:8px; position:static }
+			#flight-lift button, #touch-boost { pointer-events:auto; min-width:52px; min-height:46px; padding:0 10px; border:1px solid #a7ceef4c; border-radius:16px; background:#071326c2; color:#eef6ff; backdrop-filter:blur(14px); text-shadow:none; touch-action:none; user-select:none; transition:background .12s ease,border-color .12s ease }
+			#flight-lift button { font:500 20px/1 system-ui,sans-serif }
+			#touch-boost { font:500 12px/1 system-ui,sans-serif; color:#b8f5e8 }
+			#flight-lift button:is(:active,.active), #touch-boost:is(:active,.active,[aria-pressed=true]) { background:#b8f5e8; color:#05171a; border-color:#aaffdf }
+			body.piloting #scale-ruler { bottom:164px }
+			html[data-input="touch"] body.piloting #scale-ruler { bottom:196px }
 			@media(max-width:780px) {
 				#flight-hud { padding:max(12px,env(safe-area-inset-top)) 15px }
 				#flight-world { font-size:19px }
@@ -275,39 +304,36 @@
 				#instruments { top:auto; bottom:calc(100% + 18px); gap:20px; padding:7px 15px; border-radius:13px }
 				#instruments b { font-size:14px }
 				#flight-heat { top:auto; bottom:calc(100% + 8px) }
-				#flight-actions button,#boarding button { padding:10px 12px; font-size:12px }
+				#flight-controls { right:max(12px,env(safe-area-inset-right)); bottom:max(12px,env(safe-area-inset-bottom)); max-width:min(360px,58vw) }
+				#flight-controls button, #flight-route, #boarding button { padding:0 10px; font-size:12px }
 				#flight-deck { bottom:max(12px,env(safe-area-inset-bottom)) }
 				#pilot-hint { font-size:12px }
 				#system-panel { line-height:1.4 }
 			}
 			@media(min-width:781px) { #flight-deck { position:static } #flight-bar { position:absolute; bottom:26px; left:0; right:0 } }
 			@media(max-height:480px) { #pilot-hint { display:none } #flight-deck #instruments { top:auto; bottom:calc(100% + 8px) } #flight-radius { display:none } }
-			#flight-actions button[aria-pressed=true] { background:#b8f5e8; color:#041d22 }
-			#nozzles, #flight-chart, #flight-elements, #flight-vision, #flight-route { pointer-events:auto; display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
-			#flight-vision[aria-pressed=true], #flight-chart[aria-pressed=true] { color:#062228; background:#b8f5e8 }
 			#flight-hud[data-mode=ascent] :is(#flight-chart,#flight-elements), #flight-elements[hidden] { display:none }
 			#flight-route[hidden], #flight-hud[data-mode=ascent] #flight-route { display:none }
 			#flight-hud[data-mode=micro] :is(#flight-chart,#flight-vision,#flight-route,#flight-projection) { display:none !important }
 			#flight-hud[data-mode=micro] #flight-status { color:#9ef5ea }
 			#flight-hud.cockpit #pilot-hint { display:none }
-			@media(min-width:781px) { #flight-hud.cockpit #flight-bar { bottom:10px } #flight-hud.cockpit #flight-actions { justify-content:space-between; width:96%; max-width:1440px } #flight-hud.cockpit #flight-actions #flight-camera { margin-right:auto } }
-			@media(max-width:780px) { #flight-hud.cockpit #instruments { display:none } #flight-hud.cockpit #flight-deck { bottom:max(110px,13vh) } #flight-hud.cockpit #flight-actions { max-width:350px } }
-			@media(max-height:480px) { #flight-hud.cockpit #flight-deck { bottom:6px } #flight-hud #flight-route { margin:3px 0 0 } }
-			@media(max-width:530px) {
-				#flight-deck { padding-bottom:env(safe-area-inset-bottom) }
-				#flight-hud #flight-actions { gap:4px; max-width:365px }
-				#flight-actions button { padding:12px 11px }
-				#flight-hud.cockpit #flight-deck { bottom:max(109px,14vh) }
+			@media(min-width:700px) {
+				html[data-input="touch"] #flight-hud:is([data-mode=flight],[data-mode=space],[data-mode=walk],[data-mode=micro]) #flight-controls { right:max(150px,calc(env(safe-area-inset-right) + 146px)); bottom:max(18px,env(safe-area-inset-bottom)); max-width:calc(100vw - 330px) }
+			}
+			@media(max-width:699px) {
+				html[data-input="touch"] #flight-hud:is([data-mode=flight],[data-mode=space],[data-mode=walk],[data-mode=micro]) #flight-controls { bottom:max(188px,calc(env(safe-area-inset-bottom) + 186px)); right:max(14px,env(safe-area-inset-right)); max-width:min(230px,50vw) }
 			}
 			@media(max-height:480px) and (orientation:landscape) {
 				#flight-hud #instruments { position:fixed; top:6px; bottom:auto; transform:translateX(-50%); padding:5px 10px }
 				#flight-hud #instruments small { display:none }
 				#flight-hud #flight-heat { top:calc(100% + 10px); bottom:auto }
 				#flight-hud #flight-deck { bottom:max(4px,env(safe-area-inset-bottom)) }
-				#flight-hud.cockpit #flight-actions { max-width:100%; gap:4px }
-				#flight-hud #flight-actions button { font-size:12px; padding:9px 13px }
-				#flight-hud.cockpit #flight-actions #flight-camera { margin-right:auto }
-				#flight-hud.cockpit #flight-actions { width:100% }
+				#touch-stick { width:124px; height:124px; bottom:max(10px,env(safe-area-inset-bottom)) }
+				#touch-right { bottom:max(10px,env(safe-area-inset-bottom)) }
+				#touch-thrust { height:136px }
+			}
+			@media(prefers-reduced-motion:reduce) {
+				#flight-controls button, #flight-route, #touch-pads * { transition:none !important }
 			}
 
 			#system-panel { color:#c8d6e5; font-size:12px; text-shadow:0 1px 6px #020518; width:min(96vw,1000px); text-align:center }
@@ -388,7 +414,7 @@
 			#universe-seed::placeholder { color:#aabed3 }
 			#seed-controls button { font-size:12px; padding:7px }
 			#generate-seed { background:#b8f5e8; color:#05171a }
-			body.universe :is(#observatory,#galaxy-settings,#survey,#explorer-log),body.universe nav button:not(#web,#universe,#home,#here,#cinematic,#timeline,#horizons,#pilot-space) { display:none }
+			body.universe :is(#observatory,#galaxy-settings,#survey,#explorer-log),body.universe nav button:not(#web,#universe,#home,#here,#cinematic,#timeline,#horizons,#pilot-space,#galaxy-help) { display:none }
 			@media(max-width:720px) {
 				#cosmos { text-align:left; font-size:12px }
 				#cosmos small { font-size:9px; letter-spacing:.03em }
@@ -486,7 +512,6 @@
 			#scale-ruler .sr-pointer { position:absolute; right:4px; top:50%; width:18px; height:2px; border-radius:2px; transform:translateY(-50%); background:#b8f5e8; box-shadow:0 0 8px #8af7e8 }
 			#scale-ruler .sr-readout { position:absolute; right:calc(100% + 12px); top:50%; transform:translateY(-50%); padding:3px 8px; border:1px solid #9ff2e666; border-radius:10px; background:#071429e8; color:#b8f5e8; font:600 11px/1.2 ui-monospace,monospace; white-space:nowrap; box-shadow:0 2px 10px #0009 }
 			#scale-ruler .sr-readout:empty { display:none }
-			@media(pointer:coarse) { #flight-lift { right:56px } }
 			@media(max-height:650px) { #scale-ruler { top:130px; bottom:68px } }
 			@media(max-width:720px) {
 				#scale-ruler { top:144px; bottom:76px; right:max(6px,env(safe-area-inset-right)); width:38px }
@@ -521,12 +546,6 @@
 		<aside id="flight-hud" aria-label="Flight controls" hidden>
 			<div id="flight-status"></div><div id="flight-world"></div><div id="flight-radius"></div>
 			<div id="flight-map" hidden><span id="flight-bearing">↑</span> Outpost <span id="flight-distance"></span></div>
-			<select id="flight-route" aria-label="Warp to another planet"></select>
-			<button id="flight-chart" title="Navigation chart (N)" aria-keyshortcuts="N">Nav chart</button>
-			<button id="flight-elements" aria-haspopup="dialog" title="What this planet is made of" hidden>Elements</button>
-			<button id="flight-vision" title="See stars through galactic dust in near-infrared (I)" aria-keyshortcuts="I" aria-pressed="false">Infrared</button>
-			<button id="nozzles" aria-keyshortcuts="T" title="Cycle engines between automatic, down and aft (T)" hidden>Engines · Auto</button>
-			<div id="flight-lift"><button id="rise" aria-label="Climb">↑</button><button id="dive" aria-label="Descend">↓</button></div>
 			<div id="flight-deck">
 				<div id="instruments">
 					<div><small id="height-label">Altitude</small><b id="flight-alt"></b></div>
@@ -535,24 +554,53 @@
 				</div>
 				<div id="flight-bar">
 					<div id="pilot-hint"></div>
-					<div id="flight-actions">
-						<button id="disembark" class="burn">Exit ship</button>
-						<button id="shrink" aria-keyshortcuts="Z" title="Shrink into the ground (Z)" hidden>Shrink</button>
-						<button id="micro-down" aria-keyshortcuts="Z" title="Hold to shrink (Z)" hidden>▼ Shrink</button>
-						<button id="micro-up" aria-keyshortcuts="X" title="Hold to grow (X)" hidden>▲ Grow</button>
-						<button id="micro-full" class="burn" aria-keyshortcuts="G" title="Return to full size (G)" hidden>Full size</button>
-						<button id="board" class="burn">Board ship</button>
-						<button id="manual" class="burn">Take control</button>
-						<button id="touchdown" aria-keyshortcuts="L" title="Land (L)" class="burn">Land</button>
-						<button id="takeoff">Lift off</button>
-						<button id="flight-camera" aria-keyshortcuts="V" title="Switch camera (V)">Cockpit</button>
-						<button id="flight-look" aria-keyshortcuts="C" aria-pressed="false" title="Look around independently (C)">Free look</button>
-						<button id="flight-rear" aria-keyshortcuts="R" aria-pressed="false" title="Look back along the ship’s path (R)" hidden>Look back</button>
-						<button id="cruise" aria-pressed="false">Cruise out</button>
-						<button id="submerge" aria-keyshortcuts="B" title="Dive or surface (B)">Dive</button>
-						<button id="flight-weather">Weather · Auto</button>
-						<button id="flight-day" title="Let the sun move, speed it up or hold it still">Day · Auto</button>
-						<button id="orbit">Return to orbit</button>
+				</div>
+			</div>
+			<div id="flight-controls" role="toolbar" aria-label="Flight controls">
+				<div id="flight-tools">
+					<select id="flight-route" aria-label="Warp to another planet"></select>
+					<button id="flight-chart" type="button" title="Navigation chart (N)" aria-keyshortcuts="N">Nav chart</button>
+					<button id="flight-elements" type="button" aria-haspopup="dialog" title="What this planet is made of" hidden>Elements</button>
+					<button id="flight-vision" type="button" title="See stars through galactic dust in near-infrared (I)" aria-keyshortcuts="I" aria-pressed="false">Infrared</button>
+					<button id="nozzles" type="button" aria-keyshortcuts="T" title="Cycle engines between automatic, down and aft (T)" hidden>Engines · Auto</button>
+					<button id="flight-help-button" type="button" aria-haspopup="dialog" aria-controls="asteria-help" aria-keyshortcuts="Shift+/" aria-label="Controls and settings" title="Controls and settings (?)">Help<kbd aria-hidden="true">?</kbd></button>
+				</div>
+				<div id="flight-actions">
+					<button id="disembark" type="button" class="burn" aria-keyshortcuts="E" title="Exit ship (E)">Exit ship</button>
+					<button id="shrink" type="button" aria-keyshortcuts="Z" title="Shrink into the ground (Z)" hidden>Shrink</button>
+					<button id="micro-down" type="button" aria-keyshortcuts="Z" title="Hold to shrink (Z)" hidden>▼ Shrink</button>
+					<button id="micro-up" type="button" aria-keyshortcuts="X" title="Hold to grow (X)" hidden>▲ Grow</button>
+					<button id="micro-full" type="button" class="burn" aria-keyshortcuts="G" title="Return to full size (G)" hidden>Full size</button>
+					<button id="board" type="button" class="burn" aria-keyshortcuts="E" title="Board ship (E)">Board ship</button>
+					<button id="manual" type="button" class="burn">Take control</button>
+					<button id="touchdown" type="button" aria-keyshortcuts="L" title="Land (L)" class="burn">Land</button>
+					<button id="takeoff" type="button" aria-keyshortcuts="Space" title="Lift off (Space)">Lift off</button>
+					<button id="flight-camera" type="button" aria-keyshortcuts="V" title="Switch camera (V)">Cockpit</button>
+					<button id="flight-look" type="button" aria-keyshortcuts="C" aria-pressed="false" title="Look around independently (C)">Free look</button>
+					<button id="flight-rear" type="button" aria-keyshortcuts="R" aria-pressed="false" title="Look back along the ship’s path (R)" hidden>Look back</button>
+					<button id="cruise" type="button" aria-pressed="false">Cruise out</button>
+					<button id="submerge" type="button" aria-keyshortcuts="B" title="Dive or surface (B)">Dive</button>
+					<button id="flight-weather" type="button">Weather · Auto</button>
+					<button id="flight-day" type="button" title="Let the sun move, speed it up or hold it still">Day · Auto</button>
+					<button id="orbit" type="button" aria-keyshortcuts="O Escape">Return to orbit</button>
+				</div>
+			</div>
+			<div id="touch-pads" aria-label="Touch flight controls">
+				<div id="touch-stick" role="group" aria-label="Flight stick">
+					<div class="touch-stick-ring" aria-hidden="true"></div>
+					<div class="touch-stick-thumb" aria-hidden="true"></div>
+				</div>
+				<div id="touch-right">
+					<div id="touch-thrust" role="slider" tabindex="0" aria-label="Thrust" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%" aria-orientation="vertical">
+						<span class="touch-thrust-label" aria-hidden="true">0%</span>
+						<div class="touch-thrust-track" aria-hidden="true"><div class="touch-thrust-fill"></div><div class="touch-thrust-thumb"></div></div>
+					</div>
+					<div id="touch-right-buttons">
+						<div id="flight-lift">
+							<button id="rise" type="button" aria-label="Climb" title="Climb">↑</button>
+							<button id="dive" type="button" aria-label="Descend" title="Descend">↓</button>
+						</div>
+						<button id="touch-boost" type="button" aria-label="Boost" aria-pressed="false" title="Boost">Boost</button>
 					</div>
 				</div>
 			</div>
@@ -689,8 +737,9 @@
 				<button id="focus" type="button" hidden aria-keyshortcuts="F" title="Centre the selection without moving the camera (F)">Focus selected</button>
 				<button id="zoom">Zoom in</button>
 				<button id="pilot-space">Fly ship</button>
-				<button id="cinematic" title="Orbit the tracked object or the current view centre">Cinematic</button>
+				<button id="cinematic" aria-keyshortcuts="C" title="Orbit the tracked object or the current view centre (C)">Cinematic</button>
 				<button id="fly">Fly through</button>
+				<button id="galaxy-help" type="button" aria-haspopup="dialog" aria-controls="asteria-help" aria-keyshortcuts="Shift+/" title="Controls and settings (?)">Help</button>
 
 			</nav>
 			<div id="measure"></div>
@@ -875,7 +924,8 @@
 			import { beltSource, createDebris } from 'three/addons/asteria/AsteriaDebris.js';
 			import { MOTION_MODES, discTurn, driftRandom, driftScale, flatSpeed, galacticAxes as galacticFrame, galacticVelocity, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
 			import { createTrails } from 'three/addons/asteria/AsteriaTrails.js';
-			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
+			import { createFlightAudio, clampVolume, rampGain } from 'three/addons/asteria/AsteriaSound.js';
+			import { createHelp } from 'three/addons/asteria/AsteriaHelp.js';
 			import { TODAY, END, ageToTrack, emissionAt, eventHorizonAt, expansionAt, fadingAt, hubbleRadiusAt, stellarFraction, trackToAge } from 'three/addons/asteria/AsteriaCosmos.js';
 			import { createHorizons } from 'three/addons/asteria/AsteriaHorizon.js';
 			import {
@@ -1150,20 +1200,23 @@
 				const button = el( 'sound-toggle' );
 				const Audio = window.AudioContext || window.webkitAudioContext;
 				const key = 'asteria.muted.v1';
+				const volumeKey = 'asteria.volume.v1';
 				const cueURL = './sounds/asteria/ignition.mp3';
 				const musicURL = './sounds/asteria/orbit-loop.mp3';
 				const available = Audio && ! ( location.protocol === 'file:' && musicURL.startsWith( '.' ) );
-				let muted = false, started = ! launch, opening = null;
+				let muted = false, volume = 1, lastVolume = 1, started = ! launch, opening = null;
 				let flightAudio, context, master, bed, music, cue, track, effect, pending, cueGain;
 				try {
 
 					muted = localStorage.getItem( key ) === '1';
+					volume = clampVolume( localStorage.getItem( volumeKey ), 1 );
+					if ( volume > 0 ) lastVolume = volume;
 
 				} catch { /* Storage is optional. */ }
 
 				function icon() {
 
-					const enabled = ! muted && ( ! started || !! context );
+					const enabled = ! muted && volume > 0 && ( ! started || !! context );
 					const label = enabled ? 'Mute sound' : 'Enable sound';
 					button.setAttribute( 'aria-pressed', enabled );
 					button.setAttribute( 'aria-label', label );
@@ -1185,7 +1238,7 @@
 
 				function play() {
 
-					if ( ! context || context.state !== 'running' || document.hidden || muted ) return;
+					if ( ! context || context.state !== 'running' || document.hidden || muted || volume <= 0 ) return;
 					const now = context.currentTime;
 					if ( music && ! track ) {
 
@@ -1224,7 +1277,7 @@
 
 				function unlock() {
 
-					if ( ! started || muted || ! available || document.hidden ) return;
+					if ( ! started || muted || volume <= 0 || ! available || document.hidden ) return;
 					try {
 
 						if ( ! context ) {
@@ -1236,7 +1289,7 @@
 							master.connect( context.destination );
 							flightAudio = createFlightAudio( context, master );
 							master.gain.setValueAtTime( 0, context.currentTime );
-							master.gain.linearRampToValueAtTime( 1, context.currentTime + 0.16 );
+							master.gain.linearRampToValueAtTime( volume, context.currentTime + 0.16 );
 							preload();
 							for ( const [ i, fetchBytes ] of pending.entries() ) {
 
@@ -1262,22 +1315,66 @@
 
 				}
 
+				function setVolume( next ) {
+
+					volume = clampVolume( next, volume );
+					if ( volume > 0 ) {
+
+						lastVolume = volume;
+						if ( muted ) {
+
+							muted = false;
+							try {
+
+								localStorage.setItem( key, '0' );
+
+							} catch { /* Keep the session setting. */ }
+
+						}
+
+					}
+
+					try {
+
+						localStorage.setItem( volumeKey, String( volume ) );
+
+					} catch { /* Keep the session setting. */ }
+
+					if ( master ) rampGain( master.gain, muted ? 0 : volume, context.currentTime );
+					if ( ! muted && volume > 0 ) unlock();
+					icon();
+					return getVolume();
+
+				}
+
+				function getVolume() {
+
+					return muted ? 0 : volume;
+
+				}
+
 				function toggle() {
 
-					muted = started && ! context ? false : ! muted;
+					const silent = muted || volume <= 0;
+					muted = started && ! context ? false : ! silent;
+					if ( ! muted && volume <= 0 ) {
+
+						volume = lastVolume > 0 ? lastVolume : 1;
+						try {
+
+							localStorage.setItem( volumeKey, String( volume ) );
+
+						} catch { /* Keep the session setting. */ }
+
+					}
+
 					try {
 
 						localStorage.setItem( key, muted ? '1' : '0' );
 
 					} catch { /* Keep the session setting. */ }
 
-					if ( master ) {
-
-						master.gain.cancelScheduledValues( context.currentTime );
-						master.gain.setTargetAtTime( muted ? 0 : 1, context.currentTime, 0.012 );
-
-					}
-
+					if ( master ) rampGain( master.gain, muted ? 0 : volume, context.currentTime, 0.036 );
 					if ( ! muted ) unlock();
 					icon();
 
@@ -1294,7 +1391,7 @@
 					button.hidden = false;
 					button.onclick = toggle;
 					icon();
-					if ( ! muted && ( launch || query.has( 'intro' ) ) ) preload();
+					if ( ! muted && volume > 0 && ( launch || query.has( 'intro' ) ) ) preload();
 					window.addEventListener( 'pointerdown', gesture, true );
 					window.addEventListener( 'pointerup', gesture, true );
 					window.addEventListener( 'keydown', event => {
@@ -1318,12 +1415,12 @@
 				return {
 					flight( state ) {
 
-						flightAudio?.update( muted ? { mode: 'idle' } : state );
+						flightAudio?.update( muted || volume <= 0 ? { mode: 'idle' } : state );
 
 					},
 					pop() {
 
-						if ( ! context || context.state !== 'running' || muted || document.hidden ) return;
+						if ( ! context || context.state !== 'running' || muted || volume <= 0 || document.hidden ) return;
 						const now = context.currentTime;
 						const osc = context.createOscillator();
 						const gain = context.createGain();
@@ -1365,7 +1462,9 @@
 
 						}
 
-					}
+					},
+					getVolume,
+					setVolume
 				};
 
 			}
@@ -5181,9 +5280,44 @@
 
 			// The galaxy sets its own detail. Near a planet it is a picture, so
 			// sharpness there follows what this computer can keep up with.
+			const QUALITY_MODES = [ 'auto', 'sharper', 'faster' ];
+			const qualityChoice = preference( 'asteria.quality.v1', 'auto' );
+			let qualityMode = QUALITY_MODES.includes( qualityChoice.value ) ? qualityChoice.value : 'auto';
 			const sharpnessSteps = [ 0.7, 0.85, 1, 1.35 ];
 			let nearPlanet = false, sharpness = 2, sharpest = 3, strain = 0, ease = 0;
+
+			function getQualityMode() {
+
+				return qualityMode;
+
+			}
+
+			function setQualityMode( next ) {
+
+				const value = QUALITY_MODES.includes( next ) ? next : 'auto';
+				if ( value === qualityMode ) return;
+				qualityMode = value;
+				qualityChoice.save( value );
+				strain = ease = 0;
+				if ( value === 'auto' ) {
+
+					sharpness = 2;
+					sharpest = 3;
+
+				}
+
+				if ( renderer.domElement.parentNode ) resize();
+
+			}
+
 			function pace( dt, seconds ) {
+
+				if ( qualityMode !== 'auto' ) {
+
+					strain = ease = 0;
+					return;
+
+				}
 
 				let next = sharpness;
 				if ( ! nearPlanet ) {
@@ -5215,6 +5349,8 @@
 
 			function pixelRatio() {
 
+				if ( qualityMode === 'faster' ) return Math.min( devicePixelRatio, 1 );
+				if ( qualityMode === 'sharper' ) return devicePixelRatio;
 				const step = sharpnessSteps[ sharpness ], size = Math.max( 1, step );
 				return Math.min( devicePixelRatio, size * 1920 / innerWidth, size * 1200 / innerHeight ) * Math.min( 1, step );
 
@@ -6735,6 +6871,14 @@
 			// ground that skips the stars, so they bring their own.
 			const stillSky = new THREE.QuadMesh( new THREE.MeshBasicNodeMaterial() );
 			stillSky.material.fragmentNode = vec4( framed.rgb.add( stillPipeline.outputNode.rgb.sub( framed.rgb ).mul( starGlow ) ).mul( skyGain ), foreground.a );
+			const help = createHelp( {
+				onVolume: level => soundtrack.setVolume( level ),
+				onQuality: value => setQualityMode( value ),
+				getVolume: () => soundtrack.getVolume(),
+				getQuality: () => getQualityMode()
+			} );
+			el( 'flight-help-button' ).onclick = () => help.open();
+			el( 'galaxy-help' ).onclick = () => help.open();
 			const expedition = createFlight( renderer, soundtrack, renderFlightSky, ( x, y ) => {
 
 				surveyAt( x, y, ++ surveyRequest );
@@ -6745,6 +6889,13 @@
 				interfaceState();
 
 			} );
+			const legacyHelp = el( 'flight-help' );
+			if ( legacyHelp ) {
+
+				legacyHelp.hidden = true;
+				legacyHelp.onclick = () => help.open();
+
+			}
 			const scaleRuler = createScaleRuler( document.body );
 			scaleRuler.onPick( ( s, landmark ) => {
 
@@ -9067,7 +9218,7 @@
 
 				document.addEventListener( 'pointerdown', event => {
 
-					if ( ! event.target.closest?.( '#hud-toggle, #sound-toggle, #planet-scan, #planet-scanner, #scale-ruler' ) ) nucleusFlight = null;
+					if ( ! event.target.closest?.( '#hud-toggle, #sound-toggle, #planet-scan, #planet-scanner, #scale-ruler, #asteria-help, #galaxy-help, #flight-help-button' ) ) nucleusFlight = null;
 
 				}, true );
 

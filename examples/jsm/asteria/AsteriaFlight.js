@@ -392,7 +392,8 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		if ( unbuilt.length > 0 ) build( altitude );
 		sky.update( x, z, altitude, time );
-		key.shadow.autoUpdate = altitude < 430 && elevation > - 0.015;
+		// Above the far range there is nothing near enough to shade.
+		key.shadow.autoUpdate = altitude < reach && elevation > - 0.015;
 		for ( const { shadow } of cascades.lights ) shadow.autoUpdate = key.shadow.autoUpdate;
 		// The open sky still lights the land at sunset and fades after it.
 		skylight = lerp( daylight, smoothstep( elevation, - 0.21, 0.17 ), haze );

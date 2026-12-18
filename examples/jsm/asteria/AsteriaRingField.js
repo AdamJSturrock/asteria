@@ -184,11 +184,12 @@ fn ringLit(p: vec3f, size: f32, key: u32, phase: f32, height: f32, depth: f32, e
 	let sun = ringSun(key,height,depth,light);
 	let at = eye+p/metres;
 	let shine = 0.05*max(0.0,0.4+dot(normalize(at),light))/max(dot(at.xz,at.xz),1.0)*(0.35+0.65*exp(-2.0*tau*min(below,1.0-below)));
-	// Ring light from below and above: material on the sunlit side shows its lit face, and
-	// on the far side only the light that has filtered through it.
-	let enter = 0.18+0.82*abs(light.y);
-	let under = (1.0-exp(-tau*below))*select(exp(-tau*below/enter),1.0,light.y >= 0.0);
-	let over = (1.0-exp(-tau*(1.0-below)))*select(1.0,exp(-tau*(1.0-below)/enter),light.y >= 0.0);
+	// Ring light from below and above. Ice this bright scatters light many
+	// times, so deep in the layer it fades far more slowly than the direct sun.
+	let toward = select(below,1.0-below,light.y >= 0.0);
+	let diffuse = exp(-0.45*tau*toward);
+	let under = (1.0-exp(-tau*below))*diffuse;
+	let over = (1.0-exp(-tau*(1.0-below)))*diffuse;
 	return vec4u(pack2x16float(q.xy),pack2x16float(q.zw),pack2x16float(vec2f(sun,shine)),pack2x16float(vec2f(under,over)));
 }
 `, [ ringSpin, ringColumn, ringSun ] );
@@ -268,6 +269,9 @@ fn ringDot(at: vec3f, lit: vec4f, tone: vec4f, extra: vec4f, fills: vec2f, light
 // the far plane on a logarithm and keeps its precision however near the lens begins.
 const ringDistance = wgslFn( `
 fn ringDistance(clip: vec4f, near: f32, knee: f32, far: f32) -> vec4f {
+	// In a flight's own scene the blocks are the nearest things in it: keep them
+	// in front of its near plane, in order among themselves.
+	if (near < 0.0) { return vec4f(clip.xy,clip.w*0.001*clamp(log(max(clip.w,0.5)/0.5)/log(far/0.5),0.0,1.0),clip.w); }
 	if (knee <= 0.0 || clip.w <= knee) { return clip; }
 	let base = far/(far-near)*(1.0-near/knee);
 	let t = min(log(clip.w/knee)/log(far/knee),1.0);
@@ -432,7 +436,7 @@ fn ringClump(q: vec2f, k: f32) -> f32 {
 // pixel or two across. at: from the eye, in metres. Sparkles as you move.
 const ringGlint = wgslFn( `
 fn ringGlint(at: vec3f, anchor: vec2f, light: vec3f) -> f32 {
-	let foot = max(length(dpdx(at)),length(dpdy(at)));
+	let foot = sqrt(length(dpdx(at))*length(dpdy(at)));
 	let size = exp2(ceil(log2(max(foot*1.3,0.01))));
 	let q = at.xz+anchor;
 	let m = vec2i(i32(4096.0/size));
@@ -447,15 +451,18 @@ fn ringGlint(at: vec3f, anchor: vec2f, light: vec3f) -> f32 {
 `, [ ringHash ] );
 
 // The layer beyond the eye, away from the plane, seen as a haze that is
-// opaque at the horizon and thins with height, so the floor meets space
-// softly. dir: the view in the ring's frame. Near the eye only the fine
-// grains are unresolved; along the horizon all of the ring is.
+// nearly opaque at the horizon and thins with height, so the floor meets
+// space softly. dir: the view in the ring's frame. Near the eye only the fine
+// grains are unresolved; along the horizon all of the ring is. away: the share
+// of the ring's material beyond the eye, its fine dust reaching twice as high
+// as the blocks.
 const ringHaze = wgslFn( `
 fn ringHaze(dir: vec3f, height: f32, tau: f32, away: f32) -> f32 {
 	let s = select(-dir.y,dir.y,height >= 0.0);
 	if (s <= 0.0) { return 0.0; }
 	let unresolved = mix(${ DUST.toFixed( 3 ) },1.0,1.0-smoothstep(0.0,0.15,s));
-	return 1.0-exp(-tau*away*unresolved/max(s,0.002));
+	// It fades away before the eye rises clear of the layer and it is dropped.
+	return 0.92*(1.0-exp(-tau*away*unresolved/max(s,0.002)))*smoothstep(0.002,0.006,away);
 }
 ` );
 
@@ -582,7 +589,7 @@ function createEngine( renderer ) {
 				const seen = ringSeen( { p, radius: size.mul( 0.6 ), a: planes.element( 0 ), b: planes.element( 1 ), c: planes.element( 2 ), d: planes.element( 3 ), e: planes.element( 4 ), f: planes.element( 5 ) } );
 				// Blocks deep behind others in a dense ring are hidden anyway.
 				const hidden = depth.min( 6 ).mul( ringPath( { start: camY, end: camY.add( p.y ), span: d } ) );
-				If( grow.greaterThan( 0.01 ).and( seen.greaterThan( 0.5 ) ).and( hidden.lessThan( 4.5 ) ), () => {
+				If( grow.greaterThan( 0.01 ).and( seen.greaterThan( 0.5 ) ).and( hidden.lessThan( 3.8 ) ), () => {
 
 					const pixels = size.mul( grow ).mul( focal ).div( d.max( 0.01 ) );
 					const choice = ringLevel( { pixels } ).toVar();
@@ -981,10 +988,10 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 				sheet.anchor.value.set( ( cx % 4096 + 4096 ) % 4096, ( cz % 4096 + 4096 ) % 4096 );
 				// The ring's material beyond the eye, away from the plane.
 				sheet.tau.value = Math.min( 6, depthAt( values, Math.hypot( cx, cz ) / metres ).depth );
-				sheet.away.value = 1 - column( Math.abs( cy ) );
+				sheet.away.value = 1 - column( Math.abs( cy ) / 2 );
 				sheet.flip.value = cy >= 0 ? 1 : - 1;
 				sheet.haze.scale.set( 1000, 1000 * sheet.flip.value, 1000 );
-				sheet.haze.visible = sheet.away.value > 0.004;
+				sheet.haze.visible = sheet.away.value > 0.002;
 				sheet.wide.value.set( ( cx % 4194304 + 4194304 ) % 4194304, ( cz % 4194304 + 4194304 ) % 4194304 );
 				place( sheet.group );
 
@@ -1032,7 +1039,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			engine.plan();
 			const focal = renderer.getDrawingBufferSize( pixels ).y * camera.projectionMatrix.elements[ 5 ] / 2;
 			// Fewer cells on a smaller budget. A larger picture needs more to keep blocks below two pixels where they grow in.
-			const sharp = THREE.MathUtils.lerp( 4.5, 2, THREE.MathUtils.clamp( ( field.detail - 0.32 ) / 0.68, 0, 1 ) );
+			const sharp = THREE.MathUtils.lerp( 4.5, 2.3, THREE.MathUtils.clamp( ( field.detail - 0.32 ) / 0.68, 0, 1 ) );
 			cells = THREE.MathUtils.clamp( 0.58 * focal / sharp * budget, 40, 340 );
 
 			// Tiles near enough to hold a block that could be seen. Plain numbers
@@ -1120,7 +1127,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			field.tiles = count;
 			engine.draw( count );
 			place( engine.group );
-			if ( flying ) u.lens.value.set( 0, 0, 0 );
+			if ( flying ) u.lens.value.set( - 1, 0, camera.far );
 			else {
 
 				view.near = cockpit ? view.near : 1;

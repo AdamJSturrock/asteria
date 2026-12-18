@@ -34,6 +34,7 @@ export function createForest( { scene, camera, planet, radius, seed, terrain, su
 
 	const mode = forestMode();
 	if ( mode === 'tint' || ! camera || ! terrain?.rings ) return null;
+	terrain.woods = true;
 	const natural = terrain.landingMargin( 1e9, 1e9 ) === Infinity;
 	const home = planet.surface === 'earth' && ! natural;
 

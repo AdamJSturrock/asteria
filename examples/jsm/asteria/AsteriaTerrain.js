@@ -263,7 +263,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// Every caller reads the worn height: mesh, hull, plants and walker.
 	const basin = wet ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, 700 ), margin: landingMargin } ) : null;
 	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity };
-	let revision = 0, refresh = 0;
+	let revision = 0, refresh = 0, woods = false;
 
 	function elevation( x, z, limit = 0 ) {
 
@@ -412,11 +412,11 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		const dry = dryness( x, z ), open = 0.23 * ( 1 - 0.8 * dry );
 		if ( river.edge < 46 || river.valley < 30 + 130 * dry ) return 1;
 		// Patches of wood finer than the ring are averaged over its cell.
-		const line = 0.23 + 0.6 * dry, n = step > 12 ? 3 : 1;
+		const line = 0.23 + 0.6 * dry, n = step > 12 ? 2 : 1;
 		let woods = 0;
 		for ( let i = 0; i < n * n; i ++ ) {
 
-			const dx = n > 1 ? ( i % n - 1 ) * step / 3 : 0, dz = n > 1 ? ( Math.floor( i / n ) - 1 ) * step / 3 : 0;
+			const dx = n > 1 ? ( i % 2 - 0.5 ) * step / 2 : 0, dz = n > 1 ? ( ( i >> 1 ) - 0.5 ) * step / 2 : 0;
 			if ( climate( x + dx, z + dz ) > line ) woods ++;
 
 		}
@@ -627,7 +627,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 						}
 
-						raw[ n + 13 ] = woodland( wx, wz, h, step );
+						raw[ n + 13 ] = woods ? woodland( wx, wz, h, step ) : 0;
 
 					}
 
@@ -694,7 +694,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			raw[ n + 4 ] = dz * inv;
 			paint( position.getX( k ), position.getZ( k ), raw[ n + 1 ], 1 - raw[ n + 3 ], step, k * 4, raw, n + 5 );
 			// Nothing takes root on a slope that sheds its own soil (biomeAt).
-			if ( natural && traits[ k * 4 ] > 0.12 && raw[ n + 3 ] < 0.833 ) raw[ n + 13 ] = 0;
+			if ( woods && natural && traits[ k * 4 ] > 0.12 && raw[ n + 3 ] < 0.833 ) raw[ n + 13 ] = 0;
 
 		}
 
@@ -971,6 +971,17 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		// Read only, for the distant forest: the rings drawn this frame, finest
 		// first, and the clearance that set how far each one blends outwards.
 		return { levels, cells, sample: SAMPLE, clearance: lastClearance };
+
+	}, get woods() {
+
+		return woods;
+
+	}, set woods( value ) {
+
+		// The distant forest asks for the woodland share. Rings built without
+		// it are built again on the next update.
+		if ( value && ! woods ) for ( const level of levels ) if ( level ) level.step = 0;
+		woods = !! value;
 
 	}, get rivers() {
 

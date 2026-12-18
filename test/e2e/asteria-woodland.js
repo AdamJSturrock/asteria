@@ -42,6 +42,9 @@ for ( const natural of [ false, true ] ) {
 	const quaternion = natural ? new THREE.Quaternion().setFromAxisAngle( new THREE.Vector3( 1, 0, 0 ), Math.PI / 2 ) : new THREE.Quaternion();
 	const geography = createGeography( { planet, radius, globe: { quaternion }, albedo } );
 	const terrain = createTerrain( { planet, scene, radius, seed: planet.seed, geography, natural } );
+	terrain.update( 0, 0, 30000 );
+	assert( terrain.rings.levels.every( ( level ) => ! level || level.samples.every( ( v, i ) => i % 14 !== 13 || v === 0 ) ), 'No woodland until the forest asks' );
+	terrain.woods = true;
 	const [ x0, z0 ] = natural ? [ 0, 1500 ] : [ - 600, 0 ];
 	terrain.update( x0, z0, Math.max( 0, terrain.heightAt( x0, z0 ) ) + 400 );
 	const { levels, cells, sample, clearance } = terrain.rings;

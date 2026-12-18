@@ -1,6 +1,6 @@
 // CPU checks for asteroid belts and comets. Run with node test/e2e/asteria-belts.js.
 import assert from 'node:assert/strict';
-import { beltAnchor, beltParticles, cometState, orbitPosition, rockAt, rockField, smallBodiesFor } from '../../examples/jsm/asteria/AsteriaSmallBodies.js';
+import { beltAnchor, beltParticles, beltSource, cometState, debrisCells, orbitPosition, ringBand, ringSource, rockAt, rockField, smallBodiesFor } from '../../examples/jsm/asteria/AsteriaSmallBodies.js';
 
 const near = ( value, wanted, slack, label ) => assert( Math.abs( value - wanted ) <= slack, label + ': ' + value.toFixed( 3 ) + ', expected about ' + wanted );
 
@@ -197,4 +197,29 @@ const anchorAngle = 2 * Math.PI * lagrange.phase - 2 * Math.PI / lagrange.period
 near( Math.abs( Math.sin( anchorAngle - giantAngle ) ), Math.sin( Math.PI / 3 ), 1e-9, 'Trojan view off a Lagrange point' );
 const middle = beltAnchor( main, system, 500, 1.2 );
 near( ( ( 2 * Math.PI * middle.phase - 2 * Math.PI / middle.period * 500 ) % ( 2 * Math.PI ) + 2 * Math.PI ) % ( 2 * Math.PI ), 1.2, 1e-9, 'Belt view away from the eye' );
+// Close to the camera, a ring is made of chunks where its paint is dense,
+// and is nearly empty in its gaps, the same each time you pass.
+assert( ringBand( 1.75 ).density > 0.5 && ringBand( 2.05 ).density > 0.4, 'Rings empty where they are painted' );
+assert( ringBand( 1.91 ).density < 0.05 && ringBand( 2.12 ).density < 0.05, 'Chunks fill the Cassini division or Encke gap' );
+assert( ringBand( 1.15 ).density === 0 && ringBand( 2.3 ).density === 0, 'Chunks outside the rings' );
+const saturnRadius = 9.14 * 6371000;
+const ring = ringSource( { key: 'ring', seed: 7, radius: saturnRadius, tint: [ 0.8, 0.65, 0.45 ], opacity: 0.94, temperature: 90 } );
+const count = r => debrisCells( ring, { x: r * saturnRadius, y: 120, z: 0 } ).bodies.length;
+assert( count( 1.75 ) > 800, 'Too few chunks in the B ring: ' + count( 1.75 ) );
+assert( count( 1.91 ) < count( 1.75 ) * 0.2, 'The Cassini division is full of chunks' );
+const here = { x: 1.75 * saturnRadius + 33, y: 80, z: 512 };
+assert.deepEqual( debrisCells( ring, here ), debrisCells( ring, here ) );
+for ( const [ , x, y, z, radius ] of debrisCells( ring, here ).bodies ) {
+
+	assert( Math.abs( y ) <= ring.half && radius > 0 && radius <= 30, 'A chunk out of its layer' );
+	assert( Math.hypot( x - ( here.x % ring.cell + ring.cell ) % ring.cell, z - ( here.z % ring.cell + ring.cell ) % ring.cell ) < ring.reach + 2 * ring.cell );
+
+}
+
+assert( ring.inside( { x: 1.75 * saturnRadius, y: 500, z: 0 } ) && ! ring.inside( { x: 1.75 * saturnRadius, y: 5000, z: 0 } ) && ! ring.inside( { x: 2.5 * saturnRadius, y: 0, z: 0 } ) );
+const rocks = beltSource( { key: 'belt', seed: 3, inner: 2.06, outer: 3.28, thickness: 0.2, kinds: [ { rgb: [ 0.2, 0.18, 0.15 ], share: 1 } ] } );
+const au = 149597870700;
+assert( rocks.inside( { x: 2.6 * au, y: 0.1 * au, z: 0 } ) && ! rocks.inside( { x: 1.5 * au, y: 0, z: 0 } ) && ! rocks.inside( { x: 2.6 * au, y: au, z: 0 } ) );
+assert( debrisCells( rocks, { x: 2.6 * au, y: 0, z: 0 } ).bodies.length > 200, 'An empty belt up close' );
+
 console.log( 'Belts and comets: ok' );

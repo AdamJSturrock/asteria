@@ -874,3 +874,137 @@ export function beltAnchor( belt, system, days, towards ) {
 	return { a, period, phase: ( towards + TURN * days / period ) / TURN };
 
 }
+
+// Debris close to the camera: the cells and sources that AsteriaDebris draws.
+const AU_M = 149597870700;
+
+/**
+ * How full a planetary ring is at r planet radii, 0 to 1, and how icy. The
+ * same bands as the painted ring, gaps included, fully resolved.
+ */
+export function ringBand( r ) {
+
+	const fine = Math.sin( 96 * r + 1.4 * Math.sin( 27 * r ) ) * 0.12 + Math.sin( 267 * r ) * 0.055;
+	const belt = smooth( r, 1.23, 1.53 ) * ( 1 - smooth( r, 2.16, 2.24 ) );
+	const gap = smooth( Math.abs( r - 1.91 ), 0.019, 0.048 );
+	const outer = smooth( Math.abs( r - 2.12 ), 0.002, 0.014 );
+	const ice = clamp( 0.54 + 0.35 * Math.sin( 17 * r ) + fine, 0, 1 );
+	return { density: clamp( belt * gap * outer * ( 0.83 + fine + 0.095 * Math.sin( 21 * r ) ), 0, 1 ), ice };
+
+}
+
+function cellSeed( i, j, k, seed ) {
+
+	let h = Math.imul( i | 0, 0x8da6b343 ) ^ Math.imul( j | 0, 0xd8163841 ) ^ Math.imul( k | 0, 0xcb1ab31f ) ^ seed;
+	h = Math.imul( h ^ h >>> 15, 0x2c1b3c6d );
+	h = Math.imul( h ^ h >>> 12, 0x297a2d39 );
+	return ( h ^ h >>> 15 ) >>> 0;
+
+}
+
+/**
+ * Lay out the bodies round local, the eye in a source's frame in metres.
+ * Returns each as [ palette index, x, y, z, radius, seed ] relative to the
+ * corner of the eye's cell.
+ */
+export function debrisCells( source, local ) {
+
+	const { cell, reach, flat } = source;
+	const ci = Math.floor( local.x / cell ), cj = Math.floor( local.z / cell ), ck = flat ? 0 : Math.floor( local.y / cell );
+	const span = Math.ceil( reach / cell );
+	const bodies = [];
+	for ( let di = - span; di <= span; di ++ ) for ( let dj = - span; dj <= span; dj ++ ) for ( let dk = flat ? 0 : - span; dk <= ( flat ? 0 : span ); dk ++ ) {
+
+		const x0 = ( ci + di ) * cell, z0 = ( cj + dj ) * cell, y0 = flat ? 0 : ( ck + dk ) * cell;
+		const dx = x0 + cell / 2 - local.x, dz = z0 + cell / 2 - local.z, dy = flat ? 0 : y0 + cell / 2 - local.y;
+		if ( dx * dx + dy * dy + dz * dz > ( reach + cell ) ** 2 ) continue;
+		const random = stream( cellSeed( ci + di, cj + dj, ck + dk, source.seed ) );
+		const here = source.at( x0 + cell / 2, y0 + cell / 2, z0 + cell / 2 );
+		const count = Math.floor( here.count + random() );
+		for ( let n = 0; n < count; n ++ ) {
+
+			const x = x0 + random() * cell, z = z0 + random() * cell;
+			const y = flat ? ( 2 * random() - 1 ) * source.half : y0 + random() * cell;
+			const radius = source.size( random() );
+			const pick = here.pick( random() );
+			bodies.push( [ pick, x - ci * cell, y - ck * cell, z - cj * cell, radius, Math.floor( random() * 4294967296 ) ] );
+
+		}
+
+	}
+
+	return { bodies, corner: { x: ci * cell, y: ck * cell, z: cj * cell }, key: ci + ',' + cj + ',' + ck };
+
+}
+
+/** A planet's ring as a debris source. ring: its tint (linear rgb), opacity and temperature. */
+export function ringSource( { key, seed, radius, tint, opacity, temperature } ) {
+
+	const icy = temperature < 200;
+	// Bright water ice, ice dusted with the ring's own colour, and darker grit.
+	const cream = [ 1, 0.86, 0.67 ];
+	const mixTo = ( t, k ) => tint.map( ( c, i ) => c + ( cream[ i ] - c ) * t );
+	const palette = icy ? [ mixTo( 0.85, 0 ).map( c => c * 0.62 ), mixTo( 0.4, 0 ).map( c => c * 0.42 ), tint.map( c => c * 0.16 ) ] :
+		[ [ 0.2, 0.18, 0.16 ], [ 0.12, 0.1, 0.09 ], tint.map( c => c * 0.2 ) ];
+	const cell = 250;
+	return {
+		key, seed, palette, cell, reach: 2000, half: 30, flat: true, unit: radius, glow: 0.35,
+		inside: local => {
+
+			const r = Math.hypot( local.x, local.z ) / radius;
+			return r > 1.18 && r < 2.3 && Math.abs( local.y ) < 2000;
+
+		},
+		at( x, y, z ) {
+
+			const band = ringBand( Math.hypot( x, z ) / radius );
+			const full = 12 * Math.min( 1, 0.35 + opacity );
+			return {
+				count: full * band.density,
+				pick: u => u < band.ice * 0.8 ? 0 : u < 0.93 ? 1 : 2
+			};
+
+		},
+		// Mostly a metre or two, many the size of a car, a few of a house.
+		size: u => Math.min( 30, 0.8 * ( 1 - u ) ** - 0.7 )
+	};
+
+}
+
+/**
+ * An asteroid belt as a debris source, in its system's plane with AU as the
+ * unit. kinds: colours and shares of its rock where the eye is.
+ */
+export function beltSource( { key, seed, inner, outer, thickness, kinds } ) {
+
+	let total = 0;
+	for ( const kind of kinds ) total += kind.share;
+	return {
+		key, seed, palette: kinds.map( kind => kind.rgb ), cell: 42000, reach: 190000, flat: false, unit: AU_M,
+		inside: local => {
+
+			const r = Math.hypot( local.x, local.z ) / AU_M;
+			return r > inner && r < outer && Math.abs( local.y ) < thickness * r * AU_M;
+
+		},
+		at: () => ( {
+			count: 2.2,
+			pick: u => {
+
+				let sum = 0;
+				for ( let i = 0; i < kinds.length; i ++ ) {
+
+					sum += kinds[ i ].share / total;
+					if ( u < sum ) return i;
+
+				}
+
+				return kinds.length - 1;
+
+			}
+		} ),
+		// From boulders to bodies a few km across.
+		size: u => Math.min( 3200, 25 * ( 1 - u ) ** - 0.72 )
+	};
+
+}

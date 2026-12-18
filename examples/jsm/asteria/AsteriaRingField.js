@@ -15,12 +15,12 @@
 // ever inside one.
 import * as THREE from 'three/webgpu';
 import {
-	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, modelViewProjection, positionGeometry,
+	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, modelViewProjection, positionGeometry, smoothstep,
 	sampler, storage, texture, texture3D, uint, uintBitsToFloat, uniform, uniformArray, unpackHalf2x16, unpackUnorm4x8, varying, vec2, vec3, vec4, vertexIndex, wgslFn
 } from 'three/tsl';
 import { RING_INNER, RING_OUTER, RING_SAMPLES, ringProfile } from './AsteriaGasGiant.js';
 import { giantRing } from './AsteriaCloudTops.js';
-import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, column, grooves, noising, octave, shaping } from './AsteriaRingBlocks.js';
+import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, column, depthAt, grooves, noising, octave, shaping } from './AsteriaRingBlocks.js';
 
 const TAU = Math.PI * 2;
 // Coarsest first: an octahedron, then an icosahedron split up to four times.
@@ -676,7 +676,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 	}
 
 	// The pilot's camera in the sheet's frame. It trails the ship in chase view.
-	const reach = uniform( 0 ), side = uniform( 1 ), seat = uniform( new THREE.Vector3() ), radius = uniform( 0 );
+	const reach = uniform( 0 ), side = uniform( 1 ), seat = uniform( new THREE.Vector3() ), radius = uniform( 0 ), dim = uniform( 1 );
 	const bands = new Map();
 	const ringEye = new THREE.Vector3(), ringLight = new THREE.Vector3(), up = new THREE.Vector3( 0, 1, 0 );
 	const toRing = new THREE.Quaternion(), spin = new THREE.Quaternion(), turn = new THREE.Quaternion(), offset = new THREE.Vector3();
@@ -734,7 +734,9 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		const d = rel.length();
 		const left = ringLeft( { d, reach: reach.mul( metres ), side, haze: float( HAZE ), dust: dustAt( vec2( point.x, point.z ).length() ) } );
 		const grain = ringGrain( { at: rel, anchor } );
-		material.colorNode = colour.rgb.mul( grain.y ).mul( gain ?? 1 );
+		// From inside the layer the material near the eye lies in the shade of what is above it, as the blocks do.
+		const shade = mix( float( 1 ), dim, float( 1 ).sub( smoothstep( HAZE * 0.5, HAZE, d ) ) );
+		material.colorNode = colour.rgb.mul( grain.y ).mul( shade ).mul( gain ?? 1 );
 		material.opacityNode = ringHalf( { alpha: colour.a, left: left.mul( grain.x ), d, radius: float( PATCH ), near: float( 1 ) } );
 		const geometry = new THREE.RingGeometry( 0, 1, 160, 48 ).rotateX( - Math.PI / 2 );
 		const mesh = new THREE.Mesh( geometry, material );
@@ -792,7 +794,12 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			radius.value = close ? PATCH / metres : 0;
 			// Last frame's camera behind the ship, carried into the planet's frame.
 			seat.value.copy( trail ).applyQuaternion( back.copy( mesh.quaternion ).invert() ).divideScalar( metres ).add( eye.value );
-			side.value = column( Math.abs( seat.value.y * metres ) );
+			const height = seat.value.y * metres;
+			side.value = column( Math.abs( height ) );
+			// Sunlight left at the eye's height, after the material between it and the sun.
+			const { depth } = depthAt( values, Math.hypot( seat.value.x, seat.value.z ) );
+			const over = ringLight.y >= 0 ? 1 - column( height ) : column( height );
+			dim.value = Math.exp( - Math.min( depth, 6 ) * over / ( 0.18 + 0.82 * Math.abs( ringLight.y ) ) );
 			field.phase = ( seconds % PERIOD ) / PERIOD;
 			field.detail = detail;
 			// The near sheet spares the planets' pass a near plane closer than this.

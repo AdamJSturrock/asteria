@@ -18,7 +18,7 @@
 import * as THREE from 'three/webgpu';
 import {
 	attribute, cameraViewMatrix, exp, float, hash, instanceIndex, instancedArray, max, mix,
-	mx_noise_float, normalView, positionLocal, sin, smoothstep, uniform, uv, varying, vec3, vec4, wgslFn
+	mx_noise_float, normalView, positionLocal, positionView, sin, smoothstep, uniform, uv, varying, vec3, vec4, wgslFn
 } from 'three/tsl';
 import { ImprovedNoise } from '../math/ImprovedNoise.js';
 import { beltAnchor, beltParticles, cometState, rockAt, rockField } from './AsteriaSmallBodies.js';
@@ -193,15 +193,18 @@ export function rockMaterial( albedo, light, sunlight, instanced = false, fill =
 	const mottle = mx_noise_float( positionLocal.mul( 2.3 ) ).mul( 0.5 ).add( mx_noise_float( positionLocal.mul( 9 ) ).mul( 0.16 ) ).add( mx_noise_float( positionLocal.mul( 40 ) ).mul( 0.08 ) ).add( 1 );
 	const shade = instanced ? hash( instanceIndex ).mul( 0.4 ).add( 0.8 ) : float( 1 );
 	// A uniform, not vec3(): vec3 of a Color reads as black in this build.
-	let tone = uniform( albedo ), around = fill ?? vec3( 0.03, 0.04, 0.055 );
+	let tone = uniform( albedo ), around = fill ?? vec3( 0.03, 0.04, 0.055 ), glow = float( 0 );
 	if ( lift ) {
 
 		tone = mix( tone, uniform( albedo.clone().multiplyScalar( 1.3 ).addScalar( 0.06 ) ), lift );
-		around = mix( around, sunlight.mul( 0.11 ), lift );
+		around = mix( around, sunlight.mul( 0.16 ), lift );
+		// Backlit, dust on the rim glows, as on the crowded field's rocks.
+		const view = positionView.normalize();
+		glow = normalView.dot( view.negate() ).max( 0 ).oneMinus().pow( 3 ).mul( view.dot( toStar ).max( 0 ).pow( 2 ) ).mul( lift ).mul( 0.9 );
 
 	}
 
-	material.colorNode = tone.mul( mottle ).mul( shade ).mul( sunlight.mul( lit.mul( 2.4 ) ).add( around ) );
+	material.colorNode = tone.mul( mottle ).mul( shade ).mul( sunlight.mul( lit.mul( 2.4 ).add( glow ) ).add( around ) );
 	return material;
 
 }

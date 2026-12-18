@@ -24,7 +24,7 @@ const AU_M = 149597870700;
 const LEVELS = 9, GRID = 2 * DENSE_SPAN + 1, CELLS = GRID ** 3;
 // Bodies smaller than this many pixels across their radius are specks,
 // then small rocks, then mid rocks. Full rocks are larger.
-const SPECK_PX = 6, SMALL_PX = 14, FULL_PX = 48, SPECK_MIN = 1.25;
+const SPECK_PX = 8, SMALL_PX = 14, FULL_PX = 48, SPECK_MIN = 1.25;
 const SHAPES = 4;
 // Past the reach of the largest level. The haze is drawn at the far plane.
 const FAR = 1.5e6;
@@ -32,8 +32,11 @@ const FAR = 1.5e6;
 // evenly, and stays well under the brightness of a sunlit rock face. Rock is
 // paler than the true belt, softly shaded, lit from round about by the haze
 // and rimmed when backlit; far rock fades into the haze.
-const HAZE_BACK = 0.2, HAZE_FORWARD = 0.8, HAZE_EVEN = 0.3, HAZE_GAIN = 1.6, HAZE_TONE = 0.22;
-const WRAP = 0.3, RIM = 0.9, SKY = 0.8, FOG = 0.72;
+const HAZE_BACK = 0.35, HAZE_FORWARD = 0.7, HAZE_EVEN = 0.45, HAZE_GAIN = 1.4, HAZE_TONE = 0.24;
+// Inside a belt, a thin layer of the field's own unresolved specks lies
+// along the plane in every direction, so the horizon glows all round.
+const LAYER = 0.9, LAYER_WIDTH = 0.22;
+const WRAP = 0.3, RIM = 0.9, SKY = 1.2, FOG = 0.45;
 const LIFT = 1.3, LIFT_FLOOR = 0.06, LIGHT_FLOOR = 0.7;
 
 const clamp = ( v, a, b ) => Math.max( a, Math.min( b, v ) );
@@ -395,9 +398,11 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 	};
 
+	const layer = uniform( 1 ); // 1 inside the belt, 0 outside
 	const glowOf = ( depth, dir ) => {
 
-		const veil = depth.negate().exp().oneMinus();
+		const thick = depth.add( dir.y.div( LAYER_WIDTH ).pow2().negate().exp().mul( layer.mul( LAYER ) ) );
+		const veil = thick.negate().exp().oneMinus();
 		return hazeColour.mul( sunlight ).mul( veil.mul( veil ) ).mul( phaseOf( dir ) ).mul( hazeLight.mul( HAZE_GAIN ) );
 
 	};
@@ -553,8 +558,9 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		hazeMaterial.vertexNode = vec4( clip.xy, clip.w.mul( 0.9999999 ), clip.w );
 		// The haze follows how much of the belt the view runs through, squared
 		// so it gathers along the plane and the sky out of the plane stays dark.
-		const depth = varying( hazeColumnGPU( eyeAU, positionGeometry.normalize(), shape, cloud ).mul( hazeScale ) );
-		hazeMaterial.colorNode = glowOf( depth, positionGeometry.normalize() );
+		// Worked out per vertex: it changes slowly across the sky.
+		const depth = hazeColumnGPU( eyeAU, positionGeometry.normalize(), shape, cloud ).mul( hazeScale );
+		hazeMaterial.colorNode = varying( glowOf( depth, positionGeometry.normalize() ) );
 
 	}
 
@@ -607,6 +613,9 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		for ( const proxy of proxies.values() ) proxy.visible = false;
 		for ( const body of list ?? [] ) {
 
+			// Only the large body: a swarm's rocks are small on screen and cost
+			// more to hide behind than they save.
+			if ( body.isInstancedMesh ) continue;
 			let shown = body.visible;
 			body.traverseAncestors( parent => shown &&= parent.visible );
 			if ( ! shown ) continue;
@@ -789,6 +798,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			depthsOut.value.set( column( rx, 0, rz ), column( - rz, 0, rx ), column( 0, 1, 0 ) );
 			depthsIn.value.set( column( - rx, 0, - rz ), column( rz, 0, - rx ), column( 0, - 1, 0 ) );
 			hazeLight.value = mist * tune.haze;
+			layer.value = inside ? 1 : 0;
 			skyGain.value = SKY * tune.sky;
 			fogGain.value = FOG * tune.fog;
 			haze.visible = tune.mist;

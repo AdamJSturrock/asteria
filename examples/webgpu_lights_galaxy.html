@@ -6762,7 +6762,7 @@
 			} );
 			const shrinkParam = query.has( 'shrink' ) ? Number( query.get( 'shrink' ) ) : NaN;
 			let pendingShrink = Number.isFinite( shrinkParam ) ? shrinkParam : null;
-			// Blocks of ice around the ship inside a ring, drawn from its camera.
+			// Blocks of ice around the ship inside a ring, drawn in the ship's own pass.
 			expedition.aroundHull = view => planetary?.bodies.forEach( body => body.field?.draw( renderer, view ) );
 			let launchRequest = null, descentArmed = true, transferPlanet = - 1, transferMoon = - 1;
 			const travelMenu = el( 'flight-route' );

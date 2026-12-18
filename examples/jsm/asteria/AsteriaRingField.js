@@ -7,9 +7,12 @@
 // sorts the rest by size on screen into six levels of detail. Blocks grow in
 // from nothing while they are still a pixel or two across, and the sheet in
 // AsteriaCloudTops lets go of the same share of its depth at the same
-// distance, so the hand-over cannot be seen.
+// distance, so the hand-over cannot be seen. Close in, the field draws the
+// sheet itself, where the planets' pass could not keep its depth.
 //
-// All GPU memory is shared by every ring, since the pilot is only ever inside one.
+// Everything is drawn in the ship's own pass, which costs far less than a pass
+// of its own. All GPU memory is shared by every ring, since the pilot is only
+// ever inside one.
 import * as THREE from 'three/webgpu';
 import {
 	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, modelViewProjection, positionGeometry,
@@ -776,7 +779,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 
 		},
 
-		/** Draws the near sheet and the blocks into the flight frame, from the pilot's camera, before the hull. */
+		/** Called in space just before the ship is drawn, with its camera: adds the near sheet and the blocks to that pass. */
 		draw( renderer, view ) {
 
 			const began = performance.now();

@@ -762,7 +762,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const diveFrom = new THREE.Vector3();
 	let waterCourse = null, submergence = 0, depth = 0, aboveBed = 0;
 	let cruising = false, cruise = false, freeLook = false, held = false;
-	// Drawn around the ship in space from its camera, before the hull: ice inside a ring.
+	// Called in space just before the hull is drawn, with its camera: ice inside a ring joins that pass.
 	let aroundHull = null;
 	let lookYaw = 0, lookPitch = 0, zoom = 1, hover = 0, throttle = 0;
 	const facing = new THREE.Quaternion(), look = new THREE.Quaternion(), delta = new THREE.Quaternion();

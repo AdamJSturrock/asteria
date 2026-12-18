@@ -695,7 +695,7 @@ function createEngine( renderer ) {
 				const seen = ringSeen( { p, radius: size.mul( 0.6 ), a: planes.element( 0 ), b: planes.element( 1 ), c: planes.element( 2 ), d: planes.element( 3 ), e: planes.element( 4 ), f: planes.element( 5 ) } );
 				// Blocks deep behind others in a dense ring are hidden anyway.
 				const hidden = depth.min( 6 ).mul( ringPath( { start: camY, end: camY.add( p.y ), span: d } ) );
-				If( grow.greaterThan( 0.01 ).and( seen.greaterThan( 0.5 ) ).and( hidden.lessThan( 2.8 ) ), () => {
+				If( grow.greaterThan( 0.01 ).and( seen.greaterThan( 0.5 ) ).and( hidden.lessThan( 2.6 ) ), () => {
 
 					const pixels = size.mul( grow ).mul( focal ).div( d.max( 0.01 ) );
 					const choice = ringLevel( { pixels } ).toVar();
@@ -1188,7 +1188,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			engine.plan();
 			const focal = renderer.getDrawingBufferSize( pixels ).y * camera.projectionMatrix.elements[ 5 ] / 2;
 			// Fewer cells on a smaller budget. A larger picture needs more to keep blocks below two pixels where they grow in.
-			const sharp = THREE.MathUtils.lerp( 4.5, 2.6, THREE.MathUtils.clamp( ( field.detail - 0.32 ) / 0.68, 0, 1 ) );
+			const sharp = THREE.MathUtils.lerp( 4.5, 2.8, THREE.MathUtils.clamp( ( field.detail - 0.32 ) / 0.68, 0, 1 ) );
 			cells = THREE.MathUtils.clamp( 0.58 * focal / sharp * budget, 40, 340 );
 
 			// Tiles near enough to hold a block that could be seen. Plain numbers

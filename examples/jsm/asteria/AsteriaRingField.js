@@ -178,7 +178,12 @@ fn ringLit(p: vec3f, size: f32, key: u32, phase: f32, height: f32, depth: f32, e
 	let sun = ringSun(key,height,depth,light);
 	let at = eye+p/metres;
 	let shine = 0.05*max(0.0,0.4+dot(normalize(at),light))/max(dot(at.xz,at.xz),1.0)*(0.35+0.65*exp(-2.0*tau*min(below,1.0-below)));
-	return vec4u(pack2x16float(q.xy),pack2x16float(q.zw),pack2x16float(vec2f(sun,shine)),pack2x16float(vec2f(1.0-exp(-tau*below),1.0-exp(-tau*(1.0-below)))));
+	// Ring light from below and above: material on the sunlit side shows its lit face, and
+	// on the far side only the light that has filtered through it.
+	let enter = 0.18+0.82*abs(light.y);
+	let under = (1.0-exp(-tau*below))*select(exp(-tau*below/enter),1.0,light.y >= 0.0);
+	let over = (1.0-exp(-tau*(1.0-below)))*select(1.0,exp(-tau*(1.0-below)/enter),light.y >= 0.0);
+	return vec4u(pack2x16float(q.xy),pack2x16float(q.zw),pack2x16float(vec2f(sun,shine)),pack2x16float(vec2f(under,over)));
 }
 `, [ ringSpin, ringColumn, ringSun ] );
 
@@ -243,7 +248,7 @@ fn ringDot(at: vec3f, lit: vec4f, tone: vec4f, extra: vec4f, fills: vec2f, light
 	let rim = mix(vec3f(1.0,0.45,0.2),vec3f(1.0),smoothstep(0.0,1.0,extra.x));
 	let solar = sunlight*rim*(extra.x*lit.x*fills.x);
 	let enter = 0.18+0.82*abs(light.y);
-	let ground = sunlight*(enter*extra.x*0.375)*(lit.z*select(0.3,1.0,light.y >= 0.0)+lit.w*select(1.0,0.3,light.y >= 0.0));
+	let ground = sunlight*(enter*extra.x*0.375)*(lit.z+lit.w);
 	let shine = body*sunlight*(lit.y*1.25);
 	let fill = sunlight*rim*(extra.x*fills.y*(0.45+0.55*lit.x));
 	return 3.2*tone.rgb*(solar*0.6*side+ground+shine+fill+vec3f(0.0015));
@@ -307,9 +312,7 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	let solar = sunlight*rim*(extra.x*lit.x*fills.x);
 	// Light from the bright ring all around, and from the planet.
 	let enter = 0.18+0.82*abs(light.y);
-	let under = lit.z*select(0.3,1.0,light.y >= 0.0);
-	let over = lit.w*select(1.0,0.3,light.y >= 0.0);
-	let ground = tone.rgb*sunlight*(enter*extra.x*0.75)*(under*clamp(0.5-0.5*n.y,0.0,1.0)+over*clamp(0.5+0.5*n.y,0.0,1.0));
+	let ground = tone.rgb*sunlight*(enter*extra.x*0.75)*(lit.z*clamp(0.5-0.5*n.y,0.0,1.0)+lit.w*clamp(0.5+0.5*n.y,0.0,1.0));
 	let shine = body*sunlight*(lit.y*2.5*clamp(0.2+0.8*dot(n,planet),0.0,1.0));
 	let fill = sunlight*rim*(extra.x*fills.y*(0.45+0.55*lit.x));
 	// Shade takes a cool cast from the blue ice all round.

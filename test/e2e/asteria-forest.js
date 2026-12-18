@@ -26,7 +26,9 @@ fs.mkdirSync( out, { recursive: true } );
 const WORLDS = {
 	earth: { query: '&here&time=0&planet=2&lat=48.05&lon=8.15', find: 'woods', views: [
 		[ '300m', 300, - 0.2, 2.2 ], [ '1km', 1000, - 0.32, 2.2 ], [ '5km', 5000, - 0.45, 2.2 ],
-		[ '30km', 30000, - 0.6, 2.2 ], [ 'horizon', 120, - 0.015, 2.2 ]
+		[ '30km', 30000, - 0.6, 2.2 ], [ 'horizon', 120, - 0.015, 2.2 ],
+		// Either side of the height where the near woods hand over.
+		[ 'climb-600m', 600, - 0.5, 2.2 ], [ 'climb-700m', 700, - 0.5, 2.2 ]
 	] },
 	dry: { query: '&here&time=0&planet=2&lat=13.51&lon=2.11', find: 'dry', views: [ [ '1km', 1000, - 0.32, 2.2 ], [ '5km', 5000, - 0.45, 2.2 ] ] },
 	pad: { query: '&here&time=0&land=2', centre: true, views: [ [ '1km', 1000, - 0.9, 2.2 ], [ '3km', 3000, - 1.2, 2.2 ] ] }
@@ -187,11 +189,11 @@ try {
 
 				put();
 				await window.go( 30, 0.03 );
-				// Bring the asked-for spot to the middle of the picture.
+				// Bring the asked-for spot into the picture, above the ship.
 				for ( let k = 0; centre && k < 3; k ++ ) {
 
-					const m = g.expedition.frame.camera.matrixWorld.elements;
-					const d = [ - m[ 8 ], - m[ 9 ], - m[ 10 ] ];
+					const m = g.expedition.frame.camera.matrixWorld.elements, a = 0.22;
+					const d = [ 0, 1, 2 ].map( ( i ) => - m[ 8 + i ] * Math.cos( a ) + m[ 4 + i ] * Math.sin( a ) );
 					const t = ( m[ 13 ] - ground( m[ 12 ], m[ 14 ] ) ) / Math.max( 0.05, - d[ 1 ] );
 					px += x - ( m[ 12 ] + d[ 0 ] * t );
 					pz += z - ( m[ 14 ] + d[ 2 ] * t );

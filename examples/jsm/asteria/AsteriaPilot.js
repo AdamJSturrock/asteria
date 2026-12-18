@@ -17,10 +17,9 @@ export const PILOT_BINDINGS = {
 			{ keys: [ 'Arrow keys' ], label: 'Turn and pitch' },
 			{ keys: [ 'Drag' ], label: 'Steer or look around' },
 			{ keys: [ 'Double-click' ], label: 'Lock pointer for mouse look' },
-			{ keys: [ 'Space', 'X' ], label: 'Climb or descend' },
+			{ keys: [ 'Space', 'X', 'Scroll' ], label: 'Climb or descend' },
 			{ keys: [ 'Shift' ], label: 'Boost' },
-			{ keys: [ 'F' ], label: 'Brake' },
-			{ keys: [ 'Scroll' ], label: 'Climb or descend' }
+			{ keys: [ 'F' ], label: 'Brake' }
 		],
 		walk: [
 			{ keys: [ 'W', 'A', 'S', 'D' ], label: 'Walk and strafe' },

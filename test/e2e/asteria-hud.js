@@ -1095,7 +1095,7 @@ describe( 'HUD layout clearance across all required viewports', () => {
 			const readoutBox = boxFromRight( s.vw, readoutRightFromEdge, s.readoutWidth, rulerTop + 40, 21 );
 
 			const altHeight = short ? 120 : narrow ? 152 : compact ? 156 : 210;
-			const altWidth = narrow ? 124 : compact ? 130 : 156;
+			const altWidth = short ? 80 : narrow ? 82 : compact ? 84 : 92;
 			const altCenterY = short ? s.vh * 0.42 : narrow ? s.vh * 0.38 : s.vh * 0.5;
 			const altBox = boxFromRight( s.vw, layout.altRight, altWidth, altCenterY - altHeight * 0.5, altHeight );
 

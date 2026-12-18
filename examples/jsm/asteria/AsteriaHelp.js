@@ -14,7 +14,9 @@ const QUALITY_OPTIONS = [
 const SHORTCUT_GROUPS = {
 	flight: [
 		{ id: 'takeoff', label: 'Lift off when landed' },
-		{ id: 'touchdown', label: 'Land on the surface' },
+		{ id: 'touchdown', label: 'Land on the surface' }
+	],
+	systems: [
 		{ id: 'flight-camera', label: 'Switch cockpit or chase camera' },
 		{ id: 'flight-look', label: 'Toggle free look' },
 		{ id: 'flight-rear', label: 'Look back in space' },
@@ -29,15 +31,14 @@ const SHORTCUT_GROUPS = {
 		{ id: 'flight-help-button', label: 'Open controls and settings' }
 	],
 	walk: [
-		{ id: 'disembark', label: 'Exit ship when landed' },
-		{ id: 'board', label: 'Board ship on foot' },
-		{ id: 'shrink', label: 'Shrink into the ground when landed' }
+		{ id: 'disembark', label: 'Exit ship' },
+		{ id: 'board', label: 'Board ship' },
+		{ id: 'shrink', label: 'Shrink into the ground' }
 	],
 	dive: [
 		{ id: 'submerge', label: 'Dive underwater or surface' }
 	],
 	micro: [
-		{ id: 'shrink', label: 'Shrink into the ground' },
 		{ id: 'micro-down', label: 'Hold to shrink deeper' },
 		{ id: 'micro-up', label: 'Hold to grow back' },
 		{ id: 'micro-full', label: 'Return to full size' }
@@ -56,37 +57,38 @@ const SHORTCUT_GROUPS = {
 
 const SECTION_TITLES = [
 	[ 'flight', 'Flight' ],
+	[ 'systems', 'Camera & systems' ],
+	[ 'galaxy', 'Galaxy view' ],
 	[ 'walk', 'Walking' ],
 	[ 'dive', 'Diving' ],
-	[ 'micro', 'Micro zoom' ],
-	[ 'galaxy', 'Galaxy view' ]
+	[ 'micro', 'Micro zoom' ]
 ];
 
 const STYLES = `
 	#asteria-help {
-		width: min(740px, 94vw);
-		max-height: 88dvh;
+		width: min(1060px, 94vw);
+		max-height: 92dvh;
 		margin: auto;
 		padding: 0;
-		border: 1px solid #a7ceef4d;
-		border-radius: 20px;
-		background: linear-gradient(145deg, #0e1d32f2, #060d1af5);
+		border: 1px solid rgba(220, 236, 255, 0.24);
+		border-radius: 18px;
+		background: rgba(10, 18, 32, 0.84);
 		color: #edf5ff;
-		font: 14px/1.45 system-ui, sans-serif;
+		font: 13px/1.38 system-ui, -apple-system, sans-serif;
 		font-variant-numeric: tabular-nums;
-		box-shadow: 0 22px 80px #000b;
-		backdrop-filter: blur(18px);
+		box-shadow: 0 24px 80px rgba(0, 4, 14, 0.62);
+		backdrop-filter: blur(22px);
 		overflow: auto;
 		overscroll-behavior: contain;
 		scrollbar-width: thin;
 		color-scheme: dark;
 	}
 	#asteria-help::backdrop {
-		background: #0104109e;
-		backdrop-filter: blur(6px);
+		background: rgba(2, 6, 16, 0.56);
+		backdrop-filter: blur(8px);
 	}
 	#asteria-help :focus-visible {
-		outline: 2px solid #b8f5e8;
+		outline: 1.5px solid rgba(184, 245, 232, 0.68);
 		outline-offset: 2px;
 	}
 	#asteria-help .ah-head {
@@ -97,52 +99,52 @@ const STYLES = `
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		padding: 14px 18px 12px 22px;
-		background: #0d1c30f2;
-		border-bottom: 1px solid #a7ceef2e;
-		backdrop-filter: blur(12px);
+		padding: 11px 16px 10px 20px;
+		background: rgba(11, 20, 35, 0.9);
+		border-bottom: 1px solid rgba(220, 236, 255, 0.14);
+		backdrop-filter: blur(16px);
 	}
 	#asteria-help h2 {
 		margin: 0;
-		font: 500 19px/1.25 system-ui, sans-serif;
+		font: 450 17px/1.25 system-ui, -apple-system, sans-serif;
 		letter-spacing: .01em;
 		color: #f4f8ff;
 	}
 	#asteria-help .ah-close {
 		flex: none;
-		width: 44px;
-		height: 44px;
+		width: 32px;
+		height: 32px;
 		padding: 0;
-		border: 1px solid #a7ceef38;
+		border: 1px solid rgba(220, 236, 255, 0.22);
 		border-radius: 50%;
-		background: #0b1628b8;
-		color: #b8f5e8;
-		font: 22px/1 system-ui, sans-serif;
+		background: rgba(255, 255, 255, 0.06);
+		color: rgba(235, 246, 255, 0.9);
+		font: 19px/1 system-ui, sans-serif;
 		cursor: pointer;
 		touch-action: manipulation;
 	}
 	#asteria-help .ah-close:hover {
-		background: #173046;
-		border-color: #9fffed;
+		background: rgba(255, 255, 255, 0.14);
+		border-color: rgba(210, 248, 240, 0.52);
 	}
 	#asteria-help .ah-body {
-		padding: 16px 22px 22px;
+		padding: 10px 20px 12px;
 		display: grid;
-		gap: 18px;
+		gap: 9px;
 	}
 	#asteria-help .ah-settings {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-		gap: 14px 20px;
-		padding: 14px 16px;
-		border: 1px solid #a7ceef2e;
-		border-radius: 16px;
-		background: #09142699;
+		gap: 8px 22px;
+		padding: 9px 15px;
+		border: 1px solid rgba(220, 236, 255, 0.15);
+		border-radius: 13px;
+		background: rgba(255, 255, 255, 0.035);
 	}
 	#asteria-help .ah-field {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: 3px;
 		margin: 0;
 		padding: 0;
 		border: 0;
@@ -153,14 +155,14 @@ const STYLES = `
 		align-items: baseline;
 		justify-content: space-between;
 		gap: 10px;
-		font-size: 13px;
-		color: #dce9fa;
+		font-size: 12.5px;
+		color: rgba(232, 243, 255, 0.9);
 	}
 	#asteria-help .ah-field legend {
 		padding: 0;
-		margin-bottom: 6px;
-		font-size: 13px;
-		color: #dce9fa;
+		margin-bottom: 3px;
+		font-size: 12.5px;
+		color: rgba(232, 243, 255, 0.9);
 	}
 	#asteria-help .ah-volume-value {
 		font: 500 12px ui-monospace, monospace;
@@ -169,7 +171,7 @@ const STYLES = `
 	#asteria-help input[type=range] {
 		display: block;
 		width: 100%;
-		height: 44px;
+		height: 24px;
 		margin: 0;
 		accent-color: #b8f5e8;
 		cursor: pointer;
@@ -177,21 +179,21 @@ const STYLES = `
 	#asteria-help .ah-quality-group {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 4px;
+		gap: 3px;
 		padding: 3px;
-		border: 1px solid #a7ceef36;
-		border-radius: 14px;
-		background: #060f1ec2;
+		border: 1px solid rgba(220, 236, 255, 0.18);
+		border-radius: 10px;
+		background: rgba(5, 11, 22, 0.48);
 	}
 	#asteria-help .ah-quality-option {
 		position: relative;
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		min-height: 44px;
-		border-radius: 10px;
-		font: 500 13px system-ui, sans-serif;
-		color: #cfe0f5;
+		min-height: 28px;
+		border-radius: 7px;
+		font: 480 12px system-ui, sans-serif;
+		color: rgba(215, 230, 248, 0.88);
 		cursor: pointer;
 		user-select: none;
 		touch-action: manipulation;
@@ -204,21 +206,22 @@ const STYLES = `
 		cursor: pointer;
 	}
 	#asteria-help .ah-quality-option:has(input:checked) {
-		background: #b8f5e8;
+		background: rgba(194, 245, 235, 0.9);
 		color: #05171a;
+		font-weight: 550;
 	}
 	#asteria-help .ah-quality-option:has(input:focus-visible) {
-		outline: 2px solid #b8f5e8;
+		outline: 1.5px solid rgba(184, 245, 232, 0.72);
 		outline-offset: 2px;
 	}
 	#asteria-help .ah-quality-option:hover:not(:has(input:checked)) {
-		background: #93aecc26;
+		background: rgba(255, 255, 255, 0.08);
 	}
 	#asteria-help .ah-note {
-		margin: 2px 0 0;
-		font-size: 12px;
-		line-height: 1.4;
-		color: #a6bcd6;
+		margin: 1px 0 0;
+		font-size: 11px;
+		line-height: 1.35;
+		color: rgba(190, 212, 236, 0.78);
 	}
 	#asteria-help .ah-tabs {
 		display: flex;
@@ -226,52 +229,54 @@ const STYLES = `
 		gap: 6px;
 	}
 	#asteria-help .ah-tab {
-		min-height: 44px;
+		min-height: 31px;
 		min-width: 44px;
-		padding: 0 16px;
-		border: 1px solid #a7ceef38;
-		border-radius: 22px;
-		background: #091426b8;
-		color: #d6e4f7;
-		font: 500 13px system-ui, sans-serif;
+		padding: 0 13px;
+		border: 1px solid rgba(220, 236, 255, 0.2);
+		border-radius: 9px;
+		background: rgba(255, 255, 255, 0.05);
+		color: rgba(226, 238, 252, 0.88);
+		font: 460 12px system-ui, sans-serif;
 		cursor: pointer;
 		touch-action: manipulation;
 	}
 	#asteria-help .ah-tab:hover {
-		background: #14263dd4;
-		border-color: #9fffed;
+		background: rgba(255, 255, 255, 0.11);
+		border-color: rgba(210, 248, 240, 0.45);
 	}
 	#asteria-help .ah-tab[aria-selected=true] {
-		background: #b8f5e8;
-		border-color: #b8f5e8;
+		background: rgba(194, 245, 235, 0.9);
+		border-color: rgba(218, 255, 247, 0.92);
 		color: #05171a;
+		font-weight: 540;
 	}
 	#asteria-help .ah-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-		gap: 14px 22px;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 9px 13px;
+		align-items: stretch;
 	}
 	#asteria-help .ah-section {
-		padding: 12px 14px;
-		border: 1px solid #a7ceef26;
-		border-radius: 14px;
-		background: #08122490;
+		padding: 9px 13px;
+		border: 1px solid rgba(220, 236, 255, 0.14);
+		border-radius: 12px;
+		background: rgba(255, 255, 255, 0.032);
 	}
 	#asteria-help h3 {
-		margin: 0 0 8px;
-		font: 600 11px/1.3 ui-monospace, monospace;
-		letter-spacing: .09em;
+		margin: 0 0 4px;
+		font: 600 10px/1.3 ui-monospace, monospace;
+		letter-spacing: .1em;
 		text-transform: uppercase;
-		color: #9de7dc;
+		color: rgba(184, 245, 232, 0.88);
 	}
 	#asteria-help table {
 		width: 100%;
 		border-collapse: collapse;
-		font-size: 13px;
+		font-size: 12px;
 	}
 	#asteria-help th, #asteria-help td {
-		padding: 6px 0;
-		border-top: 1px solid #c3e2f51c;
+		padding: 3.5px 0;
+		border-top: 1px solid rgba(220, 236, 255, 0.085);
 		vertical-align: middle;
 	}
 	#asteria-help tr:first-child :is(th, td) {
@@ -280,8 +285,8 @@ const STYLES = `
 	#asteria-help th {
 		text-align: left;
 		font-weight: 400;
-		color: #dce9fa;
-		padding-right: 10px;
+		color: rgba(232, 242, 255, 0.88);
+		padding-right: 8px;
 	}
 	#asteria-help td {
 		text-align: right;
@@ -289,25 +294,35 @@ const STYLES = `
 	}
 	#asteria-help kbd {
 		display: inline-block;
-		padding: 2px 7px;
-		margin-left: 4px;
-		border: 1px solid #a7ceef44;
-		border-radius: 6px;
-		background: #0c1b33d6;
-		color: #b8f5e8;
-		font: 500 11px/1.35 ui-monospace, monospace;
+		padding: 1.5px 5.5px;
+		margin-left: 3.5px;
+		border: 1px solid rgba(220, 236, 255, 0.24);
+		border-radius: 5px;
+		background: rgba(255, 255, 255, 0.08);
+		color: #edf6ff;
+		font: 500 10px/1.35 ui-monospace, monospace;
 	}
 	#asteria-help kbd:first-child {
 		margin-left: 0;
 	}
 	#asteria-help .ah-footer-note {
 		margin: 0;
-		font-size: 12px;
-		color: #9cb4cf;
+		font-size: 11.5px;
+		color: rgba(184, 206, 230, 0.78);
 	}
-	@media (max-width: 600px) {
-		#asteria-help .ah-head { padding: 12px 14px 10px 16px }
-		#asteria-help .ah-body { padding: 12px 14px 18px }
+	@media (pointer: coarse) {
+		#asteria-help .ah-close { width: 44px; height: 44px }
+		#asteria-help input[type=range] { height: 44px }
+		#asteria-help .ah-quality-option { min-height: 44px }
+		#asteria-help .ah-tab { min-height: 44px }
+	}
+	@media (max-width: 960px) {
+		#asteria-help { width: min(760px, 94vw) }
+		#asteria-help .ah-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+	}
+	@media (max-width: 660px) {
+		#asteria-help .ah-head { padding: 11px 14px 10px 16px }
+		#asteria-help .ah-body { padding: 12px 14px 16px }
 		#asteria-help .ah-grid { grid-template-columns: 1fr }
 	}
 	@media (prefers-reduced-motion: reduce) {

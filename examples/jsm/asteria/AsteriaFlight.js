@@ -699,6 +699,15 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const microDownButton = element( 'micro-down' );
 	const microUpButton = element( 'micro-up' );
 	const microFullButton = element( 'micro-full' );
+	const controlsBar = element( 'flight-controls' );
+	const actionsRow = element( 'flight-actions' );
+	const toolsRow = element( 'flight-tools' );
+	const morePanel = element( 'flight-more-panel' );
+	const moreButton = element( 'flight-more' );
+	const visionButton = element( 'flight-vision' );
+	const cameraButton = element( 'flight-camera' );
+	const weatherButton = element( 'flight-weather' );
+	const orbitExitButton = element( 'orbit' );
 	let micro = null, microPrepared = '', microReady = Promise.resolve();
 	let microS = 0.5, microStartS = 2.6, microYaw = 0, microPitch = - 0.92;
 	let microAutoPitch = true, microChase = 1, microTravel = null, microReturning = false;
@@ -757,6 +766,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	nozzles.onclick = () => {
 
 		nozzleMode = ( nozzleMode + 1 ) % settings.length;
+		syncFlightBar();
 
 	};
 
@@ -779,12 +789,87 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const rearButton = element( 'flight-rear' );
 	let rearView = false;
 	const burn = element( 'cruise' );
+
+	function setMoreOpen( open ) {
+
+		if ( ! morePanel || ! moreButton ) return;
+		morePanel.hidden = ! open;
+		moreButton.setAttribute( 'aria-expanded', String( open ) );
+		moreButton.setAttribute( 'aria-pressed', String( open ) );
+
+	}
+
+	function placeControl( node, inPrimary, anchor ) {
+
+		if ( ! node || ! actionsRow || ! toolsRow ) return;
+		if ( inPrimary ) {
+
+			if ( node.parentNode !== actionsRow ) actionsRow.insertBefore( node, anchor || moreButton );
+
+		} else if ( node.parentNode !== toolsRow ) {
+
+			toolsRow.append( node );
+
+		}
+
+	}
+
+	function syncFlightBar() {
+
+		if ( ! actionsRow || ! toolsRow ) return;
+		const isSpace = cruising;
+		const visionActive = visionButton?.getAttribute( 'aria-pressed' ) === 'true';
+		const lookActive = lookButton?.getAttribute( 'aria-pressed' ) === 'true';
+		const rearActive = rearButton?.getAttribute( 'aria-pressed' ) === 'true';
+
+		placeControl( burn, isSpace || cruise, cameraButton?.parentNode === actionsRow ? cameraButton : orbitExitButton );
+		placeControl( cameraButton, isSpace || mode === 'flight', weatherButton?.parentNode === actionsRow ? weatherButton : orbitExitButton );
+		placeControl( weatherButton, ! isSpace && ( mode === 'flight' || mode === 'landed' ), orbitExitButton );
+		placeControl( nozzles, nozzleMode !== 0, orbitExitButton );
+		placeControl( visionButton, visionActive, orbitExitButton );
+		placeControl( lookButton, lookActive, orbitExitButton );
+		placeControl( rearButton, rearActive, orbitExitButton );
+
+		if ( moreButton ) {
+
+			const hiddenInMode = mode === 'micro' ? new Set( [ 'flight-chart', 'flight-vision', 'flight-route' ] ) :
+				mode === 'ascent' ? new Set( [ 'flight-chart', 'flight-elements', 'flight-route' ] ) : null;
+			const hasMore = Array.from( toolsRow.children ).some( child => ! child.hidden && ! hiddenInMode?.has( child.id ) );
+			moreButton.hidden = ! hasMore;
+			if ( ! hasMore ) setMoreOpen( false );
+
+		}
+
+	}
+
+	if ( moreButton && morePanel ) {
+
+		moreButton.onclick = () => setMoreOpen( morePanel.hidden );
+		document.addEventListener( 'pointerdown', event => {
+
+			if ( ! morePanel.hidden && controlsBar && ! controlsBar.contains( event.target ) ) setMoreOpen( false );
+
+		}, true );
+		for ( const id of [ 'flight-chart', 'flight-elements', 'flight-help-button' ] ) {
+
+			element( id )?.addEventListener( 'click', () => setMoreOpen( false ) );
+
+		}
+
+		element( 'flight-route' )?.addEventListener( 'change', () => setMoreOpen( false ) );
+
+	}
+
+	visionButton?.addEventListener( 'click', () => syncFlightBar() );
+	element( 'gs-infrared' )?.addEventListener( 'change', () => syncFlightBar() );
+
 	function setCruise( enabled ) {
 
 		if ( enabled === cruise ) return;
 		cruise = enabled;
 		burn.textContent = cruise ? 'Stop cruise' : 'Cruise out';
 		burn.setAttribute( 'aria-pressed', cruise );
+		syncFlightBar();
 
 	}
 
@@ -796,6 +881,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		freeLook = enabled;
 		lookButton.setAttribute( 'aria-pressed', enabled && ! rear );
 		lookButton.textContent = enabled && ! rear ? 'Centre view' : 'Free look';
+		syncFlightBar();
 
 	}
 
@@ -985,6 +1071,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 					flight ? 'WASD to fly · Drag to steer · Space/X to climb or dive · Shift to boost · F to brake · T to tilt engines' :
 						parked ? 'Drag to look around · E to walk · Z to shrink · Space to take off' : '';
 		if ( parked ) prepareMicro();
+		setMoreOpen( false );
+		syncFlightBar();
 
 	}
 
@@ -1117,6 +1205,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		nozzleMode = 0;
 		setCruise( false );
 		setLook( false );
+		setMoreOpen( false );
 		boosting = false;
 		hudSampler = null;
 		flightHud.show( false );
@@ -1640,7 +1729,20 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( event.code === 'KeyB' && ! dive.hidden ) dive.click();
 		if ( event.code === 'KeyC' && ! lookButton.hidden ) lookButton.click();
 		if ( event.code === 'Space' && mode !== 'walk' && mode !== 'micro' ) held = true;
-		if ( event.code === 'Escape' && ! document.pointerLockElement ) element( 'orbit' ).click();
+		if ( event.code === 'Escape' && ! document.pointerLockElement ) {
+
+			if ( morePanel && ! morePanel.hidden ) {
+
+				event.preventDefault();
+				event.stopImmediatePropagation();
+				setMoreOpen( false );
+				return;
+
+			}
+
+			element( 'orbit' ).click();
+
+		}
 		if ( event.code === 'KeyV' && ! element( 'flight-camera' ).hidden ) element( 'flight-camera' ).click();
 		if ( event.code === 'KeyL' && mode === 'flight' && world ) touchdown();
 		if ( event.code === 'KeyZ' ) {
@@ -2142,6 +2244,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 			'Drag left to fly · Drag right to look · Tap a destination' : 'WASD to fly · Drag to steer · Space/X to climb or dive · Shift to boost · T to tilt engines';
 		pilot.update( 0, mode );
 		heat = hover = 0;
+		setMoreOpen( false );
+		syncFlightBar();
 
 	}
 
@@ -2153,7 +2257,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	orbitButton.setAttribute( 'aria-keyshortcuts', 'O' );
 	orbitButton.title = 'Enter or release a circular orbit (O)';
 	orbitButton.hidden = true;
-	burn.before( orbitButton );
+	( actionsRow || burn.parentNode ).insertBefore( orbitButton, element( 'submerge' ) || burn );
 	const plane = new THREE.Vector3(), tangent = new THREE.Vector3(), zenith = new THREE.Vector3();
 	const frame = new THREE.Matrix4();
 	const orbitStart = new THREE.Quaternion();
@@ -2390,7 +2494,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		element( 'flight-speed' ).textContent = settled ? ( speed / 1000 ).toFixed( 2 ) + ' km/s' : distanceLabel( speed ) + '/s';
 		element( 'flight-status' ).textContent = circular ? settled ? 'Circular orbit' : 'Entering orbit' : turning ? 'Aligning' : travelling ? 'In transit' : 'Space flight';
 		element( 'flight-world' ).textContent = nav.title;
-		element( 'flight-radius' ).textContent = countdown || ( settled ? 'Orbital period · ' + ( tau / circular.omega / 60 ).toFixed( 1 ) + ' min' : scaleName );
+		element( 'flight-radius' ).textContent = countdown || ( settled ? 'Orbital period ' + ( tau / circular.omega / 60 ).toFixed( 1 ) + ' min' : scaleName );
 		flightHud.update( {
 			mode: 'space',
 			space: true,

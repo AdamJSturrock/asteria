@@ -16,7 +16,7 @@ const MAP_OVERSCAN = 1.8;
 const MAP_SLICE_ROWS = 8;
 const TRAIL_MAX_AGE = 12;
 const THRUST_SEGMENTS = 18;
-const TAPE_STEP_PX = 28;
+const TAPE_STEP_PX = 30;
 const MAP_RADII = [ 600, 1500, 3000, 6000, 12000, 25000, 50000, 100000, 180000 ];
 
 function clamp( value, min, max ) {
@@ -249,12 +249,12 @@ export function rulerClearance( readoutWidth, viewportWidth ) {
 
 	const narrow = viewportWidth <= 720;
 	const anchorToReadoutRight = narrow ? 39 : 49;
-	const baseClear = narrow ? 128 : 152;
+	const minClear = ( narrow ? 38 : 44 ) + 12;
+	const fallbackClear = narrow ? 96 : 112;
 	const width = Math.max( 0, Number( readoutWidth ) || 0 );
-	if ( width <= 0 ) return baseClear;
-	const needed = Math.ceil( anchorToReadoutRight + width + 14 );
-	if ( needed <= baseClear ) return baseClear;
-	return Math.ceil( needed / 16 ) * 16;
+	if ( width <= 0 ) return fallbackClear;
+	const needed = Math.max( minClear, Math.ceil( anchorToReadoutRight + width + 14 ) );
+	return Math.ceil( needed / 8 ) * 8;
 
 }
 
@@ -485,8 +485,7 @@ export function keyHintsForMode( mode, flags = {} ) {
 		push( arrows, 'Look' );
 		push( [ { label: 'Space', codes: [ 'Space' ] } ], 'Jump' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Run' );
-		push( [ { label: 'E', codes: [ 'KeyE' ] } ], 'Board', true );
-		if ( allowNavChart ) push( [ { label: 'N', codes: [ 'KeyN' ] } ], 'Nav chart', true );
+		push( [ { label: 'E', codes: [ 'KeyE' ] } ], 'Board' );
 
 	} else if ( mode === 'landed' ) {
 
@@ -494,17 +493,13 @@ export function keyHintsForMode( mode, flags = {} ) {
 		push( arrows, 'Look' );
 		push( [ { label: 'E', codes: [ 'KeyE' ] } ], 'Walk' );
 		if ( flags.canShrink ) push( [ { label: 'Z', codes: [ 'KeyZ' ] } ], 'Shrink' );
-		if ( flags.canDive ) push( [ { label: 'B', codes: [ 'KeyB' ] } ], 'Dive', true );
-		if ( allowCamera ) push( [ { label: 'V', codes: [ 'KeyV' ] } ], 'Camera', true );
-		if ( allowFreeLook ) push( [ { label: 'C', codes: [ 'KeyC' ] } ], 'Free look', true );
-		if ( allowNavChart ) push( [ { label: 'N', codes: [ 'KeyN' ] } ], 'Nav chart', true );
+		if ( flags.canDive ) push( [ { label: 'B', codes: [ 'KeyB' ] } ], 'Dive' );
 
 	} else if ( mode === 'micro' ) {
 
 		push( [ { label: 'Z', codes: [ 'KeyZ' ] }, { label: 'X', codes: [ 'KeyX' ] } ], 'Shrink / grow' );
 		push( [ { label: 'W', codes: [ 'KeyW' ] }, { label: 'S', codes: [ 'KeyS' ] } ], 'Drift' );
 		push( [ { label: 'A', codes: [ 'KeyA' ] }, { label: 'D', codes: [ 'KeyD' ] } ], 'Strafe' );
-		push( arrows, 'Look', true );
 		push( [ { label: 'G', codes: [ 'KeyG' ] } ], 'Full size' );
 
 	} else if ( mode === 'diving' ) {
@@ -514,10 +509,6 @@ export function keyHintsForMode( mode, flags = {} ) {
 		push( arrows, 'Steer' );
 		push( [ { label: 'Space', codes: [ 'Space' ] }, { label: 'X', codes: [ 'KeyX' ] } ], 'Climb / descend' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Boost' );
-		if ( allowCamera ) push( [ { label: 'V', codes: [ 'KeyV' ] } ], 'Camera', true );
-		if ( allowFreeLook ) push( [ { label: 'C', codes: [ 'KeyC' ] } ], 'Free look', true );
-		if ( flags.canDive !== false ) push( [ { label: 'B', codes: [ 'KeyB' ] } ], 'Surface', true );
-		if ( allowNavChart ) push( [ { label: 'N', codes: [ 'KeyN' ] } ], 'Nav chart', true );
 
 	} else if ( mode === 'space' ) {
 
@@ -526,9 +517,6 @@ export function keyHintsForMode( mode, flags = {} ) {
 		push( arrows, 'Steer' );
 		push( [ { label: 'Space', codes: [ 'Space' ] }, { label: 'X', codes: [ 'KeyX' ] } ], 'Climb / descend' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Boost' );
-		if ( allowCamera ) push( [ { label: 'V', codes: [ 'KeyV' ] } ], 'Camera', true );
-		if ( allowFreeLook ) push( [ { label: 'C', codes: [ 'KeyC' ] } ], 'Free look', true );
-		if ( allowNavChart ) push( [ { label: 'N', codes: [ 'KeyN' ] } ], 'Nav chart', true );
 
 	} else if ( mode === 'entry' || mode === 'approach' || mode === 'landing' || mode === 'ascent' ) {
 
@@ -543,11 +531,6 @@ export function keyHintsForMode( mode, flags = {} ) {
 		push( arrows, 'Steer' );
 		push( [ { label: 'Space', codes: [ 'Space' ] }, { label: 'X', codes: [ 'KeyX' ] } ], 'Climb / descend' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Boost' );
-		if ( allowCamera ) push( [ { label: 'V', codes: [ 'KeyV' ] } ], 'Camera', true );
-		if ( allowFreeLook ) push( [ { label: 'C', codes: [ 'KeyC' ] } ], 'Free look', true );
-		if ( flags.canLand ) push( [ { label: 'L', codes: [ 'KeyL' ] } ], 'Land', true );
-		if ( flags.canDive ) push( [ { label: 'B', codes: [ 'KeyB' ] } ], 'Dive', true );
-		if ( allowNavChart ) push( [ { label: 'N', codes: [ 'KeyN' ] } ], 'Nav chart', true );
 
 	}
 
@@ -601,9 +584,9 @@ const HUD_CSS = `
 	width: 180px;
 	height: 180px;
 	border-radius: 50%;
-	box-shadow: 0 6px 24px rgba( 2, 7, 18, 0.48 ), inset 0 0 0 1px rgba( 210, 232, 250, 0.28 );
-	background: rgba( 8, 16, 30, 0.56 );
-	backdrop-filter: blur( 10px );
+	box-shadow: 0 8px 28px rgba( 2, 7, 18, 0.44 ), inset 0 0 0 1px rgba( 228, 242, 255, 0.36 );
+	background: rgba( 12, 22, 38, 0.46 );
+	backdrop-filter: blur( 12px );
 }
 .fhud-map-canvas {
 	display: block;
@@ -612,16 +595,16 @@ const HUD_CSS = `
 	border-radius: 50%;
 }
 .fhud-map-caption {
-	margin-top: -10px;
+	margin-top: -11px;
 	position: relative;
 	z-index: 2;
 	display: inline-flex;
 	align-items: baseline;
 	gap: 8px;
 	padding: 3px 11px;
-	border-radius: 999px;
-	border: 1px solid rgba( 186, 218, 244, 0.28 );
-	background: rgba( 8, 16, 30, 0.78 );
+	border-radius: 8px;
+	border: 1px solid rgba( 220, 236, 255, 0.28 );
+	background: rgba( 10, 18, 32, 0.78 );
 	backdrop-filter: blur( 12px );
 	font-size: 12px;
 	line-height: 1.3;
@@ -643,65 +626,57 @@ const HUD_CSS = `
 	color: var( --hud-ink, #f1f5fb );
 }
 
-/* Right-edge altitude tape, clear of #scale-ruler and its .sr-readout pill */
+/* Right-edge altitude tape, tucked just left of #scale-ruler and its .sr-readout pill */
 .fhud-alt {
 	position: absolute;
 	top: 50%;
-	right: calc( max( 10px, env( safe-area-inset-right ) ) + var( --fhud-ruler-clear, 152px ) );
+	right: calc( max( 10px, env( safe-area-inset-right ) ) + var( --fhud-ruler-clear, 112px ) );
 	transform: translateY( -50% );
-	display: flex;
-	align-items: center;
-	gap: 0;
+	width: 92px;
+	height: 210px;
 }
 .fhud-alt[hidden] { display: none; }
 .fhud-alt-box {
-	position: relative;
-	padding: 7px 12px 8px;
-	min-width: 82px;
-	text-align: right;
-	border-radius: 10px;
-	border: 1px solid rgba( 186, 218, 244, 0.28 );
-	background: rgba( 8, 16, 30, 0.62 );
-	backdrop-filter: blur( 14px );
-	box-shadow: 0 4px 18px rgba( 2, 7, 18, 0.36 );
-	text-shadow: none;
-}
-.fhud-alt-box::after {
-	content: '';
 	position: absolute;
-	right: -7px;
+	right: 0;
 	top: 50%;
-	width: 7px;
-	height: 1.5px;
 	transform: translateY( -50% );
-	background: var( --hud-accent, #b8f5e8 );
-	box-shadow: 0 0 6px rgba( 184, 245, 232, 0.6 );
+	z-index: 2;
+	padding: 5px 10px 6px 11px;
+	min-width: 78px;
+	text-align: right;
+	border-radius: 6px 2px 2px 6px;
+	border: 1px solid rgba( 226, 240, 255, 0.28 );
+	border-right: 2.5px solid var( --hud-accent, #b8f5e8 );
+	background: rgba( 10, 18, 32, 0.62 );
+	backdrop-filter: blur( 14px );
+	box-shadow: 0 4px 18px rgba( 2, 7, 18, 0.42 ), inset 0 1px 0 rgba( 255, 255, 255, 0.08 );
+	text-shadow: none;
 }
 .fhud-alt-label {
 	display: block;
-	font-size: 10px;
+	font-size: 9px;
 	font-weight: 500;
-	letter-spacing: 0.04em;
-	color: var( --hud-muted, #a2b3cc );
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: rgba( 196, 214, 234, 0.84 );
 	line-height: 1.2;
 }
 .fhud-alt-value {
 	display: block;
-	margin-top: 2px;
+	margin-top: 1px;
 	font-size: 16px;
-	font-weight: 550;
-	color: var( --hud-ink, #f1f5fb );
+	font-weight: 560;
+	color: #f6faff;
 	white-space: nowrap;
 	line-height: 1.15;
 }
 .fhud-alt-tape {
-	position: relative;
-	width: 68px;
-	height: 210px;
+	position: absolute;
+	inset: 0;
 	overflow: hidden;
-	margin-left: 6px;
-	-webkit-mask-image: linear-gradient( to bottom, transparent, #000 22%, #000 78%, transparent );
-	mask-image: linear-gradient( to bottom, transparent, #000 22%, #000 78%, transparent );
+	-webkit-mask-image: linear-gradient( to bottom, transparent, #000 13%, #000 87%, transparent );
+	mask-image: linear-gradient( to bottom, transparent, #000 13%, #000 87%, transparent );
 }
 .fhud-alt-rail {
 	position: absolute;
@@ -709,7 +684,7 @@ const HUD_CSS = `
 	top: 0;
 	bottom: 0;
 	width: 1px;
-	background: rgba( 205, 228, 248, 0.26 );
+	background: rgba( 218, 236, 252, 0.32 );
 }
 .fhud-alt-ticks {
 	position: absolute;
@@ -725,23 +700,25 @@ const HUD_CSS = `
 	gap: 6px;
 	white-space: nowrap;
 	will-change: transform;
+	transition: opacity 0.1s ease;
 }
 .fhud-alt-tick-label {
 	font-family: var( --hud-mono, ui-monospace, monospace );
-	font-size: 10px;
-	color: rgba( 235, 245, 255, 0.82 );
-	text-shadow: 0 1px 4px rgba( 2, 6, 14, 0.9 );
-	transition: opacity 0.12s ease;
+	font-size: 10.5px;
+	font-weight: 450;
+	color: rgba( 242, 248, 255, 0.92 );
+	text-shadow: 0 1px 3px rgba( 1, 5, 14, 0.98 ), 0 0 8px rgba( 1, 5, 14, 0.85 );
 }
 .fhud-alt-tick-mark {
 	display: block;
 	height: 1px;
 	width: 8px;
-	background: rgba( 212, 232, 250, 0.48 );
+	background: rgba( 232, 244, 255, 0.72 );
+	box-shadow: 0 1px 2px rgba( 0, 0, 0, 0.75 );
 }
 .fhud-alt-tick.major .fhud-alt-tick-mark {
 	width: 14px;
-	background: rgba( 238, 248, 255, 0.85 );
+	background: rgba( 248, 252, 255, 0.96 );
 }
 
 /* Bottom-left world, status, speed and thrust block */
@@ -790,12 +767,12 @@ const HUD_CSS = `
 	box-shadow: 0 0 8px rgba( 255, 121, 47, 0.7 );
 }
 .fhud-world-name {
-	font-size: 28px;
+	font-size: 27px;
 	font-weight: 560;
-	letter-spacing: 0.01em;
+	letter-spacing: 0.02em;
 	line-height: 1.1;
-	color: var( --hud-ink, #f1f5fb );
-	text-shadow: 0 2px 12px rgba( 2, 6, 14, 0.78 );
+	color: #f6faff;
+	text-shadow: 0 1px 4px rgba( 2, 6, 14, 0.92 ), 0 2px 14px rgba( 2, 6, 14, 0.72 );
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -805,8 +782,8 @@ const HUD_CSS = `
 	font-size: 12px;
 	font-weight: 400;
 	line-height: 1.35;
-	color: rgba( 226, 238, 252, 0.88 );
-	text-shadow: 0 1px 6px rgba( 2, 6, 14, 0.85 );
+	color: rgba( 234, 242, 252, 0.9 );
+	text-shadow: 0 1px 4px rgba( 2, 6, 14, 0.95 ), 0 0 10px rgba( 2, 6, 14, 0.72 );
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -819,18 +796,18 @@ const HUD_CSS = `
 	gap: 10px;
 }
 .fhud-speed-value {
-	font-size: 23px;
-	font-weight: 550;
+	font-size: 22px;
+	font-weight: 540;
 	line-height: 1.1;
-	color: var( --hud-ink, #f1f5fb );
-	text-shadow: 0 2px 10px rgba( 2, 6, 14, 0.78 );
+	color: #f6faff;
+	text-shadow: 0 1px 4px rgba( 2, 6, 14, 0.92 ), 0 2px 12px rgba( 2, 6, 14, 0.72 );
 	white-space: nowrap;
 }
 .fhud-thrust-label {
 	font-size: 11px;
 	font-weight: 500;
-	color: #9ec8f2;
-	text-shadow: 0 1px 5px rgba( 2, 6, 14, 0.85 );
+	color: #a4d0f8;
+	text-shadow: 0 1px 4px rgba( 2, 6, 14, 0.95 ), 0 0 8px rgba( 2, 6, 14, 0.7 );
 	white-space: nowrap;
 }
 .fhud-thrust-label.boost {
@@ -841,43 +818,41 @@ const HUD_CSS = `
 	display: grid;
 	grid-template-columns: repeat( ${THRUST_SEGMENTS}, 1fr );
 	gap: 2.5px;
-	height: 5px;
+	height: 4px;
 }
 .fhud-thrust-bar[hidden] { display: none; }
 .fhud-thrust-seg {
-	border-radius: 2px;
-	background: rgba( 186, 214, 240, 0.2 );
+	border-radius: 1.5px;
+	background: rgba( 10, 18, 32, 0.44 );
+	box-shadow: inset 0 0 0 1px rgba( 226, 240, 255, 0.28 ), 0 1px 3px rgba( 1, 5, 14, 0.55 );
 	transition: background-color 0.08s ease;
 }
 .fhud-thrust-seg.lit {
-	background: #84baf0;
-	box-shadow: 0 0 6px rgba( 132, 186, 240, 0.35 );
+	background: #84c2ff;
+	box-shadow: 0 0 7px rgba( 132, 194, 255, 0.45 );
 }
 .fhud-thrust-bar.boost .fhud-thrust-seg.lit {
 	background: var( --hud-accent, #b8f5e8 );
-	box-shadow: 0 0 8px rgba( 184, 245, 232, 0.55 );
+	box-shadow: 0 0 8px rgba( 184, 245, 232, 0.6 );
 }
 
-/* Bottom-centre key hints, bounded between bottom-left telemetry and bottom-right controls */
+/* Bottom-centre key hints: quiet, borderless single row aligned with the bottom baseline */
 .fhud-hints {
 	position: absolute;
 	left: var( --fhud-hints-left, 274px );
-	right: var( --fhud-hints-right, calc( min( 680px, 48vw ) + 80px ) );
+	right: var( --fhud-hints-right, calc( min( 560px, 44vw ) + 40px ) );
 	bottom: var( --fhud-hints-bottom, max( 20px, env( safe-area-inset-bottom ) ) );
 	margin-inline: auto;
 	width: fit-content;
-	max-width: var( --fhud-hints-max-width, min( 680px, calc( 100vw - 274px - min( 680px, 48vw ) - 80px ) ) );
+	max-width: var( --fhud-hints-max-width, min( 680px, calc( 100vw - 274px - min( 560px, 44vw ) - 40px ) ) );
+	min-height: 38px;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: center;
-	gap: 5px 11px;
-	padding: 6px 12px;
-	border-radius: 12px;
-	border: 1px solid rgba( 186, 218, 244, 0.16 );
-	background: rgba( 8, 16, 30, 0.44 );
-	backdrop-filter: blur( 12px );
-	text-shadow: none;
+	gap: 6px 14px;
+	padding: 2px 4px;
+	text-shadow: 0 1px 4px rgba( 2, 6, 14, 0.94 ), 0 0 10px rgba( 2, 6, 14, 0.72 );
 }
 .fhud-hints[hidden] { display: none !important; }
 .fhud-hint-group {
@@ -893,14 +868,16 @@ const HUD_CSS = `
 	min-width: 20px;
 	height: 20px;
 	padding: 0 5px;
-	border-radius: 5px;
-	border: 1px solid rgba( 206, 228, 248, 0.34 );
-	background: rgba( 12, 22, 38, 0.72 );
-	color: var( --hud-ink, #f1f5fb );
+	border-radius: 4px;
+	border: 1px solid rgba( 226, 240, 255, 0.36 );
+	background: rgba( 10, 18, 32, 0.54 );
+	backdrop-filter: blur( 8px );
+	color: #f6faff;
 	font-family: var( --hud-mono, ui-monospace, monospace );
 	font-size: 10px;
 	font-weight: 500;
 	line-height: 1;
+	text-shadow: none;
 	transition: background-color 0.08s ease, border-color 0.08s ease, color 0.08s ease;
 }
 .fhud-kbd.active {
@@ -910,9 +887,10 @@ const HUD_CSS = `
 	box-shadow: 0 0 10px rgba( 184, 245, 232, 0.55 );
 }
 .fhud-hint-label {
-	margin-left: 3px;
-	font-size: 11px;
-	color: rgba( 224, 236, 250, 0.86 );
+	margin-left: 4px;
+	font-size: 11.5px;
+	font-weight: 400;
+	color: rgba( 236, 244, 255, 0.92 );
 }
 
 /* Outpost waypoint marker */
@@ -1005,13 +983,13 @@ const HUD_CSS = `
 		width: 132px;
 		height: 132px;
 	}
-	.fhud-alt-tape {
+	.fhud-alt {
+		width: 84px;
 		height: 156px;
-		width: 56px;
 	}
 	.fhud-alt-box {
 		min-width: 68px;
-		padding: 5px 9px 6px;
+		padding: 4px 8px 5px 9px;
 	}
 	.fhud-alt-value {
 		font-size: 14px;
@@ -1030,15 +1008,13 @@ const HUD_CSS = `
 @media ( max-width: 720px ) {
 	.fhud-alt {
 		top: 38%;
-		right: calc( max( 6px, env( safe-area-inset-right ) ) + var( --fhud-ruler-clear, 128px ) );
-	}
-	.fhud-alt-tape {
+		right: calc( max( 6px, env( safe-area-inset-right ) ) + var( --fhud-ruler-clear, 96px ) );
+		width: 82px;
 		height: 152px;
-		width: 52px;
 	}
 	.fhud-alt-box {
 		min-width: 66px;
-		padding: 5px 8px 6px;
+		padding: 4px 8px 5px;
 	}
 }
 @media ( max-height: 480px ) {
@@ -1049,12 +1025,25 @@ const HUD_CSS = `
 		width: 100px;
 		height: 100px;
 	}
+	.fhud-map-caption {
+		margin-top: -7px;
+		padding: 2px 9px;
+		font-size: 11px;
+	}
 	.fhud-alt {
 		top: 42%;
-	}
-	.fhud-alt-tape {
+		width: 80px;
 		height: 120px;
-		width: 52px;
+	}
+	.fhud-alt-box {
+		min-width: 66px;
+		padding: 4px 8px 4px 9px;
+	}
+	.fhud-alt-label {
+		font-size: 8.5px;
+	}
+	.fhud-alt-value {
+		font-size: 13.5px;
 	}
 	.fhud-status-block {
 		--fhud-status-base: max( 12px, env( safe-area-inset-bottom ) );
@@ -1778,12 +1767,12 @@ export function createFlightHud( { root, pilot } ) {
 
 			}
 
-			// Soften labels directly alongside the readout box so numbers stay clear.
-			const opacity = showLabel && Math.abs( yPx ) < 16 ? '0.28' : '1';
+			// Hide ticks directly behind the centred readout box so marks never peek through.
+			const opacity = Math.abs( yPx ) < 22 ? '0' : '1';
 			if ( opacity !== slot.opacity ) {
 
 				slot.opacity = opacity;
-				slot.label.style.opacity = opacity;
+				slot.row.style.opacity = opacity;
 
 			}
 
@@ -2049,13 +2038,13 @@ export function createFlightHud( { root, pilot } ) {
 		const deltaMu = horiz * mapRadius / planetRadius;
 
 		// Smooth night shade from day (mu >= 0.08) through twilight (0) to night (-0.08).
-		const nightAlpha = mu => 0.54 * ( 1 - smoothstep( mu, - 0.09, 0.08 ) );
+		const nightAlpha = mu => 0.42 * ( 1 - smoothstep( mu, - 0.09, 0.08 ) );
 
 		// Skip gradient work altogether in full daylight or uniform deep night.
 		if ( sunUp - deltaMu >= 0.22 ) return;
 		if ( sunUp + deltaMu <= - 0.22 ) {
 
-			ctx.fillStyle = 'rgba( 4, 10, 24, 0.54 )';
+			ctx.fillStyle = 'rgba( 4, 10, 24, 0.42 )';
 			ctx.fillRect( - r, - r, 2 * r, 2 * r );
 			return;
 
@@ -2158,11 +2147,17 @@ export function createFlightHud( { root, pilot } ) {
 		octx.fillStyle = vignette;
 		octx.fillRect( - r, - r, 2 * r, 2 * r );
 
-		// Subtle range ring at half radius.
+		// Subtle range ring at half radius and crisp outer glass bezel ring.
 		octx.strokeStyle = 'rgba( 226, 242, 255, 0.18 )';
 		octx.lineWidth = 1;
 		octx.beginPath();
 		octx.arc( 0, 0, r * 0.5, 0, TAU );
+		octx.stroke();
+
+		octx.strokeStyle = 'rgba( 226, 242, 255, 0.34 )';
+		octx.lineWidth = 1;
+		octx.beginPath();
+		octx.arc( 0, 0, r - 0.5, 0, TAU );
 		octx.stroke();
 
 		// Compass perimeter ticks batched into two paths (minor/major and cardinal).
@@ -2212,10 +2207,10 @@ export function createFlightHud( { root, pilot } ) {
 		octx.strokeText( 'N', 0, - r + 15 );
 		octx.fillText( 'N', 0, - r + 15 );
 
-		octx.font = '500 11px ui-monospace, monospace';
-		octx.fillStyle = 'rgba( 236, 246, 255, 0.9 )';
-		octx.strokeText( scaleText, 0, r - 18 );
-		octx.fillText( scaleText, 0, r - 18 );
+		octx.font = '500 10.5px ui-monospace, monospace';
+		octx.fillStyle = 'rgba( 236, 246, 255, 0.92 )';
+		octx.strokeText( scaleText, 0, r - 20 );
+		octx.fillText( scaleText, 0, r - 20 );
 
 		octx.restore();
 

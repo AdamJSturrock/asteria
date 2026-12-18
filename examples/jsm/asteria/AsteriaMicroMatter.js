@@ -198,52 +198,185 @@ function thermalOffset( phase, time, amp ) {
 
 }
 
-// Turn shells( Z ) into radial and angular subshell weights for the volumetric
-// orbital raymarcher. Never rings: spherical s, dumbbell p lobes, clover d,
-// separated by true radial nodes so concentric shells read clearly inside.
+// Effective principal quantum numbers and Bohr radius (in ångström) for
+// Slater's shielding rules: r_shell ≈ (n*)^2 * a0 / Z_eff.
+const BOHR_ANGSTROM = 0.529177;
+const SLATER_N_STAR = [ 1.0, 2.0, 3.0, 3.7, 4.0, 4.2, 4.3 ];
+const MAX_ATOM_SHELLS = 5;
+
+// Compute real occupied shell radii and angular characters from shells( Z )
+// using Slater's shielding rules, anchored to atomRadius( Z ) on the outermost
+// shell so the ruler and molecule handover stay true to scale. Every element
+// up to Zn fits in five Slater groups (1s, 2sp, 3sp, 3d, 4sp); heavier atoms
+// merge their closest inner shells in log-radius so the widest radial nodes
+// and the valence shell stay intact.
 function describeOrbitals( Z ) {
 
-	const counts = shells( Z ) || [ 2, 6 ];
-	const nShells = Math.max( 1, counts.length );
-	const outer = counts[ nShells - 1 ] || 1;
-	const outerPCount = Math.min( Math.max( 0, outer - 2 ), 6 );
+	const z = THREE.MathUtils.clamp( Math.round( Z || 8 ), 1, 118 );
+	const counts = shells( z ) || [ 2, 6 ];
+	const pm = atomRadius( z ) || 70;
+	const rAtom = THREE.MathUtils.clamp( pm / 100, 0.25, 2.7 );
 
-	// Inspect the inner subshell right beneath the valence shell (2p for Mg/Si,
-	// 3d for transition metals like Fe, 3p for Ca).
-	let midPCount = 0;
-	let midDCount = 0;
-	if ( nShells >= 3 ) {
+	// Split principal shells into Slater shielding groups: (ns, np), (nd), (nf).
+	const groups = [];
+	for ( let i = 0; i < counts.length; i ++ ) {
 
-		const pen = counts[ nShells - 2 ] || 0;
-		midPCount = Math.min( Math.max( 0, pen - 2 ), 6 );
-		midDCount = Math.min( Math.max( 0, pen - 8 ), 10 );
+		const c = counts[ i ] || 0;
+		if ( c <= 0 ) continue;
+		const n = i + 1;
+		const sp = Math.min( c, 8 );
+		if ( sp > 0 ) {
+
+			groups.push( {
+				n,
+				kind: 'sp',
+				count: sp,
+				pCount: Math.max( 0, sp - 2 ),
+				dCount: 0,
+				r: 0
+			} );
+
+		}
+
+		const d = Math.min( Math.max( 0, c - 8 ), 10 );
+		if ( d > 0 ) {
+
+			groups.push( { n, kind: 'd', count: d, pCount: 0, dCount: d, r: 0 } );
+
+		}
+
+		const f = Math.max( 0, c - 18 );
+		if ( f > 0 ) {
+
+			groups.push( { n, kind: 'f', count: f, pCount: 0, dCount: 0, r: 0 } );
+
+		}
 
 	}
 
-	// The cloud keeps the atom's real size (empirical radius, in ångström), so
-	// the ruler stays true and the molecule's ball grows into its cloud instead
-	// of shrinking away. The whole atom shows as the molecule hands over; deeper
-	// in, behindFade drops the shells the camera has passed, leaving the inner
-	// shells and the core ahead.
-	const pm = atomRadius( Z ) || 70;
-	const rAtom = THREE.MathUtils.clamp( pm / 100, 0.25, 2.7 );
+	if ( groups.length === 0 ) {
 
-	// Outer shell is spherical s for alkali / alkaline earth / transition metals
-	// (Mg 3s2, Fe 4s2), or sculpted p lobes when valence p electrons are present.
-	const outerP = outerPCount > 0 ? 0.45 + 0.55 * ( outerPCount / 6 ) : 0;
-	const midD = midDCount > 0 ? 0.55 + 0.45 * ( midDCount / 10 ) : 0;
-	const midP = midD > 0 ? 0.18 : ( midPCount > 0 ? 0.50 + 0.50 * ( midPCount / 6 ) : 0 );
+		groups.push( { n: 1, kind: 'sp', count: 1, pCount: 0, dCount: 0, r: 0 } );
 
-	// Partially filled p subshells favour one primary bonded dumbbell axis; filled
-	// 2p6 still keeps mild coordination polarization and strong octahedral lobes.
-	const activeP = outerPCount > 0 ? outerPCount : midPCount;
-	const pAsym = activeP === 1 ? 0.90 : activeP === 2 ? 0.65 : activeP <= 5 ? 0.45 : 0.22;
+	}
 
-	const wOuter = nShells >= 2 ? 1.0 : 0.0;
-	const wMid = nShells >= 3 ? 1.0 : 0.0;
-	const wCore = 1.0;
+	// Slater's rules: compute shielding sigma, Z_eff and radius (n*)^2 a0 / Z_eff.
+	for ( let gi = 0; gi < groups.length; gi ++ ) {
 
-	return { rAtom, wOuter, wMid, wCore, nShells, outerP, midP, midD, pAsym };
+		const g = groups[ gi ];
+		let sigma = ( g.count - 1 ) * ( g.n === 1 ? 0.30 : 0.35 );
+
+		if ( g.kind === 'sp' ) {
+
+			for ( let oj = 0; oj < groups.length; oj ++ ) {
+
+				if ( oj === gi ) continue;
+				const other = groups[ oj ];
+				if ( other.n === g.n - 1 ) sigma += other.count * 0.85;
+				else if ( other.n <= g.n - 2 ) sigma += other.count;
+
+			}
+
+		} else {
+
+			// d and f electrons are shielded 1.00 by every group to their left.
+			for ( let oj = 0; oj < gi; oj ++ ) sigma += groups[ oj ].count;
+
+		}
+
+		const zEff = Math.max( 0.5, z - sigma );
+		const nStar = SLATER_N_STAR[ g.n - 1 ] ?? 4.3;
+		g.r = ( nStar * nStar * BOHR_ANGSTROM ) / zEff;
+
+	}
+
+	groups.sort( ( a, b ) => a.r - b.r );
+
+	// Merge closest inner pairs in log-radius for heavy atoms with > 5 groups,
+	// leaving the outermost valence shell untouched.
+	while ( groups.length > MAX_ATOM_SHELLS ) {
+
+		let best = 0;
+		let bestGap = Infinity;
+		for ( let i = 0; i < groups.length - 2; i ++ ) {
+
+			const gap = Math.log( Math.max( groups[ i + 1 ].r, 1e-4 ) / Math.max( groups[ i ].r, 1e-4 ) );
+			if ( gap < bestGap ) {
+
+				bestGap = gap;
+				best = i;
+
+			}
+
+		}
+
+		const a = groups[ best ];
+		const b = groups[ best + 1 ];
+		const total = a.count + b.count;
+		groups.splice( best, 2, {
+			n: b.n,
+			kind: b.kind,
+			count: total,
+			pCount: Math.min( 6, a.pCount + b.pCount ),
+			dCount: Math.min( 10, a.dCount + b.dCount ),
+			r: Math.exp( ( a.count * Math.log( Math.max( a.r, 1e-4 ) ) + b.count * Math.log( Math.max( b.r, 1e-4 ) ) ) / total )
+		} );
+
+	}
+
+	const nShells = groups.length;
+	// Pin the outermost shell's peak at 0.94 * rAtom so its visible outer glow
+	// lands on the empirical radius (atomRadius / 100 Å), while keeping 1s at
+	// its exact Slater radius and relaxing intermediate shells smoothly in log
+	// space so core sizes stay physically honest.
+	const rOuterTarget = rAtom * 0.94;
+	const scaleRatio = rOuterTarget / Math.max( groups[ nShells - 1 ].r, 1e-4 );
+	const shellData = [];
+
+	for ( let i = 0; i < MAX_ATOM_SHELLS; i ++ ) {
+
+		if ( i >= nShells ) {
+
+			shellData.push( { r: 0, weight: 0, pAmt: 0, dAmt: 0 } );
+			continue;
+
+		}
+
+		const g = groups[ i ];
+		const frac = nShells > 1 ? i / ( nShells - 1 ) : 1;
+		const r = g.r * Math.pow( scaleRatio, frac );
+		const isOuter = i === nShells - 1;
+
+		// Brighten steadily from the valence shell inward toward 1s.
+		const depthFrac = nShells > 1 ? frac : 0.35;
+		const weight = 0.25 + ( 1 - depthFrac ) * 0.21;
+
+		let pAmt = 0;
+		let dAmt = 0;
+		if ( g.dCount > 0 ) {
+
+			dAmt = 0.65 + 0.35 * ( g.dCount / 10 );
+
+		} else if ( g.pCount > 0 ) {
+
+			// Open valence p shells show strong bonded dumbbells; closed inner
+			// s2p6 shells keep octahedral 3D lobe sculpting over a complete band.
+			pAmt = isOuter && g.pCount < 6 ? 0.88 : 0.68;
+
+		}
+
+		shellData.push( { r, weight, pAmt, dAmt } );
+
+	}
+
+	// Partially filled valence p subshells favour one primary bond axis; filled
+	// shells keep balanced octahedral lobes.
+	const outerPCount = groups[ nShells - 1 ].pCount || 0;
+	const pAsym = outerPCount === 1 ? 0.90 :
+		outerPCount === 2 ? 0.65 :
+			outerPCount > 0 && outerPCount <= 5 ? 0.45 : 0.18;
+
+	return { rAtom, nShells, pAsym, shells: shellData };
 
 }
 
@@ -252,17 +385,22 @@ function describeOrbitals( Z ) {
 // ---------------------------------------------------------------------------
 
 // Analytical 3D quantum probability density |psi(r, theta, phi)|^2 for one atom.
-// Renders distinct concentric radial shells separated by dark radial nodes
-// (e.g. magnesium's 3s outer shell over its 2p lobes and bright 1s core), plus
-// a delicate central nuclear speck on a dark background.
+// Integrates up to five occupied shells at their real Slater radii using exact
+// ray-annulus crossings so even a thin 1s core is never smeared or missed.
+// Shells ahead read as glowing spherical bands (s), dumbbell lobes (p) or
+// four-leaf clovers (d) separated by dark radial nodes; shells the camera has
+// passed clear out of the centre into a soft peripheral framing glow.
 const atomVolume = wgslFn( `
 fn atomVolume(
 	hit: vec3f,
 	eye: vec3f,
 	center: vec3f,
 	params: vec4f,
-	shellA: vec4f,
-	shellB: vec4f,
+	s0: vec4f,
+	s1: vec4f,
+	s2: vec4f,
+	s3: vec4f,
+	s4: vec4f,
 	axis: vec3f,
 	baseCol: vec3f,
 	nucCol: vec3f,
@@ -270,8 +408,7 @@ fn atomVolume(
 	viewState: vec4f
 ) -> vec3f {
 
-	let boundR = params.x;
-	let atomR = max( params.y, 0.05 );
+	let boundR = max( viewState.w, params.x );
 	let tClock = params.z;
 	let weight = params.w;
 	if ( weight <= 0.0005 ) { return vec3f( 0.0 ); }
@@ -282,17 +419,20 @@ fn atomVolume(
 	let distToBack = length( dVec );
 	let rd = dVec / max( distToBack, 1e-6 );
 
-	// Inside the cloud, shells beyond the camera are faded out (behindFade),
-	// so march only the ball the camera can still see. At the atom's real
-	// size that keeps the inner shells finely sampled instead of smeared.
-	let marchR = min( boundR, max( length( ro ) * 1.3, atomR * 0.12 ) );
+	let dEye = length( ro );
 	let b = dot( ro, rd );
-	let c = dot( ro, ro ) - marchR * marchR;
-	let disc = max( 0.0, b * b - c );
-	let sq = sqrt( disc );
-	let tNear = max( 0.0, - b - sq );
-	let tFar = min( distToBack, - b + sq );
-	if ( tFar <= tNear ) { return vec3f( 0.0 ); }
+	let r0sq = dot( ro, ro );
+	let tClose = - b;
+	let rMinSq = max( 0.0, r0sq - b * b );
+
+	// Ray angle from the atom centre (0 dead-ahead, ~0.54 at top/bottom, ~0.75
+	// at the sides) clears the centre of passed shells while letting them glow
+	// softly around the outer edge of the frame.
+	let toCenter = - ro / max( dEye, 1e-6 );
+	let cosView = clamp( dot( rd, toCenter ), - 1.0, 1.0 );
+	let sinView = sqrt( max( 0.0, 1.0 - cosView * cosView ) );
+	let edgeRamp = smoothstep( 0.26, 0.68, sinView );
+	let edgeFrame = edgeRamp * edgeRamp;
 
 	// Align orbital frame with the nearest bond, tilted slightly off-axis so
 	// orthogonal p and clover d lobes open cleanly toward the camera in 3D.
@@ -305,21 +445,14 @@ fn atomVolume(
 	let e1 = normalize( cross( refVec, e3 ) );
 	let e2 = cross( e3, e1 );
 
-	let wOuter = shellA.x;
-	let wMid = shellA.y;
-	let wCore = shellA.z;
-	let nShells = max( shellA.w, 1.0 );
-
-	let outerP = shellB.x;
-	let midP = shellB.y;
-	let midD = shellB.z;
-	let pAsym = shellB.w;
-
 	let grey = colourState.x;
 	let labels = colourState.y;
 	let bulkLuma = colourState.z;
 	let speckVis = colourState.w;
 	let invScale = max( viewState.x, 1e-6 );
+	let pAsym = viewState.y;
+	let nShells = max( viewState.z, 1.0 );
+	let lastIdx: i32 = i32( nShells + 0.5 ) - 1i;
 
 	// Desaturate raw CPK colours into a soft, luminous orbital palette that
 	// never clips into flat highlighter paint.
@@ -331,92 +464,192 @@ fn atomVolume(
 	let midTint = mix( softTint, vec3f( 0.86, 0.96, 0.96 ), 0.26 );
 	let coreTint = mix( softTint, vec3f( 0.95, 0.98, 1.0 ), 0.56 );
 
-	let dEye = length( ro );
-	let steps = 40;
-	let span = tFar - tNear;
-	let dt = span / f32( steps );
-	let jitter = fract( sin( dot( rd, vec3f( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 );
-
+	var shellTable: array<vec4f, 5> = array<vec4f, 5>( s0, s1, s2, s3, s4 );
 	var acc = vec3f( 0.0 );
-	for ( var i: i32 = 0; i < 40; i = i + 1 ) {
 
-		let t = tNear + ( f32( i ) + jitter ) * dt;
-		let q = ro + rd * t;
-		let r = length( q );
-		let invR = 1.0 / max( r, 1e-5 );
-		let dir = q * invR;
-		let ux = dot( dir, e1 );
-		let uy = dot( dir, e2 );
-		let uz = dot( dir, e3 );
-		let ux2 = ux * ux;
-		let uy2 = uy * uy;
-		let uz2 = uz * uz;
+	for ( var k: i32 = 0i; k < 5i; k = k + 1i ) {
 
-		// Polynomial p-lobe and d-clover angular densities (zero pow() floor).
-		let ax = ux2 * ux2 * ( 0.45 + 0.55 * ux2 );
-		let ay = uy2 * uy2 * ( 0.45 + 0.55 * uy2 );
-		let az = uz2 * uz2 * ( 0.45 + 0.55 * uz2 );
-		let pLobes = az * ( 1.0 + 0.65 * pAsym )
-			+ ax * ( 1.0 - 0.22 * pAsym )
-			+ ay * ( 1.0 - 0.32 * pAsym );
+		let sh = shellTable[ k ];
+		let R = sh.x;
+		if ( R <= 0.0001 ) { continue; }
 
-		let cloverBase = 4.0 * ( ux2 * uy2 + uy2 * uz2 + uz2 * ux2 );
-		let dz2Term = 3.0 * uz2 - 1.0;
-		let dLobes = cloverBase * cloverBase * 0.95 + dz2Term * dz2Term * 0.22;
+		// Skip shells far behind the camera so only shells in view or framing
+		// the viewport edges spend ray samples.
+		let ratio = R / max( dEye, 1e-6 );
+		let isCore = k == 0i;
+		let maxRatio = select( 3.1, 4.6, isCore );
+		if ( ratio > maxRatio ) { continue; }
 
-		let rn = r / atomR;
-		let edge = 1.0 - smoothstep( boundR * 0.72, boundR, r );
-
-		// When zooming deep inside the atom (below s = -10.5), gently fade shells
-		// left behind the camera so outer layers never flatten the interior view.
-		let behindFade = exp( - max( 0.0, r - dEye * 1.06 ) / max( dEye * 0.52, 0.015 ) );
-		let nearCam = smoothstep( 0.0, max( dEye * 0.14, 0.005 ), t );
-		let vis = edge * behindFade * nearCam;
-
-		// Subtle tangential limb emphasis lets concentric radial nodes read as
-		// clear darker gaps between glowing probability shells.
-		let cosInc = abs( dot( dir, rd ) );
-		let limb = 1.0 - 0.58 * cosInc * cosInc;
-		let limbOuter = 1.0 - 0.72 * cosInc * cosInc;
-
-		// Gentle living quantum phase shimmer.
-		let shimmer = 0.92 + 0.08 * sin( rn * 10.0 - tClock * 1.15 + ux * 3.2 + uy * 2.5 );
-
-		// 1. Outer valence shell (3s for Mg, 2s/2p for C/N/O, 4s for Fe).
-		let rOuter = select( 0.90, 0.80, nShells < 2.5 );
-		let uOut = ( rn - rOuter ) / 0.078;
-		let uTail = ( rn - ( rOuter + 0.11 ) ) / 0.21;
-		let gOuter = exp( - uOut * uOut ) + 0.10 * exp( - uTail * uTail );
-		let outerAng = mix( 0.88 + 0.12 * cos( uz * 3.14159265 ), 0.16 + 1.35 * pLobes, outerP );
-		let dOuter = gOuter * outerAng * limbOuter * wOuter * 0.48;
-
-		// 2. Inner subshell (Mg 2p lobes, Fe 3d clover) separated by radial nodes.
-		let uMid = ( rn - 0.50 ) / 0.076;
-		let gMid = exp( - uMid * uMid );
-		let midAng = 0.08 + pLobes * midP * 1.55 + dLobes * midD * 1.65;
-		let dMid = gMid * midAng * ( 0.45 + 0.55 * limb ) * wMid * 1.05;
-
-		// 3. Bright inner 1s core brightening toward the nucleus.
+		let isOuter = k == lastIdx;
 		let isSingle = nShells < 1.5;
-		let uCore = ( rn - 0.175 ) / 0.052;
-		let gCoreMulti = exp( - uCore * uCore ) * 1.95 + exp( - ( rn / 0.085 ) * ( rn / 0.085 ) ) * 0.85;
-		let gCoreSingle = exp( - rn * 2.5 ) * 1.65;
-		let dCore = select( gCoreMulti, gCoreSingle, isSingle ) * wCore;
 
-		let sampleCol = ( outerTint * dOuter + midTint * dMid + coreTint * dCore ) * shimmer * vis;
-		acc = acc + sampleCol * ( dt / atomR ) * 0.56;
+		// Shell half-width relative to R: thin enough to leave true dark radial
+		// nodes between shells, slightly fuller on the innermost 1s core.
+		let sigmaFrac = select(
+			select( 0.145, 0.125, isOuter ),
+			select( 0.21, 0.26, isSingle ),
+			isCore
+		);
+		let w = R * sigmaFrac;
+		let tailMult = select( 2.6, 3.0, isOuter );
+		let rOut = min( boundR, R + w * tailMult );
+		if ( rMinSq >= rOut * rOut ) { continue; }
+
+		let rIn = max( 0.0, R - w * 2.6 );
+		let halfOut = sqrt( max( 0.0, rOut * rOut - rMinSq ) );
+		let tOut0 = max( 0.0, tClose - halfOut );
+		let tOut1 = min( distToBack, tClose + halfOut );
+		if ( tOut1 <= tOut0 ) { continue; }
+
+		// Intersect the ray strictly with the shell annulus [rIn, rOut]: one
+		// grazing chord near the limb, or exact front and back shell crossings.
+		let hasHole = rIn > 0.0 && rMinSq < rIn * rIn;
+		let halfIn = select( 0.0, sqrt( max( 0.0, rIn * rIn - rMinSq ) ), hasHole );
+		let fA = tOut0;
+		let fB = select( tOut1, clamp( tClose - halfIn, tOut0, tOut1 ), hasHole );
+		let bA = select( tOut1, clamp( tClose + halfIn, tOut0, tOut1 ), hasHole );
+		let bB = tOut1;
+		let fSpan = max( 0.0, fB - fA );
+		let bSpan = max( 0.0, bB - bA );
+
+		let hasF = fSpan > 1e-6;
+		let hasB = bSpan > 1e-6;
+		let nF: i32 = select( 0i, select( 6i, 14i, ! hasB ), hasF );
+		let nB: i32 = select( 0i, select( 6i, 8i, ! hasF ), hasB );
+		let nTot: i32 = nF + nB;
+		if ( nTot <= 0i ) { continue; }
+
+		let shellW = sh.y;
+		let pAmt = sh.z;
+		let dAmt = sh.w;
+		let asym = select( 0.18, pAsym, isOuter );
+		let angMix = max( pAmt, dAmt );
+
+		// Shift hue smoothly from cool-white 1s core through midTint to outerTint.
+		let shellFrac = select( 0.35, f32( k ) / max( nShells - 1.0, 1.0 ), nShells > 1.5 );
+		let shellTint = select(
+			mix( coreTint, midTint, shellFrac * 2.0 ),
+			mix( midTint, outerTint, ( shellFrac - 0.5 ) * 2.0 ),
+			shellFrac > 0.5
+		);
+
+		// Once the camera reaches or passes a shell, clear its centre completely
+		// and let it fade out softly as a peripheral glow.
+		let passed = smoothstep( 0.68, 1.06, ratio );
+		let fadeScale = select( 1.05, 1.75, isCore );
+		let pd = max( 0.0, ratio - 0.92 ) / fadeScale;
+		let behindFade = exp( - pd * sqrt( pd ) );
+		let nearCut = max( dEye * 0.20, 0.002 );
+
+		let dtF = fSpan / f32( max( nF, 1i ) );
+		let dtB = bSpan / f32( max( nB, 1i ) );
+
+		var shellAcc = 0.0;
+		for ( var j: i32 = 0i; j < nTot; j = j + 1i ) {
+
+			let inBack = j >= nF;
+			let stepDt = select( dtF, dtB, inBack );
+			let t = select(
+				fA + ( f32( j ) + 0.5 ) * dtF,
+				bA + ( f32( j - nF ) + 0.5 ) * dtB,
+				inBack
+			);
+
+			let q = ro + rd * t;
+			let r = length( q );
+			let dir = q / max( r, 1e-6 );
+			let ux = dot( dir, e1 );
+			let uy = dot( dir, e2 );
+			let uz = dot( dir, e3 );
+			let ux2 = ux * ux;
+			let uy2 = uy * uy;
+			let uz2 = uz * uz;
+
+			let u = ( r - R ) / w;
+			var g = exp( - u * u );
+			if ( isOuter ) {
+
+				let uTail = ( r - ( R + w * 0.95 ) ) / ( w * 2.1 );
+				g = g + 0.12 * exp( - uTail * uTail );
+
+			}
+
+			// Polynomial angular densities: spherical s, orthogonal dumbbell p
+			// lobes, or four-leaf clover d orbitals (sum of squared clovers).
+			var ang = 1.0;
+			if ( pAmt > 0.001 ) {
+
+				let ax = ux2 * ux2 * ( 0.45 + 0.55 * ux2 );
+				let ay = uy2 * uy2 * ( 0.45 + 0.55 * uy2 );
+				let az = uz2 * uz2 * ( 0.45 + 0.55 * uz2 );
+				let pLobes = az * ( 1.0 + 0.72 * asym )
+					+ ax * ( 1.0 - 0.22 * asym )
+					+ ay * ( 1.0 - 0.32 * asym );
+				ang = mix( 1.0, 0.22 + 1.25 * pLobes, pAmt );
+
+			} else if ( dAmt > 0.001 ) {
+
+				let cXY = 4.0 * ux2 * uy2;
+				let cYZ = 4.0 * uy2 * uz2;
+				let cZX = 4.0 * uz2 * ux2;
+				let dz2 = 3.0 * uz2 - 1.0;
+				let dLobes = cXY * cXY * 1.15 + ( cYZ * cYZ + cZX * cZX ) * 0.85 + dz2 * dz2 * 0.18;
+				ang = mix( 1.0, 0.18 + 1.35 * dLobes, dAmt );
+
+			}
+
+			// Tangential limb emphasis carves dark radial nodes between shells;
+			// passed shells swap smoothly to edge-only peripheral framing.
+			let cosInc = abs( dot( dir, rd ) );
+			let sinInc2 = max( 0.0, 1.0 - cosInc * cosInc );
+			let limbFloor = mix( 0.09, 0.22, angMix );
+			let limb = limbFloor + ( 1.0 - limbFloor ) * sinInc2;
+			let viewWeight = mix( limb, edgeFrame * 1.65, passed );
+
+			let edge = 1.0 - smoothstep( boundR * 0.80, boundR, r );
+			let nearCam = smoothstep( 0.0, nearCut, t );
+			let shimmer = 0.93 + 0.07 * sin( ( r / R ) * 8.0 - tClock * ( 1.05 + f32( k ) * 0.22 ) + ux * 3.2 + uy * 2.5 + f32( k ) * 1.7 );
+
+			// Normalise by R so small inner shells stay as luminous as outer ones.
+			shellAcc = shellAcc + g * ang * viewWeight * shimmer * edge * nearCam * ( stepDt / R );
+
+		}
+
+		acc = acc + shellTint * ( shellAcc * shellW * behindFade );
+
+		// 1s has no radial node: add its soft inner probability cusp when seen
+		// from outside, clearing it before entry so diving inside 1s reveals
+		// dark space around the nucleus instead of haze.
+		if ( isCore && tClose > 0.0 ) {
+
+			let innerVis = smoothstep( 1.35, 2.55, dEye / max( R, 1e-5 ) );
+			if ( innerVis > 0.001 ) {
+
+				let cuspR = R * select( 0.58, 0.72, isSingle );
+				let cusp = exp( - rMinSq / max( cuspR * cuspR, 1e-8 ) );
+				let cuspBoost = select( 0.26, 0.42, isSingle );
+				acc = acc + coreTint * ( cusp * shellW * cuspBoost * innerVis );
+
+			}
+
+		}
 
 	}
 
-	// Faint bright nuclear speck at the exact centre, scaling smoothly into
-	// the electron-cloud layer's nucleus below.
-	let tClosest = clamp( - dot( ro, rd ), tNear, tFar );
-	let rClose = length( ro + rd * tClosest );
-	let rView = rClose / invScale;
-	let pin = exp( - ( rView * rView ) / ( 0.0044 * 0.0044 ) ) * 1.15;
-	let halo = exp( - ( rView * rView ) / ( 0.0155 * 0.0155 ) ) * 0.24;
-	let speckTint = mix( nucCol, vec3f( 1.0, 0.97, 0.94 ), 0.72 );
-	acc = acc + ( speckTint * pin + mix( softTint, speckTint, 0.55 ) * halo ) * speckVis;
+	// Faint bright nuclear speck at the exact centre, fading out as the
+	// electron-cloud layer's matching speck fades in around s = -11.3.
+	if ( speckVis > 0.0005 ) {
+
+		let tClosest = clamp( tClose, 0.0, distToBack );
+		let rClose = length( ro + rd * tClosest );
+		let rView = rClose / invScale;
+		let pin = exp( - ( rView * rView ) / ( 0.0034 * 0.0034 ) ) * 1.45;
+		let halo = exp( - ( rView * rView ) / ( 0.0140 * 0.0140 ) ) * 0.30;
+		let speckTint = mix( nucCol, vec3f( 1.0, 0.96, 0.94 ), 0.68 );
+		let haloTint = mix( softTint, nucCol, 0.70 );
+		acc = acc + ( speckTint * pin + haloTint * halo ) * speckVis;
+
+	}
 
 	let compressed = acc / ( vec3f( 1.0 ) + acc * 0.44 );
 	let luma = dot( compressed, vec3f( 0.2126, 0.7152, 0.0722 ) );
@@ -1329,14 +1562,20 @@ function createAtomLayer( shared ) {
 
 	const uEye = uniform( new THREE.Vector3( 0, 2, 0 ) );
 	const uCenter = uniform( new THREE.Vector3( 0, 0, 0 ) );
-	const uParams = uniform( new THREE.Vector4( 0.22, 0.13, 0, 1 ) ); // boundR, atomR, time, weight
-	const uShellA = uniform( new THREE.Vector4( 1.0, 1.0, 1.0, 3.0 ) ); // wOuter, wMid, wCore, nShells
-	const uShellB = uniform( new THREE.Vector4( 0.0, 1.0, 0.0, 0.22 ) ); // outerP, midP, midD, pAsym
+	const uParams = uniform( new THREE.Vector4( 0.99, 0.60, 0, 1 ) ); // meshBoundR, atomR, time, weight
+	// Five per-shell uniforms (radius in Å, brightness weight, pAmt, dAmt),
+	// updated in configureAtom without rebuilding the material or node graph.
+	const uShell0 = uniform( new THREE.Vector4( 0.069, 0.46, 0.0, 0.0 ) );
+	const uShell1 = uniform( new THREE.Vector4( 0.564, 0.25, 0.88, 0.0 ) );
+	const uShell2 = uniform( new THREE.Vector4( 0.0, 0.0, 0.0, 0.0 ) );
+	const uShell3 = uniform( new THREE.Vector4( 0.0, 0.0, 0.0, 0.0 ) );
+	const uShell4 = uniform( new THREE.Vector4( 0.0, 0.0, 0.0, 0.0 ) );
+	const uShells = [ uShell0, uShell1, uShell2, uShell3, uShell4 ];
 	const uAxis = uniform( new THREE.Vector3( 0.4, 0.8, 0.44 ).normalize() );
 	const uAtomColor = uniform( new THREE.Color( '#ff0d0d' ) );
 	const uNucColor = uniform( new THREE.Color( '#b8565b' ) );
 	const uColourState = uniform( new THREE.Vector4( 0, 1, 0.45, 0.8 ) ); // grey, labels, bulkLuma, speckVis
-	const uViewState = uniform( new THREE.Vector4( 1, 0, 0, 0 ) ); // invScale, unused...
+	const uViewState = uniform( new THREE.Vector4( 1, 0.45, 2, 0.99 ) ); // invScale, pAsym, nShells, boundR
 	const uBillboard = uniform( new THREE.Matrix3() );
 	const uNbrFade = uniform( 0.35 );
 	const uWeight = uniform( 0 );
@@ -1355,8 +1594,11 @@ function createAtomLayer( shared ) {
 			uEye,
 			uCenter,
 			uParams,
-			uShellA,
-			uShellB,
+			uShell0,
+			uShell1,
+			uShell2,
+			uShell3,
+			uShell4,
 			uAxis,
 			uAtomColor,
 			uNucColor,
@@ -1426,7 +1668,8 @@ function createAtomLayer( shared ) {
 
 	let currentZ = 8;
 	let currentA = 16;
-	let currentAtomR = 0.8;
+	let currentAtomR = 0.6;
+	let currentBoundR = 0.99;
 	let builtZ = - 1;
 	let builtIdx = - 1;
 	let builtVersion = - 1;
@@ -1447,10 +1690,19 @@ function createAtomLayer( shared ) {
 
 		const orb = describeOrbitals( currentZ );
 		currentAtomR = orb.rAtom;
-		uParams.value.x = orb.rAtom * 1.65;
+		currentBoundR = orb.rAtom * 1.65;
+		uParams.value.x = currentBoundR;
 		uParams.value.y = orb.rAtom;
-		uShellA.value.set( orb.wOuter, orb.wMid, orb.wCore, orb.nShells );
-		uShellB.value.set( orb.outerP, orb.midP, orb.midD, orb.pAsym );
+		for ( let i = 0; i < MAX_ATOM_SHELLS; i ++ ) {
+
+			const sh = orb.shells[ i ];
+			uShells[ i ].value.set( sh.r, sh.weight, sh.pAmt, sh.dAmt );
+
+		}
+
+		uViewState.value.y = orb.pAsym;
+		uViewState.value.z = orb.nShells;
+		uViewState.value.w = currentBoundR;
 		uAtomColor.value.set( cpk( currentZ ) || '#a0c8ff' );
 
 		const pFrac = currentZ / Math.max( currentZ, currentA );
@@ -1600,6 +1852,9 @@ function createAtomLayer( shared ) {
 			const pz = wrap( frame.pan?.z ?? 0, 12 );
 			uCenter.value.set( - px, 0, - pz );
 
+			// Keep the back-face bounding sphere inside the micro camera's far
+			// plane (200 units) when zoomed deep inside large atoms.
+			uParams.value.x = Math.min( currentBoundR, invScale * 120 );
 			uParams.value.z = frame.time ?? 0;
 			uParams.value.w = w;
 			uWeight.value = w;
@@ -1607,7 +1862,11 @@ function createAtomLayer( shared ) {
 			uGrey.value = col.grey ?? 0;
 			uColourState.value.x = col.grey ?? 0;
 			uColourState.value.y = col.labels ?? 1;
-			uColourState.value.w = 0.55 + 0.55 * ( 1 - THREE.MathUtils.smoothstep( frame.s, - 10.6, - 9.6 ) );
+			// Crossfade this layer's nuclear speck out as the electron-cloud
+			// layer's matching speck fades in over [bottom, bottom + 0.6].
+			const ecIn = 1 - THREE.MathUtils.smoothstep( frame.s, layer.bottom, layer.bottom + 0.6 );
+			const speckBase = 0.55 + 0.55 * ( 1 - THREE.MathUtils.smoothstep( frame.s, - 10.6, - 9.6 ) );
+			uColourState.value.w = speckBase * ( 1 - ecIn );
 			uViewState.value.x = invScale;
 			// Show neighbouring lattice clouds around s = -9.8, then fade them cleanly
 			// before s = -10.3 so they never smudge the inside of the central atom.

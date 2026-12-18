@@ -907,19 +907,11 @@ fn plumeMarch( eye: vec3f, rayDir: vec3f, pixel: vec2f, boxMin: vec3f, boxMax: v
 			touched = true;
 			let u = max( v.z, 0.0 );
 			let sky = textureSampleLevel( lightTex, lightSampler, uvw, 0.0 );
-			// The light volume is coarse. One look a voxel toward the sun puts back the shading of each lobe, and
-			// one twenty metres toward it the lit top and shaded underside of each floret, both with the fine cells.
+			// The light volume is coarse; one look a voxel toward the sun puts back the shading of each lobe.
 			let voxel = extent.y / f32( textureDimensions( volTex ).y );
-			var w = textureSampleLevel( volTex, volSampler, uvw + sunDir * ( voxel * invExtent ), 0.0 );
-			w.x = plumeFine( p + sunDir * voxel, w.x, footprint, shape, bend, flow, scale, look, view.z, worleyTex, worleySampler );
-			var near = plumeShape( w, look ) * voxel;
-			if ( view.z > 0.0 && footprint < 0.05 / scale.y ) {
-				var f = textureSampleLevel( volTex, volSampler, uvw + sunDir * ( 20.0 * invExtent ), 0.0 );
-				f.x = plumeFine( p + sunDir * 20.0, f.x, footprint, shape, bend, flow, scale, look, view.z, worleyTex, worleySampler );
-				near += plumeShape( f, look ) * 20.0;
-			}
+			let lobe = plumeShape( textureSampleLevel( volTex, volSampler, uvw + sunDir * ( voxel * invExtent ), 0.0 ), look );
 			// The cone shades the bottom of the column when the sun is low.
-			let shadowTau = sky.x + quality.w * near * sigmaT * 1.2
+			let shadowTau = sky.x + quality.w * lobe * voxel * sigmaT * 1.2
 				+ 2.8 * ( 1.0 - smoothstep( -80.0, 40.0, p.y + sunDir.y * 150.0 ) );
 
 			// Four orders of scattering (Wrenninge): each carries a share of the light on, is dimmed half as much
@@ -996,7 +988,7 @@ function setColor( target, value, fallback ) {
  *
  * @param {Object} [options] - seed, height, ventWidth, strength, wind, gravity, colour, temperature;
  * resolution (fraction of the screen to march at, default 0.4), insideResolution (when the eye is in the
- * column, default 0.25), volume ([ x, y, z ] voxels, default [ 80, 96, 80 ]), detail (how deep the finest
+ * column, default 0.2), bakeInterval (shortest time between bakes, default 1/30 s), volume ([ x, y, z ] voxels, default [ 80, 96, 80 ]), detail (how deep the finest
  * cells carve, default 0.15) and smooth (soften and sharpen the stretched result, default true).
  * @returns {{ mesh: THREE.Mesh, update: Function, dispose: Function, setResolution: Function,
  * look: THREE.Vector4, quality: THREE.Vector4 }}
@@ -1041,7 +1033,7 @@ export function createPlume( options = {} ) {
 	const uLook = uniform( new THREE.Vector4( 1.4, 0.8, 0.25, 1 ) );
 	// Cost: x scales the step budget, y is the transmittance at which a ray stops, z is the number of steps
 	// toward the sun in the light bake, w weights the extra look toward the sun on each lit step.
-	const uQuality = uniform( new THREE.Vector4( 1, 0.03, 14, 1 ) );
+	const uQuality = uniform( new THREE.Vector4( 0.8, 0.03, 14, 1 ) );
 	// Light: x the sun's strength, y the sky's, z the share of light each order of scattering passes on
 	// (times the albedo), w the least sky light that reaches deep inside.
 	const uLight = uniform( new THREE.Vector4( 20, 0.4, 0.6, 0.4 ) );
@@ -1143,10 +1135,11 @@ export function createPlume( options = {} ) {
 	let volume = null;
 	const uTexel = uniform( new THREE.Vector2( 0.001, 0.001 ) );
 	// Inside the column the vapour is soft fog, so the march drops toward insideResolution there.
-	const insideResolution = clamp( Number( options.insideResolution ) || 0.25, 0.2, 1 );
+	const insideResolution = clamp( Number( options.insideResolution ) || 0.2, 0.15, 1 );
 	let applied = resolution;
-	// The shortest time between bakes, in seconds (0: as often as the motion on screen needs).
-	const bakeInterval = max( 0, Number( options.bakeInterval ) || 0 );
+	// The shortest time between bakes, in seconds. A thirtieth: the rise between bakes is made up by the
+	// lookup, so from inside the vapour still moves every frame.
+	const bakeInterval = max( 0, Number( options.bakeInterval ?? 1 / 30 ) || 0 );
 	if ( resolution < 1 ) {
 
 		volume = rtt( march, null, null, { resolutionScale: resolution, depthBuffer: false } );
@@ -1164,7 +1157,7 @@ export function createPlume( options = {} ) {
 			const soft = volume.add( volume.sample( screenUV.sub( uTexel ) ) )
 				.add( volume.sample( screenUV.add( vec2( uTexel.x, uTexel.y.negate() ) ) ) )
 				.add( volume.sample( screenUV.add( vec2( uTexel.x.negate(), uTexel.y ) ) ) ).mul( 0.25 );
-			const cover = mix( soft.a, smoothstep( 1 / 3, 2 / 3, soft.a ), 0.7 );
+			const cover = mix( soft.a, smoothstep( 1 / 3, 2 / 3, soft.a ), 0.5 );
 			colour = vec4( soft.rgb.mul( cover.div( soft.a.max( 1e-4 ) ) ), cover );
 
 		}

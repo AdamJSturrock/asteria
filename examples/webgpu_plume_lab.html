@@ -423,10 +423,9 @@
 					resolution: query.has( 'resolution' ) ? parseNumber( 'resolution', 0.5 ) : undefined,
 					volume: query.has( 'volume' ) ? query.get( 'volume' ).split( ',' ).map( Number ) : undefined,
 					smooth: query.get( 'smooth' ) !== '0',
-					insideResolution: query.has( 'insideResolution' ) ? parseNumber( 'insideResolution', 0.25 ) : undefined,
+					insideResolution: query.has( 'insideResolution' ) ? parseNumber( 'insideResolution', 0.2 ) : undefined,
 					detail: query.has( 'detail' ) ? parseNumber( 'detail', 0.15 ) : undefined,
 					bakeInterval: query.has( 'bakeInterval' ) ? parseNumber( 'bakeInterval', 0 ) : undefined,
-					lightDetail: query.has( 'lightDetail' ) ? parseNumber( 'lightDetail', 2 ) : undefined,
 					wind: {
 						x: Math.sin( windRad ) * state.wind,
 						z: Math.cos( windRad ) * state.wind

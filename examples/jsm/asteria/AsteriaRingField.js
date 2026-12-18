@@ -986,7 +986,10 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		// just below the horizon so the two meet without a line.
 		const dir = varying( positionGeometry.mul( vec3( 1, flip, 1 ) ) );
 		const height = drop.y.negate();
-		const run = height.abs().div( dir.y.abs().max( 1e-4 ) ).min( 2 * PATCH ).div( metres );
+		// No further than 20 km out: near the horizon the point where a ray meets the
+		// plane races outwards across the ringlets, which would squeeze their bands
+		// into a hairline. The haze is dust near the eye.
+		const run = height.abs().div( dir.y.abs().max( 1e-4 ) ).min( 20000 ).div( metres );
 		const ground = here.add( vec3( dir.x, 0, dir.z ).mul( run ) );
 		const glow = giantRing( { rings, ringsSampler: sampler( rings ), point: vec3( ground.x, ground.z, 0 ), eye: here, light: sun, sunlight, body: uniform( body ) } );
 		const veil = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, side: THREE.DoubleSide } );

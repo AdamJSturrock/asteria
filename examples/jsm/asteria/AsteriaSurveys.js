@@ -256,8 +256,10 @@ function windOf( lattice, { face, i, j, natural } ) {
 
 /**
  * Run one survey. job: { face, i, j, radius, natural, seed, heights, wide,
- * far, guard, wear }, with heights for all three squares from the caller, who
- * alone knows the planet's shape.
+ * far, guard, wear, outlets }, with heights for all three squares from the
+ * caller, who alone knows the planet's shape. outlets, optional, marks cells
+ * of the finest square where a river leaves inland, such as a trunk river the
+ * planet carries on; the heights there are the river's bed.
  */
 export function* runSurvey( job ) {
 
@@ -267,7 +269,7 @@ export function* runSurvey( job ) {
 	const survey = yield* surveyDrainage( {
 		heights: job.heights, n: CELLS, spacing: SPACING, guard: job.guard ?? null, seed: job.seed,
 		hills: hills.fine, wide: { m: WIDE, heights: job.wide, ...hills.wide }, far: { m: FAR, heights: job.far, ...hills.far },
-		origin: [ job.i * STEP - HALF, job.j * STEP - HALF ], wear: job.wear ?? WET
+		origin: [ job.i * STEP - HALF, job.j * STEP - HALF ], wear: job.wear ?? WET, outlets: job.outlets ?? null
 	} );
 	survey.wind = windOf( lattice, job );
 	return survey;

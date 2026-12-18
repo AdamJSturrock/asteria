@@ -110,6 +110,36 @@ for ( let k = 0; k < rivers.count; k += 7 ) {
 const again = finish( surveyDrainage( { heights, n, spacing, guard, seed: 5 } ) );
 assert.deepEqual( again.rivers.level, rivers.level, 'The same land drained differently' );
 
+// A river can also leave inland, where a larger one carries it on, ready for
+// the planet's trunk rivers. Put an outlet on the widest inland reach, with
+// its bed a little below the ground, as the claude/planet-surveys branch did.
+{
+
+	let widest = - 1;
+	for ( let k = 0; k < rivers.count; k ++ ) {
+
+		const x = Math.round( rivers.px[ k ] ), y = Math.round( rivers.py[ k ] );
+		if ( rivers.next[ k ] >= 0 && Math.min( x, y, n - 1 - x, n - 1 - y ) > 40 && relief( x, y ) > 20 && ( widest < 0 || rivers.width[ k ] > rivers.width[ widest ] ) ) widest = k;
+
+	}
+
+	const ox = Math.round( rivers.px[ widest ] ), oy = Math.round( rivers.py[ widest ] );
+	const outlets = new Uint8Array( n * n ), bed = heights.slice();
+	outlets[ oy * n + ox ] = 1;
+	bed[ oy * n + ox ] -= 3;
+	const drained = finish( surveyDrainage( { heights: bed, n, spacing, guard, seed: 5, outlets } ) ).rivers;
+	let mouth = false;
+	for ( let k = 0; k < drained.count; k ++ ) {
+
+		if ( drained.next[ k ] < 0 && Math.hypot( drained.px[ k ] - ox, drained.py[ k ] - oy ) < 1 ) mouth = true;
+		if ( drained.next[ k ] >= 0 ) assert( drained.level[ k ] > drained.level[ drained.next[ k ] ], 'A river runs uphill to an outlet' );
+
+	}
+
+	assert( mouth, 'No river leaves through the outlet' );
+
+}
+
 // On a real planet the valleys belong to the place, whichever way the ship
 // arrives and wherever its tangent frame begins.
 const radius = 6371000, planet = { surface: 'earth', seed: 4182, color: 0x688748 };

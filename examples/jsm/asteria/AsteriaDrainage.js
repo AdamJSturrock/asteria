@@ -725,9 +725,10 @@ function* traceRivers( { n, spacing, heights, surface, origin: [ ox, oy ] }, out
 		const down = receiver[ i ];
 		if ( node[ down ] < 0 ) {
 
-			// A river ends in the sea or where it leaves the survey. Each one
-			// has a mouth of its own, even if two share a bay.
-			if ( guard && guard[ down ] > 0.02 || heights[ down ] > 0 && rimOf( down, n ) >= 34 ) continue;
+			// A river ends in the sea, where it leaves the survey, or at an
+			// outlet inland where a larger river carries it on. Each one has
+			// a mouth of its own, even if two share a bay.
+			if ( guard && guard[ down ] > 0.02 || heights[ down ] > 0 && rimOf( down, n ) >= 34 && ! outlet[ down ] ) continue;
 			if ( heights[ down ] <= 0 ) ends.set( i, cells.length );
 			else node[ down ] = cells.length;
 			cells.push( down );
@@ -747,7 +748,7 @@ function* traceRivers( { n, spacing, heights, surface, origin: [ ox, oy ] }, out
 	for ( let k = 0; k < count; k ++ ) {
 
 		const i = cells[ k ], x = i % n, y = ( i - x ) / n;
-		const sea = heights[ i ] <= 0, end = sea || rimOf( i, n ) < 34;
+		const sea = heights[ i ] <= 0, end = sea || rimOf( i, n ) < 34 || outlet[ i ] === 1;
 		px[ k ] = x + ( hash( x + ox, y + oy, seed ) - 0.5 ) * ( sea ? 0 : 0.78 );
 		py[ k ] = y + ( hash( x + ox, y + oy, seed ^ 0x5bd1e995 ) - 0.5 ) * ( sea ? 0 : 0.78 );
 		width[ k ] = widthOf( area[ i ] );

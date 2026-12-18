@@ -2,7 +2,8 @@
 // node test/e2e/asteria-surveys.js.
 import assert from 'node:assert/strict';
 import { carve } from '../../examples/jsm/asteria/AsteriaDrainage.js';
-import { STEP, STRIDE, createLattice, createSurveys } from '../../examples/jsm/asteria/AsteriaSurveys.js';
+import { finish } from '../../examples/jsm/asteria/AsteriaDrainage.js';
+import { STEP, STRIDE, createLattice, createSurveys, runSurvey } from '../../examples/jsm/asteria/AsteriaSurveys.js';
 
 const radius = 6371000, seed = 4242;
 const lattice = createLattice( { radius, natural: true } );
@@ -159,6 +160,32 @@ function steepest( from, to ) {
 
 const border = steepest( STRIDE / 2 - 1200, STRIDE / 2 + 1200 ), beside = steepest( STRIDE / 2 - 4600, STRIDE / 2 - 2200 );
 assert( border < Math.max( 1, beside * 1.5 ), 'A step of ' + border.toFixed( 2 ) + ' m at the border, against ' + beside.toFixed( 2 ) + ' m beside it' );
+
+// A layered survey can also take a river that leaves inland, ready for the
+// planet's trunk rivers. Put an outlet on its widest inland reach.
+{
+
+	const job = { face: A.face, i: A.i, j: A.j, radius, natural: true, seed, heights: A.heights, wide: A.wide, far: A.far, guard: null };
+	const { rivers } = A.survey;
+	let widest = - 1;
+	for ( let k = 0; k < rivers.count; k ++ ) {
+
+		const x = Math.round( rivers.px[ k ] ), y = Math.round( rivers.py[ k ] );
+		if ( rivers.next[ k ] >= 0 && Math.min( x, y, 511 - x, 511 - y ) > 60 && ( widest < 0 || rivers.width[ k ] > rivers.width[ widest ] ) ) widest = k;
+
+	}
+
+	const ox = Math.round( rivers.px[ widest ] ), oy = Math.round( rivers.py[ widest ] );
+	job.outlets = new Uint8Array( 512 * 512 );
+	job.outlets[ oy * 512 + ox ] = 1;
+	job.heights = A.heights.slice();
+	job.heights[ oy * 512 + ox ] -= 3;
+	const drained = finish( runSurvey( job ) ).rivers;
+	let mouth = false;
+	for ( let k = 0; k < drained.count; k ++ ) if ( drained.next[ k ] < 0 && Math.hypot( drained.px[ k ] - ox, drained.py[ k ] - oy ) < 1 ) mouth = true;
+	assert( mouth, 'No river leaves a layered survey through its outlet' );
+
+}
 
 one.surveys.dispose();
 two.surveys.dispose();

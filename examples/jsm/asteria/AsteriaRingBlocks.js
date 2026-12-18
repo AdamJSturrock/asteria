@@ -207,6 +207,13 @@ export function turnOf( key, size, phase ) {
 export const column = y => y < 0 ? 0.5 * exp( y / LAYER ) : 1 - 0.5 * exp( - y / LAYER );
 
 /**
+ * Share of their nominal optical depth that the blocks drawn really cover:
+ * some are skipped as hidden, some cleared from round the ship, and they
+ * clump. The sheet keeps the rest, so a dense ring never shows stars through.
+ */
+export const DELIVERED = 0.7;
+
+/**
  * Share of the ring's optical depth the blocks stand for, as seen from
  * distance d with octave k reaching out to reach * 2^k, where dust is the
  * table's share of fine dust.

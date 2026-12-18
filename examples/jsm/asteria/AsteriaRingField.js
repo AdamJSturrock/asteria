@@ -20,7 +20,7 @@ import {
 } from 'three/tsl';
 import { RING_INNER, RING_OUTER, RING_SAMPLES, ringProfile } from './AsteriaGasGiant.js';
 import { giantRing } from './AsteriaCloudTops.js';
-import { CAP, CORE, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, THIN, TILE, bandFill, column, depthAt, grooves, noising, octave, ringExtent, shaping } from './AsteriaRingBlocks.js';
+import { CAP, CORE, DELIVERED, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, THIN, TILE, bandFill, column, depthAt, grooves, noising, octave, ringExtent, shaping } from './AsteriaRingBlocks.js';
 
 const TAU = Math.PI * 2;
 // Coarsest first: a hexagon turned to the eye, then an icosahedron split up to five times.
@@ -420,7 +420,8 @@ fn ringLeft(d: f32, reach: f32, side: f32, haze: f32, dust: f32) -> f32 {
 		far *= 2.0;
 	}
 	let near = 1.0-smoothstep(0.5*haze,haze,d);
-	return max(0.0,1.0-sum*${ ( ( 1 - DUST ) / OCTAVES ).toFixed( 6 ) }*(1.0-dust))*mix(1.0,side,near);
+	// The blocks drawn cover only part of their share; the sheet keeps the rest.
+	return max(0.0,1.0-${ ( DELIVERED * ( 1 - DUST ) / OCTAVES ).toFixed( 6 ) }*sum*(1.0-dust))*mix(1.0,side,near);
 }
 ` );
 
@@ -899,7 +900,9 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		const thin = ringThin( { dir: rel.normalize(), s: rel.y.abs().div( d.max( 1e-3 ) ) } );
 		const day = colour.rgb.mul( grain.y ).mul( shade ).mul( thin.y );
 		material.colorNode = day.add( sunlight.mul( ringGlint( { at: rel, anchor, light: sun } ).mul( low ).mul( 9 ) ) ).mul( gain ?? 1 );
-		material.opacityNode = ringHalf( { alpha: colour.a, left: left.mul( grain.x ), d, radius: float( PATCH ), near: float( 1 ) } ).mul( thin.x );
+		// Its grain thins it only where the ring is thin: never see stars through a dense one.
+		const grainy = mix( float( 1 ), grain.x, colour.a.oneMinus().max( 0.15 ) );
+		material.opacityNode = ringHalf( { alpha: colour.a, left: left.mul( grainy ), d, radius: float( PATCH ), near: float( 1 ) } ).mul( thin.x );
 		const geometry = new THREE.RingGeometry( 0, 1, 160, 48 ).rotateX( - Math.PI / 2 );
 		const mesh = new THREE.Mesh( geometry, material );
 		mesh.name = 'Ring sheet near';

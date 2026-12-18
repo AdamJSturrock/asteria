@@ -989,8 +989,8 @@
 			import {
 				context, highpModelViewMatrix, highpModelNormalViewMatrix,
 				atan, wgslFn, If, Loop, atomicLoad, atomicMin, atomicStore, attributeArray, cameraPosition, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
-				instancedArray, mix, normalView as normalCamera, passTexture, positionViewDirection, pass, positionGeometry, positionLocal, positionWorld, sampler, screenUV, sin, smoothstep,
-				texture, texture3D, textureStore, toneMappingExposure, ivec3, storage, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4
+				instancedArray, mix, normalView as normalCamera, positionViewDirection, pass, positionGeometry, positionLocal, positionWorld, screenUV, sin, smoothstep,
+				texture, texture3D, textureStore, ivec3, storage, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4
 			} from 'three/tsl';
 			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 			import { ProgressiveLights } from 'three/addons/lighting/ProgressiveLights.js';
@@ -4420,43 +4420,12 @@
 
 				const distance = from.length();
 				const along = Math.pow( journey.end / distance, u );
-				if ( journey.nucleus && progress >= 0.38 ) {
-
-					if ( ! journey.arrival ) {
-
-						const startDir = from.clone().normalize();
-						const { goalDir, goalUp } = nucleusArrivalFrame( startDir );
-						journey.arrival = { startDir, startUp: camera.up.clone().normalize(), goalDir, goalUp };
-
-					}
-
-					const arc = THREE.MathUtils.smoothstep( progress, 0.38, 1 );
-					const { startDir, startUp, goalDir, goalUp } = journey.arrival;
-					const dir = startDir.clone().lerp( goalDir, arc ).normalize();
-					camera.up.copy( startUp ).lerp( goalUp, arc ).normalize();
-					camera.position.copy( dir ).multiplyScalar( distance * along ).add( offset );
-
-				} else {
-
-					camera.position.copy( from ).multiplyScalar( along ).add( offset );
-
-				}
-
+				camera.position.copy( from ).multiplyScalar( along ).add( offset );
 				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( progress, 0, 0.38 ) ) ).add( offset );
 				if ( ! journey.heading ) camera.lookAt( controls.target );
 				if ( progress === 1 ) {
 
-					const framedNucleus = !! journey.arrival;
 					journey = null;
-					if ( framedNucleus ) {
-
-						controls.dispose();
-						controls = createControls();
-						controls.target.setScalar( 0 );
-						camera.lookAt( controls.target );
-
-					}
-
 					if ( currentStats.mass && epochLight.value > 0 && controls.target.length() < 0.035 && canFollowCentre() ) {
 
 						controls.minDistance = nucleusMinDistance();
@@ -5070,715 +5039,131 @@
 
 			}
 
-			// Precomputed 256x1 linear-sRGB Planckian blackbody chromaticity LUT (800 K .. 30,000 K,
-			// log-spaced in temperature, normalized to unit Rec.709 luminance).
-			function createBlackbodyLUT() {
-
-				const n = 256, tMin = 800, tMax = 30000;
-				const logSpan = Math.log( tMax / tMin );
-				const c2 = 1.438776877e7; // hc / k_B in nm*K
-				const data = new Uint16Array( n * 4 );
-				const halfFloat = THREE.DataUtils.toHalfFloat;
-
-				function cieX( wl ) {
-
-					const t1 = ( wl - 442.0 ) * ( wl < 442.0 ? 0.0624 : 0.0374 );
-					const t2 = ( wl - 599.8 ) * ( wl < 599.8 ? 0.0264 : 0.0323 );
-					const t3 = ( wl - 501.1 ) * ( wl < 501.1 ? 0.0490 : 0.0382 );
-					return 0.362 * Math.exp( - 0.5 * t1 * t1 ) + 1.056 * Math.exp( - 0.5 * t2 * t2 ) - 0.065 * Math.exp( - 0.5 * t3 * t3 );
-
-				}
-
-				function cieY( wl ) {
-
-					const t1 = ( wl - 568.8 ) * ( wl < 568.8 ? 0.0213 : 0.0247 );
-					const t2 = ( wl - 530.9 ) * ( wl < 530.9 ? 0.0613 : 0.0322 );
-					return 0.821 * Math.exp( - 0.5 * t1 * t1 ) + 0.286 * Math.exp( - 0.5 * t2 * t2 );
-
-				}
-
-				function cieZ( wl ) {
-
-					const t1 = ( wl - 437.0 ) * ( wl < 437.0 ? 0.0845 : 0.0278 );
-					const t2 = ( wl - 459.0 ) * ( wl < 459.0 ? 0.0385 : 0.0725 );
-					return 1.217 * Math.exp( - 0.5 * t1 * t1 ) + 0.681 * Math.exp( - 0.5 * t2 * t2 );
-
-				}
-
-				for ( let i = 0; i < n; i ++ ) {
-
-					const T = tMin * Math.exp( logSpan * ( i / ( n - 1 ) ) );
-					let X = 0, Y = 0, Z = 0;
-					for ( let wl = 380; wl <= 780; wl += 5 ) {
-
-						const m = wl * 1e-3;
-						const B = 1.0 / ( m * m * m * m * m * Math.expm1( c2 / ( wl * T ) ) );
-						X += B * cieX( wl );
-						Y += B * cieY( wl );
-						Z += B * cieZ( wl );
-
-					}
-
-					let r = Math.max( 0, 3.2406 * X - 1.5372 * Y - 0.4986 * Z );
-					let g = Math.max( 0, - 0.9689 * X + 1.8758 * Y + 0.0415 * Z );
-					let b = Math.max( 0, 0.0557 * X - 0.2040 * Y + 1.0570 * Z );
-					const lum = Math.max( 1e-12, 0.2126 * r + 0.7152 * g + 0.0722 * b );
-					r /= lum; g /= lum; b /= lum;
-					const o = i * 4;
-					data[ o ] = halfFloat( r );
-					data[ o + 1 ] = halfFloat( g );
-					data[ o + 2 ] = halfFloat( b );
-					data[ o + 3 ] = halfFloat( 1 );
-
-				}
-
-				const map = new THREE.DataTexture( data, n, 1, THREE.RGBAFormat, THREE.HalfFloatType );
-				map.minFilter = map.magFilter = THREE.LinearFilter;
-				map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
-				map.generateMipmaps = false;
-				map.needsUpdate = true;
-				return map;
-
-			}
-
-			const blackbodyTex = texture( createBlackbodyLUT(), vec2( 0 ) );
-
-			// Pre-baked 64^3 tileable 3D turbulence + domain-warp volume for the
-			// volumetric accretion disc. Separable quintic smoothing avoids lattice creases.
-			function createDiscNoise3D() {
-
-				const n = 64;
-				const n2 = n * n;
-				const n3 = n2 * n;
-				let state = 0x51a9d37b;
-				const rand = () => {
-
-					state = Math.imul( state ^ ( state >>> 15 ), state | 1 );
-					state ^= state + Math.imul( state ^ ( state >>> 7 ), state | 61 );
-					return ( ( state ^ ( state >>> 14 ) ) >>> 0 ) / 4294967296;
-
-				};
-
-				const ch = [ new Float32Array( n3 ), new Float32Array( n3 ), new Float32Array( n3 ), new Float32Array( n3 ) ];
-
-				function addOctave( dst, cells, weight ) {
-
-					const step = n / cells;
-					const wrap = cells - 1;
-					const lat = Float32Array.from( { length: cells * cells * cells }, () => rand() * 2 - 1 );
-					const w1 = new Float32Array( step );
-					for ( let s = 0; s < step; s ++ ) {
-
-						const f = s / step;
-						w1[ s ] = f * f * f * ( f * ( f * 6 - 15 ) + 10 );
-
-					}
-
-					// Separable 1D quintic interpolation: X -> Y -> Z.
-					const tx = new Float32Array( cells * cells * n );
-					for ( let cz = 0; cz < cells; cz ++ ) {
-
-						for ( let cy = 0; cy < cells; cy ++ ) {
-
-							const row = ( cz * cells + cy ) * cells;
-							const outRow = ( cz * cells + cy ) * n;
-							for ( let i = 0; i < n; i ++ ) {
-
-								const cx = Math.floor( i / step );
-								const nx = ( cx + 1 ) & wrap;
-								const t = w1[ i - cx * step ];
-								tx[ outRow + i ] = lat[ row + cx ] * ( 1 - t ) + lat[ row + nx ] * t;
-
-							}
-
-						}
-
-					}
-
-					const ty = new Float32Array( cells * n2 );
-					for ( let cz = 0; cz < cells; cz ++ ) {
-
-						const baseIn = cz * cells * n;
-						const baseOut = cz * n2;
-						for ( let j = 0; j < n; j ++ ) {
-
-							const cy = Math.floor( j / step );
-							const ny = ( cy + 1 ) & wrap;
-							const t = w1[ j - cy * step ];
-							const r0 = baseIn + cy * n;
-							const r1 = baseIn + ny * n;
-							const ro = baseOut + j * n;
-							for ( let i = 0; i < n; i ++ ) {
-
-								ty[ ro + i ] = tx[ r0 + i ] * ( 1 - t ) + tx[ r1 + i ] * t;
-
-							}
-
-						}
-
-					}
-
-					for ( let k = 0; k < n; k ++ ) {
-
-						const cz = Math.floor( k / step );
-						const nz = ( cz + 1 ) & wrap;
-						const t = w1[ k - cz * step ];
-						const s0 = cz * n2;
-						const s1 = nz * n2;
-						const so = k * n2;
-						for ( let idx = 0; idx < n2; idx ++ ) {
-
-							dst[ so + idx ] += weight * ( ty[ s0 + idx ] * ( 1 - t ) + ty[ s1 + idx ] * t );
-
-						}
-
-					}
-
-				}
-
-				// Pre-bake 3D periodic domain-warped turbulence directly into R (broad billows)
-				// and G (fine wispy filaments) so each volumetric flow phase needs only ONE
-				// hardware trilinear 3D texture fetch on the GPU.
-				const rawCoarse = new Float32Array( n3 );
-				const rawFine = new Float32Array( n3 );
-				const warpX = new Float32Array( n3 );
-				const warpY = new Float32Array( n3 );
-				const warpZ = new Float32Array( n3 );
-
-				addOctave( rawCoarse, 4, 0.52 );
-				addOctave( rawCoarse, 8, 0.31 );
-				addOctave( rawCoarse, 16, 0.17 );
-
-				addOctave( rawFine, 8, 0.42 );
-				addOctave( rawFine, 16, 0.35 );
-				addOctave( rawFine, 32, 0.23 );
-
-				addOctave( warpX, 4, 0.65 );
-				addOctave( warpX, 8, 0.35 );
-
-				addOctave( warpY, 4, 0.65 );
-				addOctave( warpY, 8, 0.35 );
-
-				addOctave( warpZ, 4, 0.65 );
-				addOctave( warpZ, 8, 0.35 );
-
-				for ( const w of [ warpX, warpY, warpZ ] ) {
-
-					let maxAbs = 1e-4;
-					for ( let i = 0; i < n3; i ++ ) {
-
-						const a = Math.abs( w[ i ] );
-						if ( a > maxAbs ) maxAbs = a;
-
-					}
-
-					const inv = 1 / maxAbs;
-					for ( let i = 0; i < n3; i ++ ) w[ i ] *= inv;
-
-				}
-
-				const mask = n - 1;
-				function samplePeriodic( field, x, y, z ) {
-
-					const xi = Math.floor( x ), yi = Math.floor( y ), zi = Math.floor( z );
-					const fx = x - xi, fy = y - yi, fz = z - zi;
-					const x0 = xi & mask, x1 = ( xi + 1 ) & mask;
-					const y0 = ( yi & mask ) * n, y1 = ( ( yi + 1 ) & mask ) * n;
-					const z0 = ( zi & mask ) * n2, z1 = ( ( zi + 1 ) & mask ) * n2;
-					const c000 = field[ z0 + y0 + x0 ], c100 = field[ z0 + y0 + x1 ];
-					const c010 = field[ z0 + y1 + x0 ], c110 = field[ z0 + y1 + x1 ];
-					const c001 = field[ z1 + y0 + x0 ], c101 = field[ z1 + y0 + x1 ];
-					const c011 = field[ z1 + y1 + x0 ], c111 = field[ z1 + y1 + x1 ];
-					const c00 = c000 + ( c100 - c000 ) * fx;
-					const c10 = c010 + ( c110 - c010 ) * fx;
-					const c01 = c001 + ( c101 - c001 ) * fx;
-					const c11 = c011 + ( c111 - c011 ) * fx;
-					const c0 = c00 + ( c10 - c00 ) * fy;
-					const c1 = c01 + ( c11 - c01 ) * fy;
-					return c0 + ( c1 - c0 ) * fz;
-
-				}
-
-				for ( let z = 0; z < n; z ++ ) {
-
-					const zBase = z * n2;
-					for ( let y = 0; y < n; y ++ ) {
-
-						const yzBase = zBase + y * n;
-						for ( let x = 0; x < n; x ++ ) {
-
-							const idx = yzBase + x;
-							const wx = warpX[ idx ], wy = warpY[ idx ], wz = warpZ[ idx ];
-							ch[ 0 ][ idx ] =
-								0.54 * samplePeriodic( rawCoarse, x + 6.5 * wx, y + 3.2 * wy, z + 6.5 * wz ) +
-								0.46 * samplePeriodic( rawCoarse, x * 2 + 5.5 * wy, y * 2 + 3.0 * wz, z * 2 + 5.5 * wx );
-							ch[ 1 ][ idx ] =
-								0.54 * samplePeriodic( rawFine, x + 4.5 * wx, y + 2.5 * wy, z + 4.5 * wz ) +
-								0.46 * samplePeriodic( rawFine, x * 2 + 3.5 * wz, y * 2 + 2.0 * wx, z * 2 + 3.5 * wy );
-							ch[ 2 ][ idx ] = wx;
-							ch[ 3 ][ idx ] = wy;
-
-						}
-
-					}
-
-				}
-
-				const bytes = new Uint8Array( n3 * 4 );
-				for ( let c = 0; c < 4; c ++ ) {
-
-					const src = ch[ c ];
-					let maxAbs = 1e-4;
-					for ( let i = 0; i < n3; i ++ ) {
-
-						const a = Math.abs( src[ i ] );
-						if ( a > maxAbs ) maxAbs = a;
-
-					}
-
-					const scale = 124 / maxAbs;
-					for ( let i = 0; i < n3; i ++ ) {
-
-						bytes[ i * 4 + c ] = Math.max( 0, Math.min( 255, Math.round( 128 + src[ i ] * scale ) ) );
-
-					}
-
-				}
-
-				const map = new THREE.Data3DTexture( bytes, n, n, n );
-				map.wrapS = map.wrapT = map.wrapR = THREE.RepeatWrapping;
-				map.minFilter = map.magFilter = THREE.LinearFilter;
-				map.generateMipmaps = false;
-				map.needsUpdate = true;
-				return map;
-
-			}
-
-			const discNoiseTex = texture3D( createDiscNoise3D(), vec3( 0 ) );
-
-			// Post-exposure linear HDR emissive radiance and opacity from a 3D Kerr
-			// geodesic ray-marcher through a volumetric flared accretion disc.
-			// Caller scales rgb by 1 / max(toneMappingExposure, 0.05) before bloom.
+			// Linear emissive radiance and opacity. Composite as rgb + galaxy * (1 - a).
 			const nucleusLens = wgslFn( `
-			fn nucleusLens(
-				bb: texture_2d<f32>, bbSampler: sampler,
-				vol: texture_3d<f32>, volSampler: sampler,
-				screenPos: vec2f, pixelStep: vec2f, pixelCoord: vec2f,
-				camPosM: vec3f, camRight: vec3f, camUp: vec3f, camForward: vec3f,
-				camLens: vec4f, binaryInfo: vec4f
-			) -> vec4f {
+			fn nucleusLens(p: vec2f, tilt: f32, yaw: f32, clock: f32, primary: f32, span: vec3f, magnification: vec2f, pixel: f32) -> vec4f {
 
-				let spin = clamp(camLens.z, 0.0, 0.96);
-				let rPlus = 1.0 + sqrt(max(0.0, 1.0 - spin * spin));
-				let rIsco = kerrIsco(spin);
-				let clock = camLens.w;
-				let jitter = fract(52.9829189 * fract(dot(pixelCoord, vec2f(0.06711056, 0.00583715))));
+				let elevation = clamp(abs(tilt), 0.028, 1.55);
+				let boost = vec4f(5.88, 5.88, 5.88, 1.0);
+				if (primary <= 0.0) {
+					return boost * nucleusTrace(nucleusRotate(p, -0.115), elevation, yaw, clock, pixel, -1.0);
+				}
 
-				let primary = binaryInfo.x;
-				let isBinary = primary > 0.0;
-				let nHoles: i32 = select(1i, 2i, isBinary);
+				// Barycentric offsets in total Schwarzschild radii.
+				let a = primary;
+				let b = 1.0 - a;
+				let q = p + b * span.xy * magnification.x;
+				let r = p - a * span.xy * magnification.y;
+				let ra = a * magnification.x;
+				let rb = b * magnification.y;
 
-				// Binary black holes: two Kerr holes orbiting in the XZ equatorial plane.
-				let massA = select(1.0, primary, isBinary);
-				let massB = max(1e-4, 1.0 - primary);
-				let sep = vec3f(binaryInfo.y, 0.0, binaryInfo.z);
-				let sepLen = length(sep);
-				let camA = select(camPosM, (camPosM + massB * sep) / massA, isBinary);
-				let camB = (camPosM - massA * sep) / massB;
-				let rOutA = select(22.0, clamp(0.46 * sepLen / massA, 8.5, 14.5), isBinary);
-				let rOutB = clamp(0.46 * sepLen / massB, 8.5, 14.5);
-				let swapOrder = isBinary && (length(camB) * massB < length(camA) * massA);
+				// Thin-lens displacement of the rear disc, with isolated metrics for each body.
+				let warpA = r * (2.0 * b * max(span.z, 0.0) / (dot(r,r) + 4.0*b*b));
+				let warpB = q * (2.0 * a * max(-span.z, 0.0) / (dot(q,q) + 4.0*a*a));
+				let first = nucleusTrace(nucleusRotate(q - warpA, -0.17)/ra, max(0.03,elevation*0.46), yaw, clock, pixel/ra, 0.0);
+				let second = nucleusTrace(nucleusRotate(r - warpB, 0.17)/rb, elevation*0.75 + 0.045, yaw, clock, pixel/rb, 1.0);
+				if (span.z > 0.0) {
+					return boost * (second + first * (1.0-second.a));
+				}
+				return boost * (first + second * (1.0-first.a));
 
-				var res0 = vec4f(0.0);
-				var res1 = vec4f(0.0);
+			}
 
-				// Single call site to kerrTraceRay inside hole + AA loops avoids 9x WGSL/Metal
-				// inlining and register spilling, keeping full SIMD occupancy on Apple GPUs.
-				for (var hi = 0; hi < 2; hi++) {
-					if (hi >= nHoles) {
+			fn nucleusRotate(p: vec2f, theta: f32) -> vec2f {
+
+				return cos(theta)*p + sin(theta)*vec2f(-p.y,p.x);
+
+			}
+
+			// Four lattice corners at once. Convert signed cell coordinates by bitcast.
+			fn nucleusNoise(p: vec2f) -> f32 {
+
+				let cell = bitcast<vec2u>(vec2i(floor(p)));
+				let base = cell.x + cell.y * 131071u;
+				var h = vec4u(base) + vec4u(0u, 1u, 131071u, 131072u);
+				h = (h ^ (h >> vec4u(16u))) * vec4u(0x7feb352du);
+				h = (h ^ (h >> vec4u(15u))) * vec4u(0x846ca68bu);
+				let n = vec4f(h) * (1.0 / 4294967296.0);
+				let f = fract(p);
+				return mix(mix(n.x,n.y,f.x),mix(n.z,n.w,f.x),f.y);
+
+			}
+
+			fn nucleusDisc(u: f32, side: f32, impact: f32, azimuth: f32, clock: f32) -> vec4f {
+
+				if (u <= 0.042 || u > 0.4) { return vec4f(0.0); }
+				let r = 1.0 / u;
+				let radial = log(r);
+				let theta = azimuth - clock * 4.8 * u * sqrt(u) + 3.7 * radial;
+				let flow = vec2f(cos(theta),sin(theta));
+				let turbulence = 0.48 * nucleusNoise(flow * 3.0 + vec2f(radial*14.0)) +
+					0.29 * nucleusNoise(flow * 6.0 + vec2f(radial*46.0)) +
+					0.16 * nucleusNoise(flow * 17.0 + vec2f(radial*105.0)) +
+					0.07 * nucleusNoise(flow * 43.0 + vec2f(radial*285.0));
+				let ripple = radial + 0.008 * (turbulence-0.5);
+				let strands = 0.36 + 0.74 * nucleusNoise(vec2f(ripple*116.0,0.5)) + 0.27 * nucleusNoise(vec2f(ripple*388.0,0.5));
+				let edge = smoothstep(2.65,3.26,r) * (1.0 - smoothstep(9.0,23.0,r));
+				let heat = 3.0 * u;
+				let beta = clamp(side * impact * u, -1.0, 1.0) * sqrt(0.5 / (r-1.0));
+				let beam = pow(1.0 + beta, 3.0);
+				let light = 2.8 * heat * heat * heat * beam * strands * (0.12 + 4.3*turbulence*turbulence);
+				let warm = mix(vec3f(1.0,0.078,0.012),vec3f(1.0,0.55,0.18),smoothstep(0.18,0.82,heat));
+				let tint = mix(warm, vec3f(0.52,0.82,1.0), smoothstep(0.73,1.42,heat + beta*1.24));
+				return vec4f(tint * light * edge, edge * min(0.96, heat * 2.4));
+
+			}
+
+			fn nucleusTrace(p: vec2f, tilt: f32, yaw: f32, clock: f32, pixel: f32, companion: f32) -> vec4f {
+
+				let b = max(0.0001,length(p));
+				if (b >= select(25.0,11.0,companion >= 0.0)) { return vec4f(0.0); }
+				let dir = p / b;
+				let s = sin(tilt);
+				let c = cos(tilt);
+
+				// Inverse-radius null geodesic. Interpolate the first two disc crossings.
+				let crossing = atan2(s, -c * dir.y);
+				let pi = 3.14159265;
+				let h = 0.105;
+				var prev = -sin(h) / b;
+				var u = 0.0;
+				var angle = 0.0;
+				var transmission = 0.0;
+				var hits = vec2f(0.0);
+				for (var i = 0; i < 68; i++) {
+					let nextU = 2.0*u - prev + (h*h)*u*(1.5*u-1.0);
+					if (crossing >= angle && crossing < angle+h) { hits.x = mix(u,nextU,(crossing-angle)/h); }
+					if (crossing+pi >= angle && crossing+pi < angle+h) { hits.y = mix(u,nextU,(crossing+pi-angle)/h); }
+					if (nextU <= 0.0) {
+						transmission = 1.0;
 						break;
 					}
-					let useB = (hi == 1);
-					let hCam = select(camA, camB, useB);
-					let hROut = select(rOutA, rOutB, useB);
-					let hPhi = select(0.0, 2.3, useB);
-
-					var acc = vec4f(0.0);
-					var nSamples = 1.0;
-					for (var si = 0; si < 3; si++) {
-						var off = vec2f(0.0);
-						if (si == 1) { off = vec2f(0.34, -0.22); }
-						else if (si == 2) { off = vec2f(-0.22, 0.34); }
-						let d = rayDirFromScreen(screenPos + off * pixelStep, camRight, camUp, camForward, camLens.xy);
-						let tr = kerrTraceRay(bb, bbSampler, vol, volSampler, hCam, d, spin, rPlus, rIsco, clock, hROut, hPhi, fract(jitter + f32(si) * 0.333));
-						acc += tr[0];
-						if (si == 0) {
-							// Only trigger 3-sample rotated AA on the ~3-5% critical photon ring & shadow rim.
-							if (tr[1].x < 0.5) {
-								break;
-							}
-							nSamples = 3.0;
-						}
-					}
-					let col = acc / nSamples;
-					if (hi == 0) {
-						res0 = col;
-					} else {
-						res1 = col;
-					}
+					if (nextU >= 1.0) { break; }
+					prev = u;
+					u = nextU;
+					angle += h;
 				}
 
-				if (!isBinary) {
-					return res0;
+				let az = atan2(c*cos(crossing)-dir.y*s*sin(crossing),dir.x*sin(crossing)) +
+					yaw + max(0.0,companion) * (1.9 - clock*0.18);
+				let front = nucleusDisc(hits.x,dir.x*c,b,az,clock);
+				let back = nucleusDisc(hits.y,dir.x*c,b,az+pi,clock);
+				let ring = abs(b-2.598);
+				let glow = mix(vec3f(1.0,0.31,0.064),vec3f(0.56,0.79,1.0),smoothstep(0.15,1.0,dir.x));
+				let px = max(0.012,pixel);
+				let halo = glow * (0.78 + 0.4*dir.x) * (1.8*exp(-ring/px) + 0.15*exp(-ring*12.0));
+				var rgb = (back.rgb * 0.68 + halo) * (1.0-front.a) + front.rgb;
+				let veil = exp(-abs(p.y+0.18)*1.56) * smoothstep(1.0,3.4,b);
+				rgb += glow * (veil*0.14 + 0.017*exp(-abs(b-3.3)*1.4));
+				var taper = 1.0 - smoothstep(9.0,25.0,b);
+				if (companion >= 0.0) {
+					taper = 1.0 - smoothstep(5.0,11.0,b);
+					let warm = rgb * vec3f(1.24,0.87,0.56);
+					let cool = rgb.r * vec3f(0.14,0.42,1.0) + rgb.g * vec3f(0.13,0.49,0.42) + rgb.b * vec3f(0.24,0.25,0.45);
+					rgb = mix(warm,cool,companion);
 				}
-				if (swapOrder) {
-					return vec4f(res1.rgb + res0.rgb * (1.0 - res1.a), res1.a + res0.a * (1.0 - res1.a));
-				}
-				return vec4f(res0.rgb + res1.rgb * (1.0 - res0.a), res0.a + res1.a * (1.0 - res0.a));
-
-			}
-
-			fn rayDirFromScreen(screenPos: vec2f, camRight: vec3f, camUp: vec3f, camForward: vec3f, fovScale: vec2f) -> vec3f {
-
-				let ndc = vec2f(screenPos.x * 2.0 - 1.0, 1.0 - screenPos.y * 2.0);
-				return normalize(camForward + camRight * (ndc.x * fovScale.x) + camUp * (ndc.y * fovScale.y));
-
-			}
-
-			fn kerrIsco(a: f32) -> f32 {
-
-				let a2 = a * a;
-				let z1 = 1.0 + pow(max(1e-6, 1.0 - a2), 1.0 / 3.0) * (pow(1.0 + a, 1.0 / 3.0) + pow(max(1e-6, 1.0 - a), 1.0 / 3.0));
-				let z2 = sqrt(3.0 * a2 + z1 * z1);
-				return 3.0 + z2 - sqrt(max(0.0, (3.0 - z1) * (3.0 + z1 + 2.0 * z2)));
-
-			}
-
-			fn blackbodySample(bb: texture_2d<f32>, bbSampler: sampler, tempK: f32) -> vec3f {
-
-				let t = clamp(log(max(tempK, 800.0) / 800.0) / 3.6243409, 0.0, 1.0);
-				let u = (0.5 + 255.0 * t) / 256.0;
-				return textureSampleLevel(bb, bbSampler, vec2f(u, 0.5), 0.0).rgb;
-
-			}
-
-			// Page-Thorne radial temperature ratio normalized to 1 at r_peak = (49/36) r_ISCO,
-			// with a smooth plunging-region tail inside r_ISCO (M = 1 units).
-			fn pageThorneTemp(rM: f32, rIsco: f32, rHorizon: f32) -> f32 {
-
-				let rPeak = (49.0 / 36.0) * rIsco;
-				let rEff = max(rM, rIsco);
-				let inner = max(0.0, 1.0 - sqrt(0.92 * rIsco / rEff)) / (1.0 - sqrt(0.92 * 36.0 / 49.0));
-				let q = rPeak / rEff;
-				let qSqrt = sqrt(q);
-				var ratio = qSqrt * sqrt(qSqrt * q) * sqrt(sqrt(inner));
-				if (rM < rIsco) {
-					ratio *= exp(-1.35 * (rIsco - rM) / max(0.05, rIsco - rHorizon));
-				}
-				return ratio;
-
-			}
-
-			// Exact Kerr/Schwarzschild frequency shift g = nu_obs / nu_emit (M = 1 units),
-			// combining relativistic Doppler beaming and gravitational redshift.
-			fn frequencyShift(rM: f32, bPhys: f32, spin: f32, rIsco: f32, rHorizon: f32) -> f32 {
-
-				let rEff = max(rM, rIsco);
-				let r32 = rEff * sqrt(rEff);
-				let num = sqrt(max(0.0, rEff * rEff * (rEff - 3.0) + 2.0 * spin * r32));
-				let den = max(0.35, r32 + spin - bPhys);
-				var g = num / den;
-				if (rM < rIsco) {
-					let lapse = sqrt(max(0.0, 1.0 - rHorizon / max(rM, rHorizon + 1e-4)));
-					let lapseIsco = sqrt(max(1e-4, 1.0 - rHorizon / rIsco));
-					g *= lapse / lapseIsco;
-				}
-				return clamp(g, 0.08, 3.2);
-
-			}
-
-			fn discScaleHeight(r: f32, rIsco: f32, rPlus: f32) -> f32 {
-
-				let flare = smoothstep(rPlus, 1.35 * rIsco, r);
-				return (0.020 * r + 0.018) * flare + 0.016;
-
-			}
-
-			// Pre-warped 3D FBM sampled in seam-free spiral cylindrical coordinates (1 tap/phase).
-			fn sampleSpiralField(vol: texture_3d<f32>, volSampler: sampler, lr: f32, rNoise: f32, yNorm: f32, phi: f32, phase: f32, omegaEff: f32, offset: vec3f) -> f32 {
-
-				let tFlow = phase - 0.5;
-				// Prograde gas advances in +phi; trailing spiral arms satisfy phi + k*ln(r) - omega*t = const.
-				let twist = phi + 4.0 * lr - 4.6 * omegaEff * tFlow;
-				let base = vec3f(cos(twist) * rNoise, yNorm * 0.18 + lr * 1.05, sin(twist) * rNoise) + offset;
-				let n = textureSampleLevel(vol, volSampler, base, 0.0);
-				return clamp(0.58 * n.r + 0.42 * n.g, 0.0, 1.0);
-
-			}
-
-			// Exact Carter-Mino polynomial RK4 step in (u = 1/r, vu, mu = cos(theta), vmu).
-			// Generalized Kerr Binet equation: zero divisions, zero trig, O(1) from r=infinity
-			// to r=r+, zero polar 1/sin^3 singularity, zero horizon 1/Delta stiffness.
-			fn kerrPolyStep(s: vec4f, dtau: f32, cU1: f32, cU2: f32, cU3: f32, cMu1: f32, cMu3: f32) -> vec4f {
-
-				let k1 = vec4f(s.y, ((cU3 * s.x + cU2) * s.x + cU1) * s.x, s.w, (cMu1 + cMu3 * s.z * s.z) * s.z);
-				let s2 = s + (0.5 * dtau) * k1;
-				let k2 = vec4f(s2.y, ((cU3 * s2.x + cU2) * s2.x + cU1) * s2.x, s2.w, (cMu1 + cMu3 * s2.z * s2.z) * s2.z);
-				let s3 = s + (0.5 * dtau) * k2;
-				let k3 = vec4f(s3.y, ((cU3 * s3.x + cU2) * s3.x + cU1) * s3.x, s3.w, (cMu1 + cMu3 * s3.z * s3.z) * s3.z);
-				let s4 = s + dtau * k3;
-				let k4 = vec4f(s4.y, ((cU3 * s4.x + cU2) * s4.x + cU1) * s4.x, s4.w, (cMu1 + cMu3 * s4.z * s4.z) * s4.z);
-				return s + (dtau * (1.0 / 6.0)) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
-
-			}
-
-			// Trace one 3D Kerr null geodesic from camPosM along rayDir, accumulating
-			// volumetric flared-disc emission and extinction along the path.
-			// Column 0: vec4f(rgb, opacity). Column 1.x: 1.0 if pixel lies on critical rim (AA).
-			fn kerrTraceRay(
-				bb: texture_2d<f32>, bbSampler: sampler,
-				vol: texture_3d<f32>, volSampler: sampler,
-				camPos: vec3f, rayDir: vec3f,
-				a: f32, rPlus: f32, rIsco: f32, clock: f32, rOut: f32, phiOffset: f32, jitter: f32
-			) -> mat2x4f {
-
-				let a2 = a * a;
-				let uPlus = 1.0 / rPlus;
-				let r0 = length(camPos);
-				if (r0 <= rPlus * 1.15) {
-					return mat2x4f(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(0.0));
-				}
-
-				// Fast conservative bounding-sphere cull for empty sky outside lensing cone.
-				let bStraight = length(cross(camPos, rayDir));
-				let away = dot(camPos, rayDir) > 0.0;
-				if ((away && r0 > rOut + 2.5) || bStraight > rOut + 4.5) {
-					return mat2x4f(vec4f(0.0), vec4f(0.0));
-				}
-
-				// Observer spherical coordinates in Boyer-Lindquist (X_BL=z, Y_BL=x, Z_BL=y).
-				// Signed inclination: mu0 > 0 above disc, mu0 = 0 edge-on, mu0 < 0 below disc.
-				let mu0 = clamp(camPos.y / r0, -0.999998, 0.999998);
-				let s0 = max(sqrt(max(0.0, 1.0 - mu0 * mu0)), 1e-4);
-				let horizSq = camPos.x * camPos.x + camPos.z * camPos.z;
-				let phi0 = select(0.0, atan2(camPos.x, camPos.z), horizSq > 1e-12);
-				let cp0 = cos(phi0);
-				let sp0 = sin(phi0);
-
-				let er = vec3f(s0 * sp0, mu0, s0 * cp0);
-				let eth = vec3f(mu0 * sp0, -s0, mu0 * cp0);
-				let ephi = vec3f(cp0, 0.0, -sp0);
-
-				let nr = dot(rayDir, er);
-				let nth = dot(rayDir, eth);
-				let nphi = dot(rayDir, ephi);
-
-				// Local ZAMO orthonormal tetrad -> conserved (E=1, Lz, Q_C, K) and Mino velocities.
-				let u0 = 1.0 / r0;
-				let sigma0 = r0 * r0 + a2 * mu0 * mu0;
-				let delta0 = max(1e-4, r0 * r0 - 2.0 * r0 + a2);
-				let A0 = (r0 * r0 + a2) * (r0 * r0 + a2) - a2 * delta0 * s0 * s0;
-				let alpha0 = sqrt(sigma0 * delta0 / A0);
-				let omega0 = 2.0 * a * r0 / A0;
-				let sqrtRatio = sqrt(A0 / sigma0);
-				let sqrtGph = sqrtRatio * s0;
-
-				let E0 = max(1e-4, alpha0 - omega0 * sqrtGph * nphi);
-				let invE = 1.0 / E0;
-				let Lz = -sqrtGph * nphi * invE;
-				let lzOverS = -sqrtRatio * nphi * invE;
-				let pth0 = -sqrt(sigma0) * nth * invE;
-				let Q_C = pth0 * pth0 + mu0 * mu0 * (lzOverS * lzOverS - a2);
-				let K = Q_C + (Lz - a) * (Lz - a);
-
-				// Polynomial acceleration constants in (u = 1/r, mu = cos(theta)).
-				let c2 = a2 - a * Lz;
-				let cU1 = 2.0 * c2 - K;
-				let cU2 = 3.0 * K;
-				let cU3 = 2.0 * (c2 * c2 - a2 * K);
-				let cMu1 = -(Q_C + Lz * Lz - a2);
-				let cMu3 = -2.0 * a2;
-
-				// State: vec4f(u, vu, mu, vmu) integrated backward in Mino time.
-				let vu0 = -(sqrt(sigma0 * delta0) * u0 * u0) * nr * invE;
-				let vmu0 = s0 * pth0;
-				var st = vec4f(u0, vu0, mu0, vmu0);
-				var phi = phi0;
-
-				let invSqrtK = 1.0 / max(sqrt(max(K, 1.0)), 1.0);
-				let dtauOuter = min(0.075, 0.19 * invSqrtK);
-				let dtauInner = min(0.062, 0.175 * invSqrtK);
-				let uEscape = 1.0 / max(r0 * 1.05, rOut + 4.5);
-				let cycle = clock * 0.085;
-				let pFlow0 = fract(cycle);
-				let pFlow1 = fract(cycle + 0.5);
-				let wFlow0 = 1.0 - abs(2.0 * pFlow0 - 1.0);
-				let wFlow1 = 1.0 - wFlow0;
-
-				var accum = vec3f(0.0);
-				var T = 1.0;
-				var r = r0;
-				var captured = false;
-				var firstSlab = true;
-				var nearSteps = 0;
-				var crossings = 0;
-
-				for (var step = 0; step < 72; step++) {
-					let u = st.x;
-					if (u >= uPlus * 0.98) {
-						captured = true;
-						break;
-					}
-					if (u <= 0.0 || (u < uEscape && st.y < 0.0)) {
-						break;
-					}
-
-					let mu = st.z;
-					let yCurr = r * mu;
-					// Vertical-velocity-aware slab step: keeps |dy| <= 0.65 H across thin crossings
-					// while allowing horizontal/edge-on rays to march logarithmically across the front
-					// disc in ~16 steps instead of exhausting steps before the horizon or photon sphere.
-					var dtau = dtauInner;
-					if (r > rOut + 2.0) {
-						dtau = dtauOuter;
-					} else {
-						let H = discScaleHeight(r, rIsco, rPlus);
-						if (abs(yCurr) < 2.8 * H) {
-							let dydtau = abs(r * st.w - mu * st.y * r * r);
-							let vertStep = 0.65 * H / max(dydtau, 1e-4);
-							let horizStep = max(0.32 * u, 0.125) * u;
-							dtau = min(dtau, max(8e-5, min(vertStep, horizStep)));
-							if (firstSlab) {
-								dtau *= 0.80 + 0.40 * jitter;
-								firstSlab = false;
-							}
-						}
-					}
-
-					let nextSt = kerrPolyStep(st, dtau, cU1, cU2, cU3, cMu1, cMu3);
-					let uNext = nextSt.x;
-					let muNext = clamp(nextSt.z, -1.0, 1.0);
-
-					if (uNext <= 0.0) {
-						break;
-					}
-					let rNext = 1.0 / max(uNext, 1e-6);
-
-					// Midpoint azimuthal advance (regularized near exact poles where |y| >> H).
-					let rMid = 0.5 * (r + rNext);
-					let muMid = 0.5 * (mu + muNext);
-					let deltaMid = max(1e-3, rMid * rMid - 2.0 * rMid + a2);
-					let s2Mid = max(1.0 - muMid * muMid, 1e-3);
-					var dphiStep = -dtau * (a * (2.0 * rMid - a * Lz) / deltaMid + Lz / s2Mid);
-					if (s2Mid < 0.02) {
-						dphiStep = clamp(dphiStep, -1.5, 1.5);
-					}
-					let phiNext = phi + dphiStep;
-
-					let dmu = muNext - mu;
-					if (rMid < 5.5 && rMid > rPlus * 1.15) {
-						nearSteps += 1;
-					}
-					// Strict sign-change test avoids false crossings for exact equatorial (mu == 0) rays.
-					let crossed = ((mu > 1e-5 && muNext <= 0.0) || (mu < -1e-5 && muNext >= 0.0));
-					if (crossed && rMid > rPlus * 1.02 && rMid < rOut * 1.15) {
-						crossings += 1;
-					}
-
-					// Evaluate volumetric flared disc ONLY when inside the slab or crossing the equator.
-					if (rMid > rPlus * 1.02 && rMid < rOut) {
-						let yNext = rNext * muNext;
-						let yMid = 0.5 * (yCurr + yNext);
-						let hMid = discScaleHeight(rMid, rIsco, rPlus);
-						if (abs(yMid) < 2.4 * hMid || crossed) {
-							var rEval = rMid;
-							var yEval = yMid;
-							var phiEval = phi + 0.5 * dphiStep + phiOffset;
-							let dr = rNext - r;
-							let sMid = sqrt(max(0.0, 1.0 - muMid * muMid));
-							let dthApprox = dmu / max(sMid, 0.15);
-							var ds = sqrt(dr * dr + rMid * rMid * (dthApprox * dthApprox + sMid * sMid * dphiStep * dphiStep));
-
-							// Analytic Gaussian-slab guard for steep high-order photon-ring crossings
-							// so razor-thin n=1, n=2, n=3 crossings never under-integrate or break up.
-							if (crossed && abs(yNext - yCurr) > 0.45 * hMid) {
-								let frac = clamp(abs(yCurr) / max(abs(yCurr) + abs(yNext), 1e-5), 0.0, 1.0);
-								rEval = 1.0 / max(mix(u, uNext, frac), 1e-5);
-								phiEval = phi + frac * dphiStep + phiOffset;
-								yEval = 0.0;
-								let hCross = discScaleHeight(rEval, rIsco, rPlus);
-								let cosAlpha = max(abs(yNext - yCurr) / max(ds, 1e-5), 0.14);
-								ds = min(ds, 2.506628 * hCross / cosAlpha);
-							}
-
-							let hEval = discScaleHeight(rEval, rIsco, rPlus);
-							let yNorm = yEval / max(hEval, 0.014);
-							let rhoZ = exp(-0.5 * yNorm * yNorm);
-							let innerRho = smoothstep(rPlus * 1.01, rIsco * 0.86, rEval);
-							let outerRho = 1.0 - smoothstep(rOut * 0.44, rOut, rEval);
-							let radialFalloff = sqrt(rIsco / max(rEval, rIsco));
-							let rhoR = innerRho * outerRho * radialFalloff;
-
-							if (rhoR * rhoZ > 0.0025) {
-								let rEff = max(rEval, rIsco);
-								let lr = log(max(rEval, 1.0));
-								let rNoise = 0.35 + 0.15 * sqrt(rEval);
-								let omegaEff = 1.0 / (rEff * sqrt(rEff) + a);
-								var fbm = 0.0;
-								if (wFlow0 > 0.02) {
-									fbm += wFlow0 * sampleSpiralField(vol, volSampler, lr, rNoise, yNorm, phiEval, pFlow0, omegaEff, vec3f(0.0));
-								}
-								if (wFlow1 > 0.02) {
-									fbm += wFlow1 * sampleSpiralField(vol, volSampler, lr, rNoise, yNorm, phiEval, pFlow1, omegaEff, vec3f(0.37, 0.53, 0.71));
-								}
-								var clump = smoothstep(0.24, 0.82, fbm);
-								if (crossings >= 2) {
-									clump = mix(clump, 0.68, select(0.28, 0.65, crossings >= 3));
-								}
-								// Density drives BOTH emission and extinction so gaps are see-through
-								// while cumulative optical depth across n=1,2,3 windings builds a crisp photon ring.
-								let density = rhoR * rhoZ * (0.045 + 0.955 * clump * clump);
-								let kappa = 0.48;
-								let dTau = kappa * density * ds;
-								let ext = exp(-dTau);
-								let alpha = 1.0 - ext;
-
-								let tRatio = pageThorneTemp(rEval, rIsco, rPlus);
-								let g = frequencyShift(rEval, Lz, a, rIsco, rPlus);
-								let tempObs = 6100.0 * tRatio * g * (0.88 + 0.24 * clump);
-								let bbCol = blackbodySample(bb, bbSampler, tempObs);
-								let beam = pow(g, 3.5);
-								let tEmit = tRatio * tRatio * sqrt(max(tRatio, 0.0));
-								let source = bbCol * (3.15 * tEmit * beam * (0.28 + 1.32 * clump));
-
-								accum += T * alpha * source;
-								if (crossed && crossings >= 3) {
-									// Compensate finite-step truncation of the unresolved n>=3 optically-thin
-									// multi-winding critical photon-ring series (naturally occluded by T).
-									let ringZone = 1.0 - smoothstep(rIsco * 2.4, rIsco * 5.0, rEval);
-									let ringScale = 2.6 * tEmit * (1.25 * g + 0.75 * sqrt(beam)) * rhoR * ringZone;
-									accum += T * bbCol * ringScale;
-								}
-								T *= ext;
-								if (T < 0.01) {
-									T = 0.0;
-									break;
-								}
-							}
-						}
-					}
-
-					st = vec4f(uNext, nextSt.y, muNext, nextSt.w);
-					r = rNext;
-					phi = phiNext;
-				}
-
-				if (st.x >= uPlus * 0.96 || (st.x > 0.24 && st.y >= 0.0)) {
-					captured = true;
-				}
-				let skyT = select(T, 0.0, captured);
-				let needAA = (crossings >= 3) || (captured && (crossings >= 2 || nearSteps >= 12)) || (!captured && crossings == 2 && nearSteps >= 14);
-				return mat2x4f(vec4f(accum, 1.0 - skyT), vec4f(select(0.0, 1.0, needAA), 0.0, 0.0, 0.0));
+				transmission *= (1.0-back.a*taper) * (1.0-front.a*taper);
+				return vec4f(rgb*taper,1.0-transmission);
 
 			}
 			` );
@@ -5812,15 +5197,8 @@
 			const pairDirection = new THREE.Vector3();
 			const pairProjection = uniform( new THREE.Vector2( 1, 1 ) );
 			const discAxis = uniform( new THREE.Vector2() );
-			const bhCamPos = uniform( new THREE.Vector3( 0, 0, 30 ) );
-			const bhCamRight = uniform( new THREE.Vector3( 1, 0, 0 ) );
-			const bhCamUp = uniform( new THREE.Vector3( 0, 1, 0 ) );
-			const bhCamForward = uniform( new THREE.Vector3( 0, 0, - 1 ) );
-			const bhCamLens = uniform( new THREE.Vector4( 0.66, 0.37, 0.9, 0 ) );
-			const bhBinary = uniform( new THREE.Vector4() );
 			const centreView = new THREE.Vector3();
 			const normalView = new THREE.Vector3();
-			const KERR_SPIN = 0.9;
 
 			// 2 GM / c² for one nominal solar mass, in kilometres.
 			const solarHorizonKm = 2.953250076;
@@ -5872,8 +5250,6 @@
 				controls.minDistance = enabled && centred && canFollowCentre() ?
 					nucleusMinDistance( currentGalaxy, currentStats.mass ) : 0.001;
 				lensView.value.w = 0;
-				sceneBloom.strength.value = 0.52;
-				sceneBloom.radius.value = 0.52;
 				// This is a post-process. Project XY independently of the sky's near
 				// clip plane, which can be well outside the observer at this scale.
 				if ( ! enabled || depth <= 0 ) return;
@@ -5890,22 +5266,6 @@
 				discAxis.value.set( Math.cos( angle ), Math.sin( angle ) );
 				const tilt = Math.asin( THREE.MathUtils.clamp( camera.position.y / camera.position.length(), - 1, 1 ) );
 				lensView.value.set( tilt, Math.atan2( camera.position.x, camera.position.z ), skyTime.value, radiusPixels );
-
-				// 3D finite-distance camera basis in gravitational units (M = 1, R_s = 2 M).
-				const invM = 2 / rs;
-				bhCamPos.value.copy( camera.position ).multiplyScalar( invM );
-				const m = camera.matrixWorld.elements;
-				bhCamRight.value.set( m[ 0 ], m[ 1 ], m[ 2 ] ).normalize();
-				bhCamUp.value.set( m[ 4 ], m[ 5 ], m[ 6 ] ).normalize();
-				bhCamForward.value.set( - m[ 8 ], - m[ 9 ], - m[ 10 ] ).normalize();
-				const tanHalfFov = 1 / camera.projectionMatrix.elements[ 5 ];
-				bhCamLens.value.set( camera.aspect * tanHalfFov, tanHalfFov, KERR_SPIN, skyTime.value );
-
-				// Keep optical bloom crisp and selective on the hot approaching cusp without washing out the shadow.
-				const resolvedWeight = THREE.MathUtils.smoothstep( radiusPixels, 0.22, 1.7 );
-				sceneBloom.strength.value = THREE.MathUtils.lerp( 0.52, 0.36, resolvedWeight );
-				sceneBloom.radius.value = THREE.MathUtils.lerp( 0.52, 0.46, resolvedWeight );
-
 				if ( binary ) {
 
 					// A circular orbit in the local XZ plane. Project once per frame.
@@ -5915,14 +5275,11 @@
 					// close pairs from aliasing and massive pairs visibly in motion.
 					const cycle = THREE.MathUtils.clamp( binary.period / 1440, 12, 48 );
 					const phase = 0.2 + skyTime.value * turn / cycle;
-					const cx = Math.cos( phase ), sz = Math.sin( phase );
-					const primary = binary.primary / currentStats.mass;
-					// Binary separation in M = 1 units (R_s = 2 M).
-					bhBinary.value.set( primary, 2 * binary.separation * cx, 2 * binary.separation * sz, 0 );
-					pairDirection.set( cx, 0, sz )
+					pairDirection.set( Math.cos( phase ), 0, Math.sin( phase ) )
 						.transformDirection( camera.matrixWorldInverse ).multiplyScalar( binary.separation );
 					const { x, y, z } = pairDirection;
 					const axis = discAxis.value;
+					const primary = binary.primary / currentStats.mass;
 					pairOrbit.value.set( primary, x * axis.x + y * axis.y, y * axis.x - x * axis.y, z );
 					// Each member lies at its own depth relative to the barycentre.
 					const dz = z * rs / depth;
@@ -5931,7 +5288,6 @@
 				} else {
 
 					pairOrbit.value.setScalar( 0 );
-					bhBinary.value.setScalar( 0 );
 
 				}
 
@@ -5957,110 +5313,41 @@
 			const orbital = orbitalPass.getTextureNode(), close = nearPass.getTextureNode();
 			const foreground = vec4( close.rgb.add( orbital.rgb.mul( close.a.oneMinus() ) ), close.a.add( orbital.a.mul( close.a.oneMinus() ) ) );
 			const beauty = vec4( foreground.rgb.add( sky.rgb.mul( foreground.a.oneMinus() ) ), 1 );
+			const litScene = beauty.add( bloom( shining( beauty, foreground.a ), 0.52, 0.52, 0.28 ) );
+			pipeline.outputNode = Fn( () => {
 
-			// Evaluate the black hole once per frame into an HDR HalfFloat target
-			// BEFORE bloom, packing solidMask into alpha so shining() gates BH pixels
-			// by post-exposure luminance without re-marching inside Bloom_highPass.
-			class HalfFloatPassNode extends THREE.Node {
-
-				constructor( inputNode ) {
-
-					super( 'vec4' );
-					this.inputNode = inputNode;
-					this._size = new THREE.Vector2();
-					this._renderTarget = new THREE.RenderTarget( 1, 1, { depthBuffer: false, type: THREE.HalfFloatType } );
-					this._renderTarget.texture.name = 'Nucleus Composite';
-					this._renderTarget.texture.generateMipmaps = false;
-					this._material = null;
-					this._quad = new THREE.QuadMesh();
-					this._textureOutput = passTexture( this, this._renderTarget.texture );
-					this.updateBeforeType = THREE.NodeUpdateType.FRAME;
-
-				}
-
-				updateBefore( frame ) {
-
-					const { renderer } = frame;
-					this._rendererState = THREE.RendererUtils.resetRendererState( renderer, this._rendererState );
-					const size = renderer.getDrawingBufferSize( this._size );
-					this._renderTarget.setSize( size.width, size.height );
-					renderer.setRenderTarget( this._renderTarget );
-					this._quad.material = this._material;
-					this._quad.name = 'Nucleus / Composite';
-					this._quad.render( renderer );
-					THREE.RendererUtils.restoreRendererState( renderer, this._rendererState );
-
-				}
-
-				setup( builder ) {
-
-					const sharedContext = context( builder.getSharedContext() );
-					this._material = this._material || new THREE.NodeMaterial();
-					this._material.contextNode = sharedContext;
-					this._material.fragmentNode = this.inputNode;
-					this._material.name = 'Nucleus_composite';
-					this._material.needsUpdate = true;
-					return this._textureOutput;
-
-				}
-
-			}
-
-			const composeNucleus = Fn( () => {
-
-				const result = beauty.rgb.toVar();
-				const solid = foreground.a.toVar();
+				const result = litScene.toVar();
 				const delta = screenUV.sub( lensOrigin );
 				// Fade an unresolved nucleus by projected area. Keep the lens
 				// invisible until the shadow is large enough to sample.
 				const resolved = smoothstep( 0.22, 1.7, lensView.w );
 				const kernel = delta.mul( lensSize );
 				const light = kernel.dot( kernel ).mul( - 0.38 ).exp().mul( lensView.w.pow2().mul( 12 ).min( 1 ) ).mul( resolved.oneMinus() );
-				result.addAssign( vec3( 2.3, 1.2, 0.58 ).mul( light ) );
+				result.rgb.addAssign( vec3( 2.3, 1.2, 0.58 ).mul( light ) );
 				const pixel = lensView.w.max( 0.01 ).reciprocal();
 				const xy = delta.mul( lensSize ).mul( vec2( 1, - 1 ) ).mul( pixel );
 				const p = vec2( xy.dot( discAxis ), xy.y.mul( discAxis.x ).sub( xy.x.mul( discAxis.y ) ) );
 				const radius = p.length();
-				If( lensView.w.greaterThan( 0.22 ).and( radius.lessThan( 36 ) ), () => {
+				If( lensView.w.greaterThan( 0.22 ).and( radius.lessThan( 32 ) ), () => {
 
-					const pixelStep = lensSize.max( vec2( 1 ) ).reciprocal();
-					const pixelCoord = screenUV.mul( lensSize );
-					const ray = nucleusLens(
-						blackbodyTex, sampler( blackbodyTex ),
-						discNoiseTex, sampler( discNoiseTex ),
-						screenUV, pixelStep, pixelCoord,
-						bhCamPos, bhCamRight, bhCamUp, bhCamForward,
-						bhCamLens, bhBinary
-					).toVar();
-					const mask = smoothstep( 24, 36, radius ).oneMinus().mul( resolved );
+					const ray = nucleusLens( p, lensView.x, lensView.y, lensView.z, pairOrbit.x, pairOrbit.yzw, pairProjection, pixel ).toVar();
+					const mask = smoothstep( 20, 32, radius ).oneMinus().mul( resolved );
 					const bend = nucleusBend( p, pairOrbit.x, pairOrbit.yz, pairProjection ).toVar();
 					// Undo the disc basis and the Y flip before sampling the scene.
 					const offset = vec2(
 						bend.x.mul( discAxis.x ).sub( bend.y.mul( discAxis.y ) ),
 						bend.x.mul( discAxis.y ).add( bend.y.mul( discAxis.x ) ).negate()
-					).mul( smoothstep( 12, 36, radius ).oneMinus() ).div( lensSize.mul( pixel ) );
+					).mul( smoothstep( 12, 32, radius ).oneMinus() ).div( lensSize.mul( pixel ) );
 					const uv = screenUV.sub( offset ).clamp( 0, 1 );
 					const stars = sky.sample( uv ).level( 0 ).rgb;
-					const exposureBoost = float( 1.0 ).div( toneMappingExposure.max( 0.05 ) );
-					// Soft-shoulder extreme spikes so 0.5x bloom stays selective without milking out the shadow.
-					const peak = ray.rgb.r.max( ray.rgb.g ).max( ray.rgb.b );
-					const knee = peak.greaterThan( 5.5 ).select( float( 5.5 ).add( peak.sub( 5.5 ).div( peak.sub( 5.5 ).mul( 0.25 ).add( 1.0 ) ) ).div( peak.max( 1e-4 ) ), float( 1.0 ) );
-					const halo = ray.rgb.mul( knee ).mul( exposureBoost ).mul( float( 0.78 ).add( lensView.w.mul( 0.015 ).min( 0.22 ) ) );
-					const behind = stars.mul( ray.a.oneMinus() );
-					result.assign( mix( result, halo.add( behind ), mask ) );
-					// Gate all BH shadow and disc pixels through shining()'s post-exposure threshold
-					// while leaving empty sky outside the disc free to sparkle normally.
-					const bhActive = ray.a.max( ray.r.max( ray.g ).max( ray.b ) );
-					solid.assign( solid.max( mask.mul( smoothstep( 0.002, 0.02, bhActive ) ) ) );
+					const halo = ray.rgb.mul( float( 0.78 ).add( lensView.w.mul( 0.015 ).min( 0.22 ) ) );
+					const behind = stars.mul( ray.a.oneMinus() ).mul( smoothstep( 1, 15, bend.z ).mul( 0.84 ).add( 0.16 ) );
+					result.rgb.assign( mix( result.rgb, halo.add( behind ), mask ) );
 
 				} );
-				return vec4( result, solid );
+				return result;
 
 			} )();
-
-			const sceneWithBH = new HalfFloatPassNode( composeNucleus );
-			const sceneBloom = bloom( shining( sceneWithBH, sceneWithBH.a ), 0.52, 0.52, 0.28 );
-			pipeline.outputNode = vec4( sceneWithBH.rgb.add( sceneBloom.rgb ), 1 );
 
 			// The same frame with the galaxy taken from its photograph.
 			const backdrop = createBackdrop( { renderer, scene, prepare( view, size ) {
@@ -10060,26 +9347,6 @@
 
 			}
 
-			// Hero black-hole arrival pose: ~12 degrees above the equatorial disc plane
-			// with an intentional 13.5-degree camera roll (bright approaching wing lower-left).
-			function nucleusArrivalFrame( fromDirection ) {
-
-				const elevRad = THREE.MathUtils.degToRad( 12 );
-				const rollRad = THREE.MathUtils.degToRad( 13.5 );
-				const horiz = new THREE.Vector3( fromDirection.x, 0, fromDirection.z );
-				if ( horiz.lengthSq() < 1e-10 ) horiz.set( 0, 0, 1 );
-				else horiz.normalize();
-				const goalDir = horiz.multiplyScalar( Math.cos( elevRad ) );
-				goalDir.y = Math.sin( elevRad );
-				const forward = goalDir.clone().negate();
-				const discNormal = new THREE.Vector3( 0, 1, 0 );
-				const levelRight = new THREE.Vector3().crossVectors( forward, discNormal ).normalize();
-				const levelUp = new THREE.Vector3().crossVectors( levelRight, forward ).normalize();
-				const goalUp = levelUp.multiplyScalar( Math.cos( rollRad ) ).addScaledVector( levelRight, Math.sin( rollRad ) ).normalize();
-				return { goalDir, goalUp };
-
-			}
-
 			function flyToNucleus( immediate = false ) {
 
 				if ( ! currentStats.mass || systemFlight || intro ) return;
@@ -10096,33 +9363,24 @@
 				const target = controls.target.clone();
 				// Keep the viewing ray until the origin has been centred.
 				const aim = target.sub( from ).setLength( from.length() ).add( from );
-				const startDir = from.clone().normalize();
-				const startUp = camera.up.clone().normalize();
-				const { goalDir, goalUp } = nucleusArrivalFrame( startDir );
 				const duration = THREE.MathUtils.clamp( Math.abs( Math.log( end / from.length() ) ) * 0.31, 1.25, 9 );
-				nucleusFlight = { from, fromLen: from.length(), startDir, startUp, goalDir, goalUp, aim, end, elapsed: 0, duration };
+				nucleusFlight = { from, aim, end, elapsed: 0, duration };
 				if ( immediate === true || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) approachNucleus( duration );
 
 			}
 
 			function approachNucleus( dt ) {
 
-				const { fromLen, startDir, startUp, goalDir, goalUp, aim, end } = nucleusFlight;
+				const { from, aim, end } = nucleusFlight;
 				nucleusFlight.elapsed += dt;
 				const t = THREE.MathUtils.smoothstep( nucleusFlight.elapsed, 0, nucleusFlight.duration );
-				const along = ( end / fromLen ) ** t;
-				const dir = startDir.clone().lerp( goalDir, t ).normalize();
-				camera.up.copy( startUp ).lerp( goalUp, t ).normalize();
-				camera.position.copy( dir ).multiplyScalar( fromLen * along );
+				const along = ( end / from.length() ) ** t;
+				camera.position.copy( from ).multiplyScalar( along );
 				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( t, 0, 0.25 ) ) );
 				camera.lookAt( controls.target );
 				if ( t === 1 ) {
 
 					nucleusFlight = null;
-					controls.dispose();
-					controls = createControls();
-					controls.target.setScalar( 0 );
-					camera.lookAt( controls.target );
 					if ( currentStats.mass && epochLight.value > 0 ) controls.minDistance = nucleusMinDistance();
 
 				}
@@ -10191,7 +9449,6 @@
 						if ( nucleus ) {
 
 							// advanceJourney converts this distance to the new galaxy's units.
-							journey.nucleus = true;
 							journey.end = coreDistance( target, physical( target, false ).mass ) * diameterOf( target ) / diameterOf( currentGalaxy );
 
 						}

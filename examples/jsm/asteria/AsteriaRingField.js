@@ -12,7 +12,7 @@
 // All GPU memory is shared by every ring, since the pilot is only ever inside one.
 import * as THREE from 'three/webgpu';
 import {
-	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, positionGeometry, positionWorld,
+	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, modelViewProjection, positionGeometry, positionWorld,
 	sampler, storage, texture, texture3D, uint, uintBitsToFloat, uniform, uniformArray, unpackHalf2x16, unpackUnorm4x8, varying, vec2, vec3, vec4, vertexIndex, wgslFn
 } from 'three/tsl';
 import { RING_INNER, RING_OUTER, RING_SAMPLES, ringProfile } from './AsteriaGasGiant.js';
@@ -623,8 +623,15 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		const here = uniform( new THREE.Vector3() ), sun = uniform( new THREE.Vector3( 0, 1, 0 ) ), anchor = uniform( new THREE.Vector2() );
 		const point = here.add( positionWorld.div( metres ) );
 		const colour = giantRing( { rings, ringsSampler: sampler( rings ), point: vec3( point.x, point.z, 0 ), eye: here, light: sun, sunlight, body: uniform( body ) } );
-		const material = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide } );
+		const material = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, side: THREE.DoubleSide } );
 		material.name = 'Ring sheet near';
+		// Drawn on the far plane after the blocks, so it only fills the gaps between them.
+		material.vertexNode = Fn( () => {
+
+			const p = modelViewProjection;
+			return vec4( p.xy, p.w, p.w );
+
+		} )();
 		const d = positionWorld.length();
 		const left = ringLeft( { d, reach: reach.mul( metres ), low, haze: float( HAZE ), dust: dustAt( vec2( point.x, point.z ).length() ) } );
 		const grain = ringGrain( { at: positionWorld, anchor } );
@@ -707,8 +714,9 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			const cockpit = view.position.lengthSq() < 1;
 			const clear = renderer.autoClear;
 			renderer.autoClear = false;
-			if ( close ) {
+			const sheetDraw = () => {
 
+				if ( ! close ) return;
 				sheet ??= nearSheet();
 				const { scene, camera, mesh, here, sun, anchor } = sheet;
 				camera.fov = view.fov;
@@ -725,11 +733,14 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 				anchor.value.set( ( cx % 4096 + 4096 ) % 4096, ( cz % 4096 + 4096 ) % 4096 );
 				renderer.render( scene, camera );
 
-			}
+			};
 
 			if ( ! live ) {
 
+				renderer.clearDepth();
+				sheetDraw();
 				renderer.autoClear = clear;
+				field.cpu = performance.now() - began;
 				return;
 
 			}
@@ -835,6 +846,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			u.gain.value = gain ? gain.value : 1;
 			field.tiles = count;
 			engine.draw( count );
+			sheetDraw();
 			renderer.autoClear = clear;
 			field.cpu = performance.now() - began;
 			// Pull the reach in before a level fills up, and let it out again slowly.

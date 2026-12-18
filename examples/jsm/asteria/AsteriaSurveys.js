@@ -264,11 +264,12 @@ export function* runSurvey( job ) {
 
 }
 
-function buffers( survey ) {
+// Every buffer a finished survey can hand over without copying, each once.
+export function transfers( survey ) {
 
 	const list = [ survey.heights, survey.surface, survey.blend, survey.rock, ...survey.keep ? [ survey.keep ] : [] ];
 	for ( const value of Object.values( survey.rivers ) ) if ( ArrayBuffer.isView( value ) ) list.push( value );
-	return list.map( array => array.buffer );
+	return [ ...new Set( list.map( array => array.buffer ) ) ];
 
 }
 
@@ -277,9 +278,10 @@ function buffers( survey ) {
  * planet at a place in the flight's frame, margin( x, z ) metres outside a
  * prepared landing site. toPlanet( x, z, out ) and toFlight( p, out ) turn a
  * place in the flight's frame into metres from the planet's centre in the
- * planet's own frame, and back.
+ * planet's own frame, and back. frost says whether anything can lie as snow
+ * or frost on the planet, and so whether to work out where it drifts.
  */
-export function createSurveys( { radius, natural, seed, base, margin, toPlanet, toFlight, wear = WET, worker = typeof Worker !== 'undefined' } ) {
+export function createSurveys( { radius, natural, seed, base, margin, toPlanet, toFlight, wear = WET, frost = true, worker = typeof Worker !== 'undefined' } ) {
 
 	const lattice = createLattice( { radius, natural } );
 	const entries = new Map();
@@ -610,7 +612,7 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 				total += w;
 				if ( ! main ) continue;
 				best = w;
-				water.drift = drift( entry.survey, cx, cy );
+				if ( frost ) water.drift = drift( entry.survey, cx, cy );
 
 			}
 
@@ -654,7 +656,7 @@ if ( typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalSco
 	self.onmessage = ( { data } ) => {
 
 		const survey = finish( runSurvey( data ) );
-		self.postMessage( { key: data.key, survey }, buffers( survey ) );
+		self.postMessage( { key: data.key, survey }, transfers( survey ) );
 
 	};
 

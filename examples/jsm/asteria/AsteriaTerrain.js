@@ -266,7 +266,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// worlds keep the valleys, fans and screes of old floods and slides.
 	// Every caller reads the worn height: mesh, hull, plants and walker.
 	const wear = wearOf( planet );
-	const basin = wear ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, wear.limit ), margin: landingMargin, wear } ) : null;
+	const frost = wet || icy || ( planet.temperature ?? 300 ) < 255 && ( planet.air?.pressure ?? 0 ) > 1e-4;
+	const basin = wear ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, wear.limit ), margin: landingMargin, wear, frost } ) : null;
 	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity, drift: 0 };
 	let revision = 0, refresh = 0, woods = false;
 
@@ -795,7 +796,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 				// Frost on a cold dry world: on its summits and towards its poles,
 				// thickest in the lee and in hollows.
 				const { snow: line } = climateLines( x, z );
-				snow = smooth( h + broad * 140 + 420 * wind, line - 300, line + 450 );
+				snow = smooth( h + broad * 140 + 420 * wind, line + 900, line + 1800 );
 
 			}
 			if ( lava ) {

@@ -364,7 +364,7 @@ function* evolve( grid, ground, rise, passes, guard, work, wear = WET, seed = 0 
 const NEIGHBOURS = [ [ - 1, 0, 1 ], [ 1, 0, 1 ], [ 0, - 1, 1 ], [ 0, 1, 1 ], [ - 1, - 1, Math.SQRT2 ], [ 1, - 1, Math.SQRT2 ], [ - 1, 1, Math.SQRT2 ], [ 1, 1, Math.SQRT2 ] ];
 
 // How today's wet worlds wear down. AsteriaWear.js describes the others.
-export const WET = Object.freeze( { liquid: 'water', flow: 1, hills: 1, talus: 0.78, cliff: 0.78, beds: 0, creep: 0.11, deposit: 0, detail: 0.08, wind: 0, slides: false, limit: 700, smoothing: 4 } );
+export const WET = Object.freeze( { liquid: 'water', flow: 1, hills: 1, lift: 1, talus: 0.78, cliff: 0.78, beds: 0, creep: 0.11, deposit: 0, detail: 0.08, wind: 0, slides: false, limit: 700, smoothing: 4 } );
 
 // Hard and soft beds by height above the sea, about thick metres apart.
 // Layers lie level, as they were laid down, and vary in thickness so no two
@@ -426,11 +426,11 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 
 		}
 
-		const relief = reliefOf( base[ i ], region ) * wear.hills;
-		const h = base[ i ] + rough * relief;
+		const relief = reliefOf( base[ i ], region );
+		const h = base[ i ] + rough * relief * wear.hills;
 		// Water goes around protected ground instead of through it.
 		ground[ i ] = outlet[ i ] ? heights[ i ] : Math.max( 1, h + 180 * protect );
-		rise[ i ] = 0.034 * relief * ( 1 + 0.7 * rough );
+		rise[ i ] = 0.034 * relief * ( 1 + 0.7 * rough ) * wear.lift;
 		if ( ( i & 32767 ) === 32767 ) yield;
 
 	}
@@ -482,10 +482,10 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 		yield* blur( flat, m, 2 );
 		for ( let k = 0; k < size; k ++ ) {
 
-			const relief = reliefOf( flat[ k ], wide.region[ k ] ) * wear.hills;
+			const relief = reliefOf( flat[ k ], wide.region[ k ] );
 			coarse.outlet[ k ] = wide.heights[ k ] <= 0 || rimOf( k, m ) === 0 ? 1 : 0;
-			low[ k ] = coarse.outlet[ k ] ? wide.heights[ k ] : Math.max( 1, flat[ k ] + wide.rough[ k ] * relief );
-			lift[ k ] = 2.2 * 0.034 * relief * ( 1 + 0.7 * wide.rough[ k ] );
+			low[ k ] = coarse.outlet[ k ] ? wide.heights[ k ] : Math.max( 1, flat[ k ] + wide.rough[ k ] * relief * wear.hills );
+			lift[ k ] = 2.2 * 0.034 * relief * ( 1 + 0.7 * wide.rough[ k ] ) * wear.lift;
 
 		}
 
@@ -524,8 +524,22 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 	const fine = work( total );
 	const grid = { n, spacing, outlet };
 	yield* evolve( grid, ground, rise, 5, guard, fine, wear, seed );
-	// Dry ground goes on slumping long after the last flood.
-	if ( wear !== WET ) yield* evolve( grid, ground, rise, 10, guard, fine, { ...wear, flow: 0, deposit: 0 }, seed );
+	if ( wear !== WET ) {
+
+		// Dry ground goes on slumping long after the last flood.
+		yield* evolve( grid, ground, rise, 10, guard, fine, { ...wear, flow: 0, deposit: 0 }, seed );
+		// The land rose as its rivers cut down. Take that rise away again, so
+		// crests stay where the planet put them and only the valleys sink:
+		// canyons, as deep as the rivers held their beds below the plateau.
+		if ( wear.flow > 0 ) for ( let i = 0; i < total; i ++ ) {
+
+			if ( outlet[ i ] || guard && guard[ i ] > 0 ) continue;
+			const x = i % n, y = ( i - x ) / n;
+			ground[ i ] = Math.max( 1, ground[ i ] - 5 * rise[ i ] - 14 * sampleGrid( lift, m, ( x - 0.5 ) / 2 + shift, ( y - 0.5 ) / 2 + shift ) );
+
+		}
+
+	}
 	// One more pass settles the channels on the finished ground.
 	yield* flood( grid, ground, fine.filled, fine.receiver, fine.order );
 	accumulate( grid, fine.receiver, fine.order, fine.area );

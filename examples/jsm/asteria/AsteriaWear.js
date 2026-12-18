@@ -26,6 +26,8 @@ export const REPOSE = Math.tan( 32 * Math.PI / 180 );
  * A planet with seas of another liquid names it here and brings its own look.
  * flow: how strongly running liquid ever cut valleys, 0 to 1.
  * hills: share of the survey's own hills under the planet's relief.
+ * lift: how fast the land rose while its rivers cut down, against today's
+ * wet worlds. Dry worlds give the rise back, keeping only their valleys.
  * talus: steepest slope, as rise over run, where loose ground rests.
  * cliff: the same for the hardest beds, which stand as cliffs.
  * beds: 0 to 1, how strongly the rock is layered into hard and soft beds.
@@ -54,20 +56,20 @@ export function wearOf( planet ) {
 
 		// Thick, hot air over a cloud world never let rain reach the ground.
 		const rain = surface === 'cloud' ? 0.25 : 0.55 + 0.35 * air;
-		return { liquid: null, flow: rain, hills: 0.08, talus: REPOSE, cliff: 2.4, beds: 0.85, creep: 0.025, deposit: 1, detail: 0.2, wind: surface === 'cloud' ? 0.35 : 1, slides: false, limit: 160, smoothing: 0 };
+		return { liquid: null, flow: rain, hills: 0.08, lift: 0.75, talus: REPOSE, cliff: 2.4, beds: 0.85, creep: 0.025, deposit: 1, detail: 0.2, wind: surface === 'cloud' ? 0.35 : 1, slides: false, limit: 160, smoothing: 0 };
 
 	}
 
 	if ( surface === 'ice' ) {
 
-		return { liquid: null, flow: 0.6 * air, hills: 0.1 * air, talus: 0.7, cliff: 1.8, beds: 0.45, creep: 0.03 * air, deposit: 0.7, detail: 0.25, wind: 0.35 * air, slides: air < 0.5, limit: 160, smoothing: 0 };
+		return { liquid: null, flow: 0.6 * air, hills: 0.1 * air, lift: 0.6, talus: 0.7, cliff: 1.8, beds: 0.45, creep: 0.03 * air, deposit: 0.7, detail: 0.25, wind: 0.35 * air, slides: air < 0.5, limit: 160, smoothing: 0 };
 
 	}
 
 	if ( surface === 'rock' ) {
 
 		// The Moon and Mercury: worn by impacts and slides, never by water.
-		return { liquid: null, flow: 0.7 * air, hills: 0.1 * air, talus: REPOSE, cliff: 1.4, beds: 0.25, creep: 0.04 * air, deposit: 0.8, detail: 0.3, wind: 0, slides: air < 0.5, limit: 160, smoothing: 0 };
+		return { liquid: null, flow: 0.7 * air, hills: 0.1 * air, lift: 0.6, talus: REPOSE, cliff: 1.4, beds: 0.25, creep: 0.04 * air, deposit: 0.8, detail: 0.3, wind: 0, slides: air < 0.5, limit: 160, smoothing: 0 };
 
 	}
 

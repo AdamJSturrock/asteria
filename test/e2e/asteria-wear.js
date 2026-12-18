@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { WET, carve, finish, surveyDrainage } from '../../examples/jsm/asteria/AsteriaDrainage.js';
 import { REPOSE, drift, wearOf, weather } from '../../examples/jsm/asteria/AsteriaWear.js';
+import { transfers } from '../../examples/jsm/asteria/AsteriaSurveys.js';
 
 // Wet worlds wear exactly as they did. Lava worlds are not surveyed at all.
 assert.equal( wearOf( { surface: 'earth' } ), WET );
@@ -25,7 +26,7 @@ function upland( x, y ) {
 
 const heights = Float32Array.from( { length: n * n }, ( _, i ) => upland( i % n, Math.floor( i / n ) ) );
 const survey = wear => finish( surveyDrainage( { heights, n, spacing, seed: 77, wear } ) );
-const dry = survey( desert ), still = survey( moon );
+const dry = survey( desert ), still = survey( moon ), plain = survey( { ...desert, deposit: 0 } );
 
 // Steepness between neighbouring cells, in rise over run.
 function steepest( surface ) {
@@ -46,9 +47,10 @@ function steepest( surface ) {
 let cut = 0, laid = 0;
 for ( let y = 40; y < n - 40; y ++ ) for ( let x = 40; x < n - 40; x ++ ) {
 
-	const k = y * n + x, change = dry.surface[ k ] - heights[ k ];
-	cut = Math.max( cut, - change );
-	laid = Math.max( laid, change );
+	const k = y * n + x;
+	cut = Math.max( cut, heights[ k ] - dry.surface[ k ] );
+	// What settled, against the same land worn with nothing left behind.
+	laid = Math.max( laid, dry.surface[ k ] - plain.surface[ k ] );
 
 }
 
@@ -146,5 +148,9 @@ for ( let cover = 0; cover <= 1; cover += 0.01 ) {
 }
 
 assert( worst < 0.015, 'Far snow differs from the near average by ' + worst.toFixed( 3 ) );
+
+// A worker hands every survey back without copying, airless ones included.
+// Last, because handing a survey over leaves nothing behind.
+for ( const done of [ still, dry ] ) structuredClone( done, { transfer: transfers( done ) } );
 
 console.log( 'Asteria wear: dry valleys ' + cut.toFixed( 0 ) + ' m deep with ' + laid.toFixed( 0 ) + ' m of fans, airless ground only slumps, gullies average out, and snow drifts into the lee.' );

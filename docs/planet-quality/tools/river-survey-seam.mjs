@@ -6,6 +6,10 @@
 // Add "sphere" to test only the real planet, where cells must line up too.
 import { carve } from '../../../examples/jsm/asteria/AsteriaDrainage.js';
 import { STEP, STRIDE, createSurveys } from '../../../examples/jsm/asteria/AsteriaSurveys.js';
+import { wearOf } from '../../../examples/jsm/asteria/AsteriaWear.js';
+
+// Add "desert" to wear the lands as a dry world does.
+const wear = process.argv.includes( 'desert' ) ? wearOf( { surface: 'desert', air: { pressure: 0.01 } } ) : undefined;
 
 const radius = 6371000, seed = 4242;
 const lands = [
@@ -53,7 +57,7 @@ for ( const natural of process.argv.includes( 'sphere' ) ? [ true ] : [ false, t
 			return shape( a * 0.8 - b * 0.36 + c * 0.48, a * 0.6 + b * 0.48 - c * 0.64 );
 
 		} : shape;
-		const surveys = createSurveys( { radius, natural, seed, base: land, margin: () => Infinity, toPlanet, toFlight, worker: false } );
+		const surveys = createSurveys( { radius, natural, seed, base: land, margin: () => Infinity, toPlanet, toFlight, wear, worker: false } );
 		const start = performance.now();
 		const near = () => [ ...surveys.entries.values() ].filter( e => e.rank < 4 );
 		for ( let i = 0; i < 20000 && ( near().length < 4 || near().some( e => ! e.applied ) ); i ++ ) surveys.advance( 0, 0, 500, 1, false );

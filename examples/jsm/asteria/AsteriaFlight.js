@@ -295,6 +295,8 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		// the horizon, including the recessed globe under the terrain.
 		const reach = altitude + 3000;
 		camera.far = Math.max( 480000, 1.5 * Math.sqrt( reach * ( reach + 2 * radius ) ) );
+		// Rings reach far past the horizon, out to 2.25 radii from the centre.
+		if ( planet.rings ) camera.far = Math.max( camera.far, altitude + 3.3 * radius );
 		camera.updateProjectionMatrix();
 		if ( ! detached ) {
 
@@ -2608,7 +2610,13 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, update, dayRate, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, shrink, fullSize, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get surfaceObserver() {
+	return { launch, update, dayRate, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, shrink, fullSize, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get frame() {
+
+		// The flight's own scene, for drawing things beside the ship. Its axes
+		// are the host's turned by the inverse of inverseNorth, in metres.
+		return world ? { scene: world.scene, camera: world.camera, inverseNorth: world.inverseNorth } : null;
+
+	}, get surfaceObserver() {
 
 		return world ? world.observe( position, yaw, height ) : null;
 

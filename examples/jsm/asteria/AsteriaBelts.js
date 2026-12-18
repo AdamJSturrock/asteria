@@ -111,7 +111,7 @@ const perlin = new ImprovedNoise();
  * peanut shape of many comet nuclei. Vertices are shared, so the shading is
  * smooth across faces.
  */
-function rockGeometry( seed, detail, { lobes = false, roughness = 0.32, craters = 14, round = 0 } = {} ) {
+export function rockGeometry( seed, detail, { lobes = false, roughness = 0.32, craters = 14, round = 0 } = {} ) {
 
 	const random = seeded( seed );
 	const offset = [ random() * 97, random() * 97, random() * 97 ];
@@ -180,9 +180,10 @@ function rockGeometry( seed, detail, { lobes = false, roughness = 0.32, craters 
 /**
  * Bare rock in starlight. albedo: linear colour whose brightness is the
  * share of light it reflects. light: direction to the star in world space.
- * Each instance of a swarm gets its own shade.
+ * Each instance of a swarm gets its own shade. fill: light from all round,
+ * such as sunlight scattered off the ring a chunk sits in.
  */
-function rockMaterial( albedo, light, sunlight, instanced = false ) {
+export function rockMaterial( albedo, light, sunlight, instanced = false, fill = null ) {
 
 	const material = new THREE.MeshBasicNodeMaterial();
 	const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
@@ -191,7 +192,7 @@ function rockMaterial( albedo, light, sunlight, instanced = false ) {
 	const mottle = mx_noise_float( positionLocal.mul( 2.3 ) ).mul( 0.5 ).add( mx_noise_float( positionLocal.mul( 9 ) ).mul( 0.16 ) ).add( mx_noise_float( positionLocal.mul( 40 ) ).mul( 0.08 ) ).add( 1 );
 	const shade = instanced ? hash( instanceIndex ).mul( 0.4 ).add( 0.8 ) : float( 1 );
 	// A uniform, not vec3(): vec3 of a Color reads as black in this build.
-	material.colorNode = uniform( albedo ).mul( mottle ).mul( shade ).mul( sunlight.mul( lit.mul( 2.4 ) ).add( vec3( 0.03, 0.04, 0.055 ) ) );
+	material.colorNode = uniform( albedo ).mul( mottle ).mul( shade ).mul( sunlight.mul( lit.mul( 2.4 ) ).add( fill ?? vec3( 0.03, 0.04, 0.055 ) ) );
 	return material;
 
 }
@@ -543,6 +544,36 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 				},
 				view: hero.radius / AU_KM * 7, near: hero.radius / AU_KM * 1.25, side: () => toGalaxy( own.side() )
 			};
+
+		},
+
+		/**
+		 * The belt a point (AU) is inside, with its rock's colours and shares
+		 * there, or null. Trojans only count near their Lagrange points.
+		 */
+		beltAt( point ) {
+
+			const seen = toPlane( point );
+			const r = Math.hypot( seen.x, seen.z );
+			for ( const belt of bodies.belts ) {
+
+				if ( r < belt.inner || r > belt.outer || Math.abs( seen.y ) > 0.2 * r ) continue;
+				if ( belt.kind === 'trojan' ) {
+
+					const lead = Math.atan2( seen.z, seen.x ) - ( TURN * belt.phase - TURN / belt.giantPeriod * days.value );
+					if ( Math.abs( Math.abs( Math.atan2( Math.sin( lead ), Math.cos( lead ) ) ) - Math.PI / 3 ) > 0.45 ) continue;
+
+				}
+
+				const shares = belt.shares( system.blackbody( r ) );
+				return {
+					belt, plane: group.quaternion,
+					kinds: Object.entries( shares ).map( ( [ id, share ] ) => ( { share, rgb: boost( belt.kinds[ id ].surface.rgb, 1.1 ).toArray() } ) )
+				};
+
+			}
+
+			return null;
 
 		},
 

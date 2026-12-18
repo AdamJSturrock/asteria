@@ -29,8 +29,11 @@ const SWITCH = [ 6, 12, 30, 90, 280, 700 ], LEVELS = 7;
 const LIMIT = [ 360000, 140000, 40000, 10000, 2400, 640, 96 ];
 const BASE = LIMIT.map( ( _, l ) => LIMIT.slice( 0, l ).reduce( ( a, b ) => a + b, 0 ) );
 const TOTAL = LIMIT.reduce( ( a, b ) => a + b, 0 ), MAX_TILES = 8192;
-// Blocks clear out of the way of the eye, and in chase view of the hull and the line to it. Metres.
-const COCKPIT = [ 5, 0, 0 ], CHASE = [ 14, 88, 34 ];
+// Blocks clear out of the way of the eye, and in chase view of the hull and the line to it:
+// round the eye, round the hull for the sheet behind it, and off the line. Metres.
+const COCKPIT = [ 5, 0, 0 ], CHASE = [ 3, 45, 1.5 ];
+// The hull's own shape, as an ellipsoid in the ship's frame, in metres: its centre and half widths.
+const HULL_CENTRE = new THREE.Vector3( 0, 22.6, - 0.4 ), HULL_HALF = new THREE.Vector3( 64, 19, 80 );
 // Grains too fine to draw stay in the sheet, except right around an eye down in the layer.
 const HAZE = 2000;
 // A thin halo of fine dust round the ring: its share of the optical depth and its scale height in metres.
@@ -110,14 +113,26 @@ fn ringAway(p: vec3f, centre: vec3f, need: f32) -> vec3f {
 }
 ` );
 
-// Ice gives way around the eye and the ship and along the line between them,
-// squeezed into a shell outside. Nothing is ever in the way, and nothing jumps.
+// Ice drifts aside as the ship comes near, squeezed into a shell round the
+// hull's own shape, so small pebbles lie right against it. Off the line from
+// the eye to the hull it moves only as far as it is wide, so nothing big hides
+// the ship. Nothing is ever in the way, and nothing jumps.
+// hull: the hull's centre from the eye; ax, ay, az its axes; half its half widths, 0 for none.
 const ringClear = wgslFn( `
-fn ringClear(p: vec3f, radius: f32, ship: vec3f, bubble: vec4f) -> vec3f {
+fn ringClear(p: vec3f, radius: f32, hull: vec3f, ax: vec3f, ay: vec3f, az: vec3f, half: vec3f, bubble: vec4f) -> vec3f {
 	var q = ringAway(p,vec3f(0.0),bubble.x+radius);
-	q = ringAway(q,ship,bubble.y+radius);
-	let t = clamp(dot(q,ship)/max(dot(ship,ship),1e-6),0.0,1.0);
-	return ringAway(q,ship*t,bubble.z+radius);
+	if (half.x <= 0.0) { return q; }
+	let e = half+vec3f(radius);
+	let off = q-hull;
+	let local = vec3f(dot(off,ax),dot(off,ay),dot(off,az))/e;
+	let k = length(local);
+	if (k < 2.0) {
+		let dir = select(vec3f(0.0,1.0,0.0),local/k,k > 1e-4);
+		let pushed = dir*(1.0+0.5*k)*e;
+		q = hull+ax*pushed.x+ay*pushed.y+az*pushed.z;
+	}
+	let t = clamp(dot(q,hull)/max(dot(hull,hull),1e-6),0.0,1.0);
+	return ringAway(q,hull*t,bubble.z+radius);
 }
 `, [ ringAway ] );
 
@@ -521,14 +536,14 @@ fn ringSparkle(dir: vec3f, light: vec3f) -> f32 {
 const ringThin = wgslFn( `
 fn ringThin(dir: vec3f, s: f32) -> vec2f {
 	let size = max(length(fwidth(dir))*1.15,1e-5);
-	let t = 1.0-smoothstep(0.003,0.045,s);
+	let t = 1.0-smoothstep(0.003,0.06,s);
 	if (t <= 0.0) { return vec2f(1.0); }
 	let a = vec2f(atan2(dir.z,dir.x),asin(clamp(dir.y,-1.0,1.0)));
 	let c = bitcast<vec2u>(vec2i(floor(a/size)));
 	let g = ringHash((c.x*83492791u) ^ (c.y*73856093u) ^ 29u);
 	let u = f32(g >> 8u)/16777216.0;
 	let v = f32(g & 255u)/255.0;
-	return vec2f(1.0-t*0.75*u*u,1.0+t*(0.5*v-0.15));
+	return vec2f(1.0-t*(0.3+0.65*u),1.0+t*(0.5*v-0.15));
 }
 `, [ ringHash ] );
 
@@ -626,7 +641,9 @@ function createEngine( renderer ) {
 	const seed = uniform( 0, 'uint' ), candidates = uniform( 0, 'uint' ), phase = uniform( 0 ), metres = uniform( 1 ), camY = uniform( 0 );
 	const lens = uniform( new THREE.Vector3() );
 	const eye = uniform( new THREE.Vector3() ), light = uniform( new THREE.Vector3( 0, 1, 0 ) ), focal = uniform( 1000 ), reach = uniform( 1 );
-	const ship = uniform( new THREE.Vector3() ), bubble = uniform( new THREE.Vector4() ), planes = uniformArray( Array.from( { length: 6 }, () => new THREE.Vector4() ), 'vec4' );
+	const ship = uniform( new THREE.Vector3() ), bubble = uniform( new THREE.Vector4() ), half = uniform( new THREE.Vector3() );
+	const axisA = uniform( new THREE.Vector3( 1, 0, 0 ) ), axisB = uniform( new THREE.Vector3( 0, 1, 0 ) ), axisC = uniform( new THREE.Vector3( 0, 0, 1 ) );
+	const planes = uniformArray( Array.from( { length: 6 }, () => new THREE.Vector4() ), 'vec4' );
 	const sunlight = uniform( new THREE.Color( 1, 1, 1 ) ), body = uniform( new THREE.Color() ), planet = uniform( new THREE.Vector3( 1, 0, 0 ) ), gain = uniform( 1 );
 
 	const reset = Fn( () => {
@@ -669,7 +686,7 @@ function createEngine( renderer ) {
 
 				const place = ringPlace( { key, cell, k, centre: a.xyz, axis: b, phase } ).toVar();
 				const size = place.w;
-				const p = ringClear( { p: place.xyz, radius: size.mul( 0.5 ), ship, bubble } ).toVar();
+				const p = ringClear( { p: place.xyz, radius: size.mul( 0.5 ), hull: ship, ax: axisA, ay: axisB, az: axisC, half, bubble } ).toVar();
 				const d = p.length().toVar();
 				const grow = ringGrow( { d, size, reach: reach.mul( k.exp2() ), focal } ).toVar();
 				const seen = ringSeen( { p, radius: size.mul( 0.6 ), a: planes.element( 0 ), b: planes.element( 1 ), c: planes.element( 2 ), d: planes.element( 3 ), e: planes.element( 4 ), f: planes.element( 5 ) } );
@@ -782,7 +799,7 @@ function createEngine( renderer ) {
 
 		},
 		tileData, tileKeys, frustum, camera, args, group,
-		uniforms: { seed, phase, metres, camY, eye, light, focal, reach, ship, bubble, planes, sunlight, body, planet, gain, lens },
+		uniforms: { seed, phase, metres, camY, eye, light, focal, reach, ship, bubble, half, axisA, axisB, axisC, planes, sunlight, body, planet, gain, lens },
 		// Upload a ring's table the first time it is drawn after another.
 		own( field, values ) {
 
@@ -852,7 +869,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 	const bands = new Map();
 	const ringEye = new THREE.Vector3(), ringLight = new THREE.Vector3(), up = new THREE.Vector3( 0, 1, 0 );
 	const toRing = new THREE.Quaternion(), turn = new THREE.Quaternion(), offset = new THREE.Vector3(), hostTurn = new THREE.Quaternion(), sceneTurn = new THREE.Quaternion();
-	const ship = new THREE.Vector3(), origin = new THREE.Vector3(), still = new THREE.Quaternion();
+	const ship = new THREE.Vector3(), origin = new THREE.Vector3(), still = new THREE.Quaternion(), hullTurn = new THREE.Quaternion(), hullAt = new THREE.Vector3();
 	const trail = new THREE.Vector3(), back = new THREE.Quaternion();
 	const pixels = new THREE.Vector2(), walls = new Float64Array( 24 ), worldTurn = new THREE.Quaternion();
 	const lent = [];
@@ -947,7 +964,11 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		const rise = select( height.greaterThanEqual( 0 ), dir.y, dir.y.negate() );
 		// Fine dust glows brightest with the sun behind it.
 		const forward = float( 1 ).add( view.dot( sun ).max( 0 ).pow( 6 ).mul( 1.6 ) );
-		const bright = glow.rgb.mul( mix( float( 1 ), dim, smoothstep( 0.05, 0.4, rise ) ) ).mul( forward );
+		// From the side away from the sun the dust is in the ring's shadow, lit
+		// only by sunlight scattered through the ring: a faint glow, not none.
+		const shadowed = select( height.mul( sun.y ).lessThan( 0 ), float( 1 ), float( 0 ) );
+		const faint = sunlight.mul( vec3( 0.85, 0.8, 0.72 ) ).mul( shadowed.mul( 0.016 ) );
+		const bright = glow.rgb.mul( mix( float( 1 ), dim, smoothstep( 0.05, 0.4, rise ) ) ).max( faint ).mul( forward );
 		// The haze ends a little below the horizon, where it has faded away.
 		const hazy = ringHaze( { dir: view, height, tau } ).mul( smoothstep( - 0.06, - 0.035, rise ) );
 		// Grains catch the sun where the haze is.
@@ -1050,16 +1071,17 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 
 		/**
 		 * Adds the near sheet and the blocks to the next draw of a scene, seen
-		 * from view. In space that is the ship's own pass, whose scene holds
-		 * the ship at its origin in the host's axes, and target is left out. In
-		 * free flight it is the flight's own scene: target gives the scene, eye
-		 * (where the eye the planets were measured from sits in it), turn (from
-		 * the host's axes to the scene's) and ship. Returns whether it drew.
+		 * from view. target.facing: the ship's turn in that scene's axes. In
+		 * space that is the ship's own pass, whose scene holds the ship at its
+		 * origin in the host's axes. In free flight it is the flight's own scene:
+		 * target gives the scene, eye (where the eye the planets were measured
+		 * from sits in it), turn (from the host's axes to the scene's) and ship.
+		 * Returns whether it drew.
 		 */
 		draw( renderer, view, target = null ) {
 
 			const began = performance.now();
-			const flying = !! target, hull = target?.scene ?? view.parent;
+			const flying = !! target?.scene, hull = target?.scene ?? view.parent;
 			sceneTurn.copy( target?.turn ?? still );
 			hostTurn.copy( sceneTurn ).invert();
 			// The camera from the eye, in the host's axes.
@@ -1073,8 +1095,10 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			const cx = ringEye.x * metres + offset.x, cy = ringEye.y * metres + offset.y, cz = ringEye.z * metres + offset.z;
 			turn.copy( toRing ).multiply( hostTurn ).multiply( view.quaternion );
 			const cockpit = ! flying && view.position.lengthSq() < 1;
-			// The ship from the camera, in the ring's frame.
-			ship.copy( target?.ship ?? origin ).sub( view.position ).applyQuaternion( hostTurn ).applyQuaternion( toRing );
+			// The hull's centre from the camera, and its axes, in the ring's frame.
+			hullTurn.copy( toRing ).multiply( hostTurn ).multiply( target?.facing ?? still );
+			ship.copy( target?.ship ?? origin ).sub( view.position ).applyQuaternion( hostTurn ).applyQuaternion( toRing )
+				.add( hullAt.copy( HULL_CENTRE ).applyQuaternion( hullTurn ) );
 			// Everything is placed at the camera, in the axes of the scene it joins.
 			worldTurn.copy( sceneTurn ).multiply( frame );
 			const place = group => {
@@ -1237,6 +1261,10 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			u.reach.value = cells * octave( 0 ).cell;
 			u.ship.value.copy( ship );
 			u.bubble.value.fromArray( cockpit ? COCKPIT : CHASE );
+			u.half.value.copy( HULL_HALF ).multiplyScalar( cockpit ? 0 : 1 );
+			u.axisA.value.set( 1, 0, 0 ).applyQuaternion( hullTurn );
+			u.axisB.value.set( 0, 1, 0 ).applyQuaternion( hullTurn );
+			u.axisC.value.set( 0, 0, 1 ).applyQuaternion( hullTurn );
 			u.sunlight.value.copy( sunlight.value );
 			u.body.value.copy( body );
 			u.planet.value.set( - cx, - cy, - cz ).normalize();

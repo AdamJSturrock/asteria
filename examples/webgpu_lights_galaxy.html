@@ -6763,7 +6763,7 @@
 			const shrinkParam = query.has( 'shrink' ) ? Number( query.get( 'shrink' ) ) : NaN;
 			let pendingShrink = Number.isFinite( shrinkParam ) ? shrinkParam : null;
 			// Blocks of ice around the ship inside a ring, drawn in the ship's own pass.
-			expedition.aroundHull = view => planetary?.bodies.forEach( body => body.field?.draw( renderer, view ) );
+			expedition.aroundHull = ( view, facing ) => planetary?.bodies.forEach( body => body.field?.draw( renderer, view, { facing } ) );
 			let launchRequest = null, descentArmed = true, transferPlanet = - 1, transferMoon = - 1;
 			const travelMenu = el( 'flight-route' );
 			let menuSource = null, menuIndex = - 2, menuMoon = - 1;
@@ -8237,7 +8237,7 @@
 					// scene during free flight, and in the ship's pass in space.
 					const flight = body === hiddenBody ? expedition.frame : null;
 					const turn = flight && flightTurn.copy( flight.inverseNorth ).invert();
-					if ( ! flight || ! body.field.draw( renderer, flight.camera, { scene: flight.scene, eye: flight.camera.position, turn, ship: flight.ship } ) ) continue;
+					if ( ! flight || ! body.field.draw( renderer, flight.camera, { scene: flight.scene, eye: flight.camera.position, turn, ship: flight.ship, facing: flight.facing } ) ) continue;
 					break;
 
 				}

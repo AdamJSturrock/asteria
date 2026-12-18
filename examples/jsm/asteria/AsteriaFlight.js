@@ -762,7 +762,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const diveFrom = new THREE.Vector3();
 	let waterCourse = null, submergence = 0, depth = 0, aboveBed = 0;
 	let cruising = false, cruise = false, freeLook = false, held = false;
-	// Called in space just before the hull is drawn, with its camera: ice inside a ring joins that pass.
+	// Called in space just before the hull is drawn, with its camera and the ship's facing: ice inside a ring joins that pass.
 	let aroundHull = null;
 	let lookYaw = 0, lookPitch = 0, zoom = 1, hover = 0, throttle = 0;
 	const facing = new THREE.Quaternion(), look = new THREE.Quaternion(), delta = new THREE.Quaternion();
@@ -954,7 +954,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		renderer.autoClear = false;
 		try {
 
-			if ( cruising ) aroundHull?.( camera );
+			if ( cruising ) aroundHull?.( camera, facing );
 			renderer.clearDepth();
 			renderer.render( scene, camera );
 
@@ -2766,7 +2766,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		// The flight's own scene, for drawing things beside the ship. Its axes
 		// are the host's turned by the inverse of inverseNorth, in metres.
-		return world ? { scene: world.scene, camera: world.camera, inverseNorth: world.inverseNorth, ship: position } : null;
+		return world ? { scene: world.scene, camera: world.camera, inverseNorth: world.inverseNorth, ship: position, facing } : null;
 
 	}, get surfaceObserver() {
 

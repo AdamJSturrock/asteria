@@ -364,7 +364,9 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 	} )().compute( LEVELS * CELLS, [ 64 ] );
 
-	const read = bodies.toReadOnly();
+	// toReadOnly() changes the node it is called on, so the draws read
+	// through a node of their own.
+	const read = storage( bodies.value, 'vec4', total * 3 ).toReadOnly();
 
 	// Specks: a soft disc each, shaded as a little sphere lit by the star.
 	// They cover what is behind them by the share of a pixel they fill, so
@@ -501,7 +503,10 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		const phase = cosine.negate().acos();
 		const lambert = float( Math.PI ).sub( phase ).mul( phase.cos() ).add( phase.sin() ).div( Math.PI );
 		const forward = cosine.max( 0 ).pow( 6 ).mul( 0.5 );
-		const glow = depth.negate().exp().oneMinus().mul( lambert.mul( 0.8 ).add( forward ).mul( 1.6 ).add( 0.08 ) );
+		// Squared, so the haze gathers along the belt's plane, where the view
+		// runs through the most of it, and the sky out of the plane stays dark.
+		const veil = depth.negate().exp().oneMinus();
+		const glow = veil.mul( veil ).mul( lambert.mul( 0.8 ).add( forward ).mul( 3.5 ).add( 0.15 ) );
 		hazeMaterial.colorNode = hazeColour.mul( sunlight.mul( glow ) ).mul( hazeLight );
 
 	}
@@ -576,7 +581,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	const inverse = new THREE.Quaternion(), spin = new THREE.Quaternion(), turned = new THREE.Quaternion(), view = new THREE.Matrix4(), north = new THREE.Vector3( 0, 1, 0 );
 	const size = new THREE.Vector2(), averaged = new THREE.Color(), framed = {};
 	const presence = new Float32Array( LEVELS );
-	let active = false, sourceKey = '', speed = 0;
+	let active = false, wasInside = false, sourceKey = '', speed = 0;
 	const baseFar = camera.far;
 
 	function setPalette( source ) {
@@ -623,8 +628,11 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 	}
 
+	// Gains for trying the look in a running page.
+	const tune = { haze: 1, crowd: 1, compute: true, specks: true, rocks: true, mist: true, proxies: true };
+
 	return {
-		root,
+		root, tune,
 		get active() {
 
 			return active;
@@ -643,7 +651,10 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 			if ( ! source ) return hide();
 			plane.copy( eye ).applyQuaternion( inverse.copy( source.quaternion ).invert() );
-			if ( ! source.inside( plane.x, plane.y, plane.z ) ) return hide();
+			// Just outside a belt only its haze shows.
+			const inside = source.inside( plane.x, plane.y, plane.z );
+			const mist = source.haze( plane.x, plane.y, plane.z, days );
+			if ( ! inside && mist <= 0 ) return hide();
 			const angle = source.angle( days );
 			// The eye in the turning frame, in AU and in metres.
 			const { x: fx, z: fz } = source.toFrame( plane.x, plane.y, plane.z, days, framed );
@@ -662,7 +673,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 			// Rocks rushing past are a blur, so each level fades out once the
 			// camera crosses its rocks faster than the eye can follow.
-			const fresh = ! active || source.key !== sourceKey;
+			const fresh = ! active || ! wasInside || source.key !== sourceKey;
 			const moved = fresh || dt <= 0 ? 0 : local.distanceTo( last ) / dt;
 			speed = fresh ? moved : speed + ( moved - speed ) * Math.min( 1, dt * 6 );
 			last.copy( local );
@@ -680,7 +691,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 				split( level.seed, levelData, o + 6 );
 				for ( let j = 0; j < 2; j ++ ) levels.array[ i * 4 + j ].fromArray( levelData, o + j * 4 );
 				levels.array[ i * 4 + 2 ].set( local.x / cell - ci, local.y / cell - cj, local.z / cell - ck, cell );
-				levels.array[ i * 4 + 3 ].set( level.radius, level.mean * fullness, fullness > 1e-3 ? presence[ i ] : 0, level.slots );
+				levels.array[ i * 4 + 3 ].set( level.radius, level.mean * fullness * tune.crowd, fullness > 1e-3 ? presence[ i ] : 0, level.slots );
 
 			}
 
@@ -715,15 +726,19 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			cloud.value.set( source.giantOrbit ?? 0, 2 * Math.PI * ( source.phase ?? 0 ), 0, 0 );
 			lightFrame.value.copy( toStar ).applyQuaternion( inverse.copy( frame.quaternion ).invert() );
 			hazeScale.value = source.hazeScale;
-			hazeLight.value = source.edge( plane.x, plane.y, plane.z );
+			hazeLight.value = mist * tune.haze;
+			haze.visible = tune.mist;
 
-			placeProxies( occluders, eye );
+			placeProxies( tune.proxies ? occluders : null, eye );
+			specks.visible = inside && tune.specks;
+			for ( const mesh of rocks ) mesh.visible = inside && tune.rocks;
 
 			active = true;
+			wasInside = inside;
 			sourceKey = source.key;
 			root.visible = true;
 			setFar( FAR );
-			renderer.compute( [ reset, cull, clampLists ] );
+			if ( inside && tune.compute ) renderer.compute( [ reset, cull, clampLists ] );
 			return true;
 
 		},
@@ -742,7 +757,11 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 			const array = new Uint32Array( await renderer.getArrayBufferAsync( args ) );
 			const wanted = new Uint32Array( await renderer.getArrayBufferAsync( demand.value ) );
-			const out = { specks: array[ 1 ], small: 0, mid: 0, full: 0, speed, presence: [ ...presence ].map( p => + p.toFixed( 2 ) ), wanted: [ ...wanted ], caps };
+			const out = {
+				specks: array[ 1 ], small: 0, mid: 0, full: 0, speed, presence: [ ...presence ].map( p => + p.toFixed( 2 ) ), wanted: [ ...wanted ], caps,
+				haze: { light: hazeLight.value, scale: hazeScale.value, colour: hazeColour.value.toArray(), sunlight: sunlight.value.toArray(), eye: eyeAU.value.toArray() },
+				far: camera.far, focal: focal.value, visible: root.visible
+			};
 			for ( let s = 0; s < SHAPES; s ++ ) {
 
 				out.small += array[ ( 1 + s ) * 5 + 1 ];

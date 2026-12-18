@@ -135,6 +135,14 @@ const eye = { x: a, y: 0, z: 0 };
 const along = hazeColumn( field, eye, { x: 0, y: 0, z: 1 } ) * field.hazeScale, up = hazeColumn( field, eye, { x: 0, y: 1, z: 0 } ) * field.hazeScale;
 assert( along > 1.5 && along < 4, 'Haze along the belt ' + along );
 assert( along > 3 * up, 'The haze does not read as a layer: ' + along + ' along, ' + up + ' up' );
+// From just outside, the belt still reads as a band of haze below the eye,
+// which fades a belt's width or two away and never reaches the system view.
+const above = { x: a, y: 0.7, z: 0 };
+const down = hazeColumn( field, above, { x: 0, y: - 1, z: 0 } ) * field.hazeScale, away = hazeColumn( field, above, { x: 0, y: 1, z: 0 } ) * field.hazeScale;
+assert( down > 0.4 && away < down * 0.1, 'The belt does not read from above: ' + down + ' down, ' + away + ' up' );
+assert.equal( field.haze( a, 0, 0, 0 ), 1 );
+assert( field.haze( a, 0.7, 0, 0 ) > 0.95 && field.haze( a, 4, 0, 0 ) === 0 && field.haze( 30, 0, 0, 0 ) === 0, 'Haze outside the belt should fade with distance' );
+assert.equal( lagrange.haze( trojans.giantOrbit * Math.cos( giantAngle + Math.PI ), 0, trojans.giantOrbit * Math.sin( giantAngle + Math.PI ), 0 ), 0, 'Trojan haze outside the clouds' );
 const ice = denseBeltSource( { key: 'kuiper', seed: 9, belt: kuiper, kinds, period: year * 42 ** 1.5 } );
 assert( Number.isFinite( ice.hazeScale ) && ice.hazeScale > 0 );
 

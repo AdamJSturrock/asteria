@@ -8161,7 +8161,8 @@
 
 				if ( ! source ) {
 
-					const found = planetary.small.beltAt( eye );
+					// In Stylised, a belt's haze shows from just outside it too.
+					const found = planetary.small.beltAt( eye ) ?? ( beltMode === 'stylised' ? planetary.small.beltNear( eye ) : null );
 					if ( found && beltMode === 'stylised' ) {
 
 						const { belt } = found;

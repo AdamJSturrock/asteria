@@ -597,6 +597,39 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 
 		},
 
+		/**
+		 * The nearest rock or ice belt that a point (AU) is just outside, as
+		 * beltAt gives it, or null, for its haze to show from outside.
+		 */
+		beltNear( point ) {
+
+			const seen = toPlane( point );
+			const r = Math.hypot( seen.x, seen.z );
+			let best = null, nearest = Infinity;
+			for ( const belt of bodies.belts ) {
+
+				if ( belt.kind === 'trojan' ) continue;
+				const width = belt.outer - belt.inner;
+				const beyond = Math.hypot( Math.max( 0, belt.inner - r, r - belt.outer ), Math.max( 0, Math.abs( seen.y ) - 0.2 * r ) );
+				if ( beyond < width * 1.5 && beyond < nearest ) {
+
+					nearest = beyond;
+					best = belt;
+
+				}
+
+			}
+
+			if ( ! best ) return null;
+			const middle = Math.sqrt( best.inner * best.outer );
+			const shares = best.shares( system.blackbody( middle ) );
+			return {
+				belt: best, plane: group.quaternion, period: system.period( middle ), occluders: field?.belt === best ? field.occluders : null,
+				kinds: Object.entries( shares ).map( ( [ id, share ] ) => ( { share, rgb: boost( best.kinds[ id ].surface.rgb, 1.1 ).toArray(), metal: best.kinds[ id ].surface.metal ?? 0 } ) )
+			};
+
+		},
+
 		/** Distance in AU from point to the nearest rock or nucleus surface. */
 		clearance( point ) {
 

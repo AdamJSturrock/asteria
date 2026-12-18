@@ -1216,11 +1216,27 @@ export function denseBeltSource( { key, seed, belt, kinds, period, thickness = 0
 
 		},
 
-		/** How far inside the belt's bounds a point is (AU), 0 at its edges and 1 well inside. */
-		edge( x, y, z ) {
+		/**
+		 * How strongly the belt's haze shows from a point in its plane (AU), 0
+		 * to 1, on day days. It carries on past a belt's edges and fades over
+		 * a belt's width or so, so the belt reads as a band from just outside.
+		 * A Trojan cloud's haze stays within the cloud.
+		 */
+		haze( x, y, z, days ) {
 
 			const r = Math.hypot( x, z );
-			return smooth( r, inner, inner + width * 0.06 ) * ( 1 - smooth( r, outer - width * 0.06, outer ) ) * ( 1 - smooth( Math.abs( y ) / r, thickness * 0.7, thickness ) );
+			if ( kind === 'trojan' ) {
+
+				const giant = 2 * Math.PI * ( belt.phase - days / belt.giantPeriod );
+				const lead = Math.atan2( z, x ) - giant;
+				const off = Math.abs( Math.abs( Math.atan2( Math.sin( lead ), Math.cos( lead ) ) ) - Math.PI / 3 );
+				if ( ! this.inside( x, y, z ) ) return 0;
+				return smooth( r, inner, inner + width * 0.06 ) * ( 1 - smooth( r, outer - width * 0.06, outer ) ) * ( 1 - smooth( Math.abs( y ) / r, thickness * 0.7, thickness ) ) * ( 1 - smooth( off, 0.3, 0.45 ) );
+
+			}
+
+			const beyond = Math.hypot( Math.max( 0, inner - r, r - outer ), Math.max( 0, Math.abs( y ) - thickness * r ) );
+			return 1 - smooth( beyond, width * 0.15, width * 1.5 );
 
 		}
 

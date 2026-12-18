@@ -8140,7 +8140,7 @@
 			const ringPoint = new THREE.Vector3(), flightTurn = new THREE.Quaternion(), noOrigin = new THREE.Vector3();
 			function nearDebris( eye, hiddenBody, dt ) {
 
-				let source = null, dense = null, shade = 1;
+				let source = null, dense = null, occluders = null, shade = 1;
 				for ( const body of planetary.bodies ) {
 
 					if ( ! body.planet.rings ) continue;
@@ -8169,6 +8169,7 @@
 						// The mix of rock changes across a belt.
 						dense.mix( found.kinds );
 						dense.quaternion = found.plane;
+						occluders = found.occluders;
 
 					} else if ( found ) {
 
@@ -8183,7 +8184,7 @@
 				const light = { star: planetary.lightOrigin, irradiance: planetary.irradiance, luminosity: planetary.luminosity, shade };
 				const shown = debris.update( eye, source, light );
 				// The large body a belt view centres on hides the rock behind it.
-				const crowd = beltField.update( eye, hiddenBody ? null : dense, { ...light, days: planetary.days, view: orbitalCamera, dt, occluders: smallTarget()?.occluders } );
+				const crowd = beltField.update( eye, hiddenBody ? null : dense, { ...light, days: planetary.days, view: orbitalCamera, dt, occluders } );
 				const flight = shown && hiddenBody ? expedition.frame : null;
 				if ( flight ) debris.flight( flight.scene, flight.camera.position, flightTurn.copy( flight.inverseNorth ).invert() );
 				else if ( shown || crowd ) debris.nearPass( orbitalCamera );

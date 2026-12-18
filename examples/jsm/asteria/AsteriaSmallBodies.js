@@ -1105,6 +1105,10 @@ export function clumpDensity( seed, x, y, z ) {
 
 }
 
+// Cells this much smaller than the finest drifts take one density for all
+// their bodies, worked out at their middle.
+export const SHARED_CELL = CLUMP_SCALES[ 1 ] / 4;
+
 /**
  * The bodies of one cell of one level, as [ kind, x, y, z, radius, shade,
  * qx, qy, qz, qw ] with x, y, z in metres in the field's frame. kinds:
@@ -1114,12 +1118,13 @@ export function denseCell( source, level, i, j, k, { thin = 1 } = {} ) {
 
 	const seed = cellSeed( i, j, k, level.seed ), bodies = [];
 	const { cell, slots, mean } = level;
+	const shared = cell < SHARED_CELL ? clumpDensity( source.seed, ( i + 0.5 ) * cell, ( j + 0.5 ) * cell, ( k + 0.5 ) * cell ) : null;
 	for ( let s = 0; s < slots; s ++ ) {
 
 		const r = n => streamAt( seed, s * 16 + n );
 		const x = ( i + r( 0 ) ) * cell, y = ( j + r( 1 ) ) * cell, z = ( k + r( 2 ) ) * cell;
 		// Each slot holds a body with the chance that keeps the density.
-		const density = clumpDensity( source.seed, x, y, z ) * source.fullness;
+		const density = ( shared ?? clumpDensity( source.seed, x, y, z ) ) * source.fullness;
 		if ( r( 3 ) * slots >= mean * density || r( 4 ) >= thin ) continue;
 		const u = r( 6 );
 		let kind = 0;
@@ -1159,6 +1164,7 @@ export function denseBeltSource( { key, seed, belt, kinds, period, thickness = 0
 			let total = 0, sum = 0;
 			for ( const k of palette ) total += k.share;
 			this.palette = palette.map( k => k.rgb );
+			this.metal = palette.map( k => k.metal ?? 0 );
 			this.cumulative = palette.map( ( k, i ) => i === palette.length - 1 ? 1 : sum += k.share / total );
 
 		},

@@ -13,12 +13,12 @@
 // hold still around it.
 import * as THREE from 'three/webgpu';
 import {
-	Continue, Fn, If, Loop, Return, atomicAdd, atomicMin, atomicStore, cameraProjectionMatrix, cameraViewMatrix, float, instanceIndex,
-	instancedArray, int, ivec3, modelViewMatrix, mx_noise_float, normalGeometry, normalLocal, normalView, positionGeometry, select,
-	smoothstep, storage, uint, uniform, uniformArray, uv, uvec3, varying, vec3, vec4, wgslFn
+	Continue, Discard, Fn, If, Loop, Return, atomicAdd, atomicLoad, atomicMin, atomicStore, cameraProjectionMatrix, cameraViewMatrix, float,
+	instanceIndex, instancedArray, int, ivec3, modelViewMatrix, mx_noise_float, normalGeometry, normalLocal, normalView, positionGeometry,
+	positionView, select, smoothstep, storage, uint, uniform, uniformArray, uv, uvec3, varying, vec3, vec4, wgslFn
 } from 'three/tsl';
 import { addLight, rockGeometry } from './AsteriaBelts.js';
-import { CLUMP_GAIN, CLUMP_PEAK, CLUMP_SCALES, CLUMP_TURN, DENSE_SPAN, HAZE_STEPS } from './AsteriaSmallBodies.js';
+import { CLUMP_GAIN, CLUMP_PEAK, CLUMP_SCALES, CLUMP_TURN, DENSE_SPAN, HAZE_STEPS, SHARED_CELL } from './AsteriaSmallBodies.js';
 
 const AU_M = 149597870700;
 const LEVELS = 9, GRID = 2 * DENSE_SPAN + 1, CELLS = GRID ** 3;
@@ -26,8 +26,8 @@ const LEVELS = 9, GRID = 2 * DENSE_SPAN + 1, CELLS = GRID ** 3;
 // then small rocks, then mid rocks. Full rocks are larger.
 const SPECK_PX = 5, SMALL_PX = 14, FULL_PX = 48, SPECK_MIN = 1.25;
 const SHAPES = 4;
-// The haze sits just inside the far plane, behind every body.
-const FAR = 3e6, HAZE_RADIUS = 2.6e6;
+// Past the reach of the largest level. The haze is drawn at the far plane.
+const FAR = 1.5e6;
 
 const clamp = ( v, a, b ) => Math.max( a, Math.min( b, v ) );
 
@@ -94,12 +94,14 @@ fn hazeDensity( p: vec3<f32>, shape: vec4<f32>, cloud: vec4<f32> ) -> f32 {
 
 	let r = max( length( p.xz ), 1e-6 );
 	let width = shape.y - shape.x;
-	var n = exp( - 0.5 * pow( p.y / ( shape.z * r ), 2.0 ) );
+	let up = p.y / ( shape.z * r );
+	var n = exp( - 0.5 * up * up );
 	if ( shape.w > 0.5 ) {
 
 		let lead = atan2( p.z, p.x ) - cloud.y;
 		let off = abs( abs( atan2( sin( lead ), cos( lead ) ) ) - 1.0471976 );
-		n *= exp( - 0.5 * pow( off / 0.28, 2.0 ) ) * exp( - 0.5 * pow( ( r - cloud.x ) / ( 0.07 * cloud.x ), 2.0 ) );
+		let out = ( r - cloud.x ) / ( 0.07 * cloud.x );
+		n *= exp( - 0.5 * off * off / 0.0784 ) * exp( - 0.5 * out * out );
 
 	} else {
 
@@ -183,7 +185,9 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	}
 
 	const DRAWS = caps.length;
-	const bodies = instancedArray( total * 3, 'vec4' ); // centre and radius, turn, colour and pixels
+	// Per body: centre and radius (pixels for a speck), turn, and colour and
+	// metal (the share of its pixels covered, for a speck).
+	const bodies = instancedArray( total * 3, 'vec4' );
 	const args = new THREE.IndirectStorageBufferAttribute( new Uint32Array( DRAWS * 5 ), 5 );
 	const counts = storage( args, 'uint', DRAWS * 5 ).toAtomic();
 	const lists = uniformArray( caps.map( ( cap, i ) => new THREE.Vector4( bases[ i ], cap, 0, 0 ) ) );
@@ -210,15 +214,30 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		.or( v.x.abs().add( v.z.mul( frustum.x ) ).mul( frustum.z ).greaterThan( r ) )
 		.or( v.y.abs().add( v.z.mul( frustum.y ) ).mul( frustum.w ).greaterThan( r ) );
 
+	// How many bodies wanted each list, before the caps, for tests.
+	const demand = instancedArray( DRAWS, 'uint' );
+
 	const reset = Fn( () => {
 
+		If( instanceIndex.greaterThanEqual( uint( DRAWS ) ), () => {
+
+			Return();
+
+		} );
 		atomicStore( counts.element( instanceIndex.mul( 5 ).add( 1 ) ), uint( 0 ) );
 
 	} )().compute( DRAWS );
 
 	const clampLists = Fn( () => {
 
-		atomicMin( counts.element( instanceIndex.mul( 5 ).add( 1 ) ), uint( lists.element( instanceIndex ).y ) );
+		If( instanceIndex.greaterThanEqual( uint( DRAWS ) ), () => {
+
+			Return();
+
+		} );
+		const count = counts.element( instanceIndex.mul( 5 ).add( 1 ) );
+		demand.element( instanceIndex ).assign( atomicLoad( count ) );
+		atomicMin( count, uint( lists.element( instanceIndex ).y ) );
 
 	} )().compute( DRAWS );
 
@@ -231,7 +250,8 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			Return();
 
 		} );
-		const level = t.div( uint( CELLS ) ).toVar();
+		// The largest bodies first, so they are first into the lists.
+		const level = uint( LEVELS - 1 ).sub( t.div( uint( CELLS ) ) ).toVar();
 		const c = t.mod( uint( CELLS ) ).toVar();
 		const p0 = levels.element( level.mul( 4 ) ), p1 = levels.element( level.mul( 4 ).add( 1 ) ), p2 = levels.element( level.mul( 4 ).add( 2 ) ), p3 = levels.element( level.mul( 4 ).add( 3 ) );
 		const thin = p3.z.toVar();
@@ -253,21 +273,33 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		} );
 		const seed = cellSeed( join( p0.x, p0.y ).add( uint( d.x ) ), join( p0.z, p0.w ).add( uint( d.y ) ), join( p1.x, p1.y ).add( uint( d.z ) ), join( p1.z, p1.w ) ).toVar();
 		const c0 = clumps.element( 0 ), c1 = clumps.element( 1 ), c2 = clumps.element( 2 ), c3 = clumps.element( 3 ), c4 = clumps.element( 4 ), c5 = clumps.element( 5 );
-		const fieldSeed = join( c1.z, c1.w );
-		const baseA = uvec3( join( c0.x, c0.y ), join( c0.z, c0.w ), join( c1.x, c1.y ) ), baseB = uvec3( join( c3.x, c3.y ), join( c3.z, c3.w ), join( c4.x, c4.y ) );
+		const fieldSeed = join( c1.z, c1.w ).toVar();
+		const baseA = uvec3( join( c0.x, c0.y ), join( c0.z, c0.w ), join( c1.x, c1.y ) ).toVar(), baseB = uvec3( join( c3.x, c3.y ), join( c3.z, c3.w ), join( c4.x, c4.y ) ).toVar();
+		// Cells much smaller than a drift share one density, and an open lane
+		// leaves them empty.
+		const shared = cell.lessThan( SHARED_CELL ).toVar();
+		const cellDensity = float( 0 ).toVar();
+		If( shared, () => {
+
+			cellDensity.assign( clumpDensity( centre, fieldSeed, baseA, c2.xyz, baseB, c5.xyz ).mul( mean ) );
+			If( cellDensity.lessThanEqual( 0 ), () => {
+
+				Return();
+
+			} );
+
+		} );
 
 		Loop( { start: uint( 0 ), end: uint( slots ), type: 'uint', condition: '<' }, ( { i } ) => {
 
 			const k = i.mul( uint( 16 ) ).toVar();
 			const r = n => streamAt( seed, k.add( uint( n ) ) );
-			const p = vec3( d ).add( vec3( r( 0 ), r( 1 ), r( 2 ) ) ).sub( frac ).mul( cell ).toVar();
-			// Each slot holds a body with the chance that keeps the density.
-			const density = clumpDensity( p, fieldSeed, baseA, c2.xyz, baseB, c5.xyz ).mul( mean );
-			If( r( 3 ).mul( slots ).greaterThanEqual( density ).or( r( 4 ).greaterThanEqual( thin ) ), () => {
+			If( r( 4 ).greaterThanEqual( thin ), () => {
 
 				Continue();
 
 			} );
+			const p = vec3( d ).add( vec3( r( 0 ), r( 1 ), r( 2 ) ) ).sub( frac ).mul( cell ).toVar();
 			const radius = smallest.mul( float( 1 ).sub( r( 5 ).mul( 1 - 4 ** - 3 ) ).pow( - 1 / 3 ) ).toVar();
 			const distance = p.length().toVar();
 			const view = toView.mul( p ).toVar();
@@ -278,18 +310,40 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 				Continue();
 
 			} );
-			const px = radius.mul( focal ).div( view.z.negate().max( 1e-4 ) ).toVar();
+			// Each slot holds a body with the chance that keeps the density.
+			// Checked last, since the drifts cost the most to work out.
+			const density = cellDensity.toVar();
+			If( shared.not(), () => {
+
+				density.assign( clumpDensity( p, fieldSeed, baseA, c2.xyz, baseB, c5.xyz ).mul( mean ) );
+
+			} );
+			If( r( 3 ).mul( slots ).greaterThanEqual( density ), () => {
+
+				Continue();
+
+			} );
+			// Its size in pixels by distance, which holds beside the eye too.
+			const px = radius.mul( focal ).div( distance ).toVar();
 			const shape = uint( r( 11 ).mul( SHAPES ) ).min( uint( SHAPES - 1 ) );
 			const list = select( px.lessThan( SPECK_PX ), uint( 0 ), select( px.lessThan( SMALL_PX ), uint( 1 ), select( px.lessThan( FULL_PX ), uint( 1 + SHAPES ), uint( 1 + 2 * SHAPES ) ) ).add( shape ) ).toVar();
+			// A speck needs its centre in front of the near plane.
+			If( list.equal( uint( 0 ) ).and( view.z.greaterThan( near.negate() ) ), () => {
+
+				Continue();
+
+			} );
 			const u = r( 6 );
 			const q0 = cumulative.element( 0 ), q1 = cumulative.element( 1 );
 			const kind = uint( u.greaterThanEqual( q0.x ) ).add( uint( u.greaterThanEqual( q0.y ) ) ).add( uint( u.greaterThanEqual( q0.z ) ) ).add( uint( u.greaterThanEqual( q0.w ) ) )
 				.add( uint( u.greaterThanEqual( q1.x ) ) ).add( uint( u.greaterThanEqual( q1.y ) ) ).add( uint( u.greaterThanEqual( q1.z ) ) );
-			const albedo = palette.element( kind ).xyz.mul( r( 7 ).mul( 0.4 ).add( 0.8 ) );
+			const material = palette.element( kind );
+			const albedo = material.xyz.mul( r( 7 ).mul( 0.4 ).add( 0.8 ) );
 			// Specks keep the light the body would send: the share of a pixel
 			// it covers, fading in at the edge of its level's reach.
 			const drawn = px.max( SPECK_MIN );
-			const dim = select( list.equal( uint( 0 ) ), px.div( drawn ).pow2().mul( smoothstep( reach, reach.mul( 0.72 ), distance ) ), float( 1 ) );
+			const isSpeck = list.equal( uint( 0 ) );
+			const dim = select( isSpeck, px.div( drawn ).pow2().mul( smoothstep( reach.mul( 0.72 ), reach, distance ).oneMinus() ), float( 1 ) );
 			// A uniformly random turn (Shoemake).
 			const a = r( 8 ), b = r( 9 ).mul( 2 * Math.PI ), e = r( 10 ).mul( 2 * Math.PI );
 			const turn = vec4( a.oneMinus().sqrt().mul( b.sin() ), a.oneMinus().sqrt().mul( b.cos() ), a.sqrt().mul( e.sin() ), a.sqrt().mul( e.cos() ) );
@@ -298,9 +352,11 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			If( slot.lessThan( uint( at.y ) ), () => {
 
 				const index = uint( at.x ).add( slot ).mul( 3 ).toVar();
-				bodies.element( index ).assign( vec4( p, radius ) );
+				// A speck keeps its size in pixels and the share of them it covers;
+				// a rock its radius and how much its metal glints.
+				bodies.element( index ).assign( vec4( p, select( isSpeck, px, radius ) ) );
 				bodies.element( index.add( 1 ) ).assign( turn );
-				bodies.element( index.add( 2 ) ).assign( vec4( albedo.mul( dim ), px ) );
+				bodies.element( index.add( 2 ) ).assign( vec4( albedo.mul( dim ), select( isSpeck, dim, material.w ) ) );
 
 			} );
 
@@ -311,23 +367,37 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	const read = bodies.toReadOnly();
 
 	// Specks: a soft disc each, shaded as a little sphere lit by the star.
-	const speckMaterial = addLight( new THREE.MeshBasicNodeMaterial() );
+	// They cover what is behind them by the share of a pixel they fill, so
+	// dark rock shows against the haze and a speck turns into a rock smoothly.
+	const speckMaterial = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false } );
+	speckMaterial.blending = THREE.CustomBlending;
+	speckMaterial.blendSrc = speckMaterial.blendSrcAlpha = THREE.OneFactor;
+	speckMaterial.blendDst = speckMaterial.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
 	{
 
 		const at = instanceIndex.mul( 3 );
 		const centre = read.element( at ), colour = read.element( at.add( 2 ) );
 		const middle = modelViewMatrix.mul( vec4( centre.xyz, 1 ) );
-		const drawn = colour.w.max( SPECK_MIN );
+		const drawn = centre.w.max( SPECK_MIN );
 		const size = drawn.mul( middle.z.negate() ).div( focal );
 		speckMaterial.vertexNode = cameraProjectionMatrix.mul( vec4( middle.xy.add( positionGeometry.xy.mul( size ) ), middle.z, 1 ) );
-		const energy = varying( colour.rgb ), across = varying( drawn );
-		const q = uv(), r2 = q.dot( q );
-		const normal = vec3( q, r2.oneMinus().max( 0 ).sqrt() );
-		const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
-		const lit = normal.dot( toStar ).max( 0 );
-		// About a pixel of soft edge, so small specks do not shimmer.
-		const edge = smoothstep( 1, float( 1 ).sub( float( 1.6 ).div( across ) ).max( 0 ), r2.sqrt() );
-		speckMaterial.colorNode = energy.mul( sunlight.mul( lit.mul( 2.4 ) ).add( fill ) ).mul( edge );
+		const energy = varying( colour.rgb ), across = varying( drawn ), cover = varying( colour.w );
+		speckMaterial.colorNode = Fn( () => {
+
+			const q = uv(), r2 = q.dot( q );
+			If( r2.greaterThan( 1 ), () => {
+
+				Discard();
+
+			} );
+			const normal = vec3( q, r2.oneMinus().max( 0 ).sqrt() );
+			const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
+			const lit = normal.dot( toStar ).max( 0 );
+			// About a pixel of soft edge, so small specks do not shimmer.
+			const edge = smoothstep( float( 1 ).sub( float( 1.6 ).div( across ) ).max( 0 ), 1, r2.sqrt() ).oneMinus();
+			return vec4( energy.mul( sunlight.mul( lit.mul( 2.4 ) ).add( fill ) ).mul( edge ), edge.mul( cover ) );
+
+		} )();
 
 	}
 
@@ -339,10 +409,10 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	frame.add( specks );
 
 	// Rocks: the belt's own shapes, turned and sized by their bodies.
-	const rockMaterial = new THREE.MeshBasicNodeMaterial();
-	{
+	const base = uniform( 0, 'uint' ).onObjectUpdate( ( { object } ) => object.userData.base );
+	function rockMaterial( octaves ) {
 
-		const base = uniform( 0, 'uint' ).onObjectUpdate( ( { object } ) => object.userData.base );
+		const material = new THREE.MeshBasicNodeMaterial();
 		const at = base.add( instanceIndex ).mul( 3 );
 		const centre = read.element( at ), turn = read.element( at.add( 1 ) ), colour = read.element( at.add( 2 ) );
 		// Each rock tumbles a whole number of turns a day, 1 to 12, about its
@@ -351,21 +421,32 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		const half = turns.mul( dayTurn ).mul( Math.PI );
 		const tumble = vec4( turn.xyz.normalize().mul( half.sin() ), half.cos() );
 		const pose = vec4( tumble.w.mul( turn.xyz ).add( turn.w.mul( tumble.xyz ) ).add( tumble.xyz.cross( turn.xyz ) ), tumble.w.mul( turn.w ).sub( tumble.xyz.dot( turn.xyz ) ) );
-		rockMaterial.positionNode = Fn( () => {
+		// Squashed and stretched its own way, so four shapes make many rocks.
+		const stretch = vec3( 1, turn.w.mul( 53.7 ).fract().mul( 0.3 ).add( 0.7 ), turn.w.mul( 91.1 ).fract().mul( 0.4 ).add( 0.6 ) );
+		material.positionNode = Fn( () => {
 
-			normalLocal.assign( rotate( pose, normalGeometry ) );
-			return rotate( pose, positionGeometry ).mul( centre.w ).add( centre.xyz );
+			normalLocal.assign( rotate( pose, normalGeometry.div( stretch ).normalize() ) );
+			return rotate( pose, positionGeometry.mul( stretch ) ).mul( centre.w ).add( centre.xyz );
 
 		} )();
-		const albedo = varying( colour.rgb );
+		const albedo = varying( colour.rgb ), metal = varying( colour.w ), offset = varying( turn.xyz.mul( 17 ) );
 		const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
 		const lit = normalView.dot( toStar ).max( 0 );
-		// Patches of fresher and darker ground, and fine grain, as on the sparse field's rocks.
-		const ground = positionGeometry;
-		const mottle = mx_noise_float( ground.mul( 2.3 ) ).mul( 0.5 ).add( mx_noise_float( ground.mul( 9 ) ).mul( 0.16 ) ).add( mx_noise_float( ground.mul( 40 ) ).mul( 0.08 ) ).add( 1 );
-		rockMaterial.colorNode = albedo.mul( mottle ).mul( sunlight.mul( lit.mul( 2.4 ) ).add( fill ) );
+		// Patches of fresher and darker ground, and fine grain, as on the
+		// sparse field's rocks, placed differently on each rock.
+		const ground = positionGeometry.add( offset );
+		let mottle = mx_noise_float( ground.mul( 2.3 ) ).mul( 0.5 ).add( 1 );
+		if ( octaves > 1 ) mottle = mottle.add( mx_noise_float( ground.mul( 9 ) ).mul( 0.16 ) ).add( mx_noise_float( ground.mul( 40 ) ).mul( 0.08 ) );
+		// Metal catches the star as the rock turns.
+		const halfway = toStar.sub( positionView.normalize() ).normalize();
+		const glint = normalView.dot( halfway ).max( 0 ).pow( 48 ).mul( metal ).mul( lit.greaterThan( 0 ).select( 1.6, 0 ) );
+		material.colorNode = albedo.mul( mottle ).mul( sunlight.mul( lit.mul( 2.4 ) ).add( fill ) ).add( sunlight.mul( glint ) );
+		return material;
 
 	}
+
+	// Small rocks are a few pixels across: one layer of mottle is enough.
+	const materials = [ rockMaterial( 1 ), rockMaterial( 3 ) ];
 
 	// Fewer faces for smaller rocks: small, mid and full.
 	const bands = [
@@ -388,7 +469,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			geometry.setIndex( source.getIndex() );
 			geometry.setIndirect( args, list * 20 );
 			args.array[ list * 5 ] = source.getIndex().count;
-			const mesh = new THREE.Mesh( geometry, rockMaterial );
+			const mesh = new THREE.Mesh( geometry, materials[ b === 0 ? 0 : 1 ] );
 			mesh.userData.base = bases[ list ];
 			mesh.frustumCulled = false;
 			mesh.raycast = () => {};
@@ -405,24 +486,27 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	// direction from the eye, so it is brightest along the belt's plane.
 	const eyeAU = uniform( new THREE.Vector3() ), shape = uniform( new THREE.Vector4() ), cloud = uniform( new THREE.Vector4() );
 	const lightFrame = uniform( new THREE.Vector3( 1, 0, 0 ) ), hazeColour = uniform( new THREE.Color() ), hazeScale = uniform( 1 ), hazeLight = uniform( 0 );
-	const hazeMaterial = addLight( new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide, depthTest: true } ) );
+	const hazeMaterial = addLight( new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide } ) );
 	{
 
-		const dir = positionGeometry.normalize();
-		const depth = hazeColumnGPU( eyeAU, dir, shape, cloud ).mul( hazeScale );
+		// A sphere round the eye drawn at the far plane, so every body is in
+		// front of it. Its rings of latitude follow the belt's plane, where the
+		// haze changes fastest.
+		const clip = cameraProjectionMatrix.mul( vec4( modelViewMatrix.mul( vec4( positionGeometry, 0 ) ).xyz, 1 ) );
+		hazeMaterial.vertexNode = vec4( clip.xy, clip.w.mul( 0.9999999 ), clip.w );
+		const depth = varying( hazeColumnGPU( eyeAU, positionGeometry.normalize(), shape, cloud ).mul( hazeScale ) );
 		// Rock is brightest seen with the star behind you; fine dust scatters
 		// forward, so there is a glow towards the star as well.
-		const cosine = dir.dot( lightFrame );
+		const cosine = positionGeometry.normalize().dot( lightFrame ).clamp( - 1, 1 );
 		const phase = cosine.negate().acos();
 		const lambert = float( Math.PI ).sub( phase ).mul( phase.cos() ).add( phase.sin() ).div( Math.PI );
 		const forward = cosine.max( 0 ).pow( 6 ).mul( 0.5 );
-		const glow = varying( depth.negate().exp().oneMinus().mul( lambert.mul( 0.8 ).add( forward ).mul( 1.6 ).add( 0.08 ) ) );
+		const glow = depth.negate().exp().oneMinus().mul( lambert.mul( 0.8 ).add( forward ).mul( 1.6 ).add( 0.08 ) );
 		hazeMaterial.colorNode = hazeColour.mul( sunlight.mul( glow ) ).mul( hazeLight );
 
 	}
 
-	const haze = new THREE.Mesh( new THREE.IcosahedronGeometry( 1, 4 ), hazeMaterial );
-	haze.scale.setScalar( HAZE_RADIUS );
+	const haze = new THREE.Mesh( new THREE.SphereGeometry( 1, 96, 64 ), hazeMaterial );
 	haze.frustumCulled = false;
 	haze.raycast = () => {};
 	haze.renderOrder = 0;
@@ -437,7 +521,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 		let proxy = proxies.get( body );
 		if ( proxy ) return proxy;
-		proxy = body.isInstancedMesh ? new THREE.InstancedMesh( body.geometry, hidden, body.count ) : new THREE.Mesh( body.geometry, hidden );
+		proxy = body.isInstancedMesh ? new THREE.InstancedMesh( body.geometry, hidden, 0 ) : new THREE.Mesh( body.geometry, hidden );
 		if ( body.isInstancedMesh ) proxy.instanceMatrix = body.instanceMatrix;
 		proxy.matrixAutoUpdate = false;
 		proxy.frustumCulled = false;
@@ -449,8 +533,22 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 	}
 
+	function dropProxies( keep = [] ) {
+
+		for ( const [ body, proxy ] of proxies ) {
+
+			if ( keep.includes( body ) ) continue;
+			proxy.removeFromParent();
+			proxies.delete( body );
+
+		}
+
+	}
+
 	function placeProxies( list, eye ) {
 
+		// Let go of bodies from a belt view or a system no longer here.
+		dropProxies( list ?? [] );
 		for ( const proxy of proxies.values() ) proxy.visible = false;
 		for ( const body of list ?? [] ) {
 
@@ -478,19 +576,17 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	const inverse = new THREE.Quaternion(), spin = new THREE.Quaternion(), turned = new THREE.Quaternion(), view = new THREE.Matrix4(), north = new THREE.Vector3( 0, 1, 0 );
 	const size = new THREE.Vector2(), averaged = new THREE.Color(), framed = {};
 	const presence = new Float32Array( LEVELS );
-	let active = false, sourceKey = '', paletteKey = '', speed = 0;
+	let active = false, sourceKey = '', speed = 0;
+	const baseFar = camera.far;
 
 	function setPalette( source ) {
 
-		const key = source.palette.map( c => c.join() ).join( ';' ) + source.cumulative.join();
-		if ( key === paletteKey ) return;
-		paletteKey = key;
 		averaged.setRGB( 0, 0, 0 );
 		let before = 0;
 		for ( let i = 0; i < 8; i ++ ) {
 
-			const rgb = source.palette[ Math.min( i, source.palette.length - 1 ) ];
-			palette.array[ i ].set( rgb[ 0 ], rgb[ 1 ], rgb[ 2 ], 0 );
+			const k = Math.min( i, source.palette.length - 1 ), rgb = source.palette[ k ];
+			palette.array[ i ].set( rgb[ 0 ], rgb[ 1 ], rgb[ 2 ], source.metal[ k ] ?? 0 );
 			const share = i < source.palette.length ? source.cumulative[ i ] - before : 0;
 			before = source.cumulative[ i ] ?? 1;
 			averaged.r += rgb[ 0 ] * share;
@@ -504,9 +600,23 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 	}
 
+	function setFar( far ) {
+
+		if ( camera.far === far ) return;
+		camera.far = far;
+		camera.updateProjectionMatrix();
+
+	}
+
 	function hide() {
 
-		if ( active ) camera.far = 400000;
+		if ( active ) {
+
+			setFar( baseFar );
+			dropProxies();
+
+		}
+
 		active = false;
 		root.visible = false;
 		return false;
@@ -568,9 +678,9 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 				split( cj, levelData, o + 2 );
 				split( ck, levelData, o + 4 );
 				split( level.seed, levelData, o + 6 );
-				levelData.set( [ local.x / cell - ci, local.y / cell - cj, local.z / cell - ck, cell ], o + 8 );
-				levelData.set( [ level.radius, level.mean * fullness, fullness > 1e-3 ? presence[ i ] : 0, level.slots ], o + 12 );
-				for ( let j = 0; j < 4; j ++ ) levels.array[ i * 4 + j ].fromArray( levelData, o + j * 4 );
+				for ( let j = 0; j < 2; j ++ ) levels.array[ i * 4 + j ].fromArray( levelData, o + j * 4 );
+				levels.array[ i * 4 + 2 ].set( local.x / cell - ci, local.y / cell - cj, local.z / cell - ck, cell );
+				levels.array[ i * 4 + 3 ].set( level.radius, level.mean * fullness, fullness > 1e-3 ? presence[ i ] : 0, level.slots );
 
 			}
 
@@ -580,17 +690,16 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			const bx = ( CLUMP_TURN[ 0 ] * local.x + CLUMP_TURN[ 1 ] * local.y + CLUMP_TURN[ 2 ] * local.z ) / scaleB;
 			const by = ( CLUMP_TURN[ 3 ] * local.x + CLUMP_TURN[ 4 ] * local.y + CLUMP_TURN[ 5 ] * local.z ) / scaleB;
 			const bz = ( CLUMP_TURN[ 6 ] * local.x + CLUMP_TURN[ 7 ] * local.y + CLUMP_TURN[ 8 ] * local.z ) / scaleB;
-			clumpData.fill( 0 );
 			split( Math.floor( ax ), clumpData, 0 );
 			split( Math.floor( ay ), clumpData, 2 );
 			split( Math.floor( az ), clumpData, 4 );
 			split( source.seed, clumpData, 6 );
-			clumpData.set( [ ax - Math.floor( ax ), ay - Math.floor( ay ), az - Math.floor( az ) ], 8 );
 			split( Math.floor( bx ), clumpData, 12 );
 			split( Math.floor( by ), clumpData, 14 );
 			split( Math.floor( bz ), clumpData, 16 );
-			clumpData.set( [ bx - Math.floor( bx ), by - Math.floor( by ), bz - Math.floor( bz ) ], 20 );
-			for ( let j = 0; j < 6; j ++ ) clumps.array[ j ].fromArray( clumpData, j * 4 );
+			for ( const j of [ 0, 1, 3, 4 ] ) clumps.array[ j ].fromArray( clumpData, j * 4 );
+			clumps.array[ 2 ].set( ax - Math.floor( ax ), ay - Math.floor( ay ), az - Math.floor( az ), 0 );
+			clumps.array[ 5 ].set( bx - Math.floor( bx ), by - Math.floor( by ), bz - Math.floor( bz ), 0 );
 
 			setPalette( source );
 			toStar.subVectors( star, eye ).normalize();
@@ -613,7 +722,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			active = true;
 			sourceKey = source.key;
 			root.visible = true;
-			camera.far = FAR;
+			setFar( FAR );
 			renderer.compute( [ reset, cull, clampLists ] );
 			return true;
 
@@ -632,7 +741,8 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		async counts() {
 
 			const array = new Uint32Array( await renderer.getArrayBufferAsync( args ) );
-			const out = { specks: array[ 1 ], small: 0, mid: 0, full: 0, speed, presence: [ ...presence ].map( p => + p.toFixed( 2 ) ) };
+			const wanted = new Uint32Array( await renderer.getArrayBufferAsync( demand.value ) );
+			const out = { specks: array[ 1 ], small: 0, mid: 0, full: 0, speed, presence: [ ...presence ].map( p => + p.toFixed( 2 ) ), wanted: [ ...wanted ], caps };
 			for ( let s = 0; s < SHAPES; s ++ ) {
 
 				out.small += array[ ( 1 + s ) * 5 + 1 ];
@@ -649,7 +759,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 			for ( const shape of shapes ) shape.dispose();
 			for ( const mesh of rocks ) mesh.geometry.dispose();
-			rockMaterial.dispose();
+			for ( const material of materials ) material.dispose();
 			specks.geometry.dispose();
 			speckMaterial.dispose();
 			haze.geometry.dispose();

@@ -10,9 +10,9 @@
 // instance buffers, never creating a new material or node graph.
 import * as THREE from 'three/webgpu';
 import {
-	Fn, abs, attribute, cameraPosition, cos, exp, float, floor, fract, max, min, mix,
+	Fn, abs, attribute, cameraPosition, cos, exp, float, floor, fract, fwidth, max, min, mix,
 	modelWorldMatrix, mx_noise_float, normalGeometry, positionGeometry, positionWorld,
-	pow, screenUV, sign, sin, smoothstep, sqrt, uniform, uv, varying, vec2, vec3, vec4
+	pow, screenUV, sign, sin, smoothstep, sqrt, step, uniform, uv, varying, vec2, vec3, vec4
 } from 'three/tsl';
 import { FADE, materials } from './AsteriaScale.js';
 
@@ -63,6 +63,37 @@ const MATERIAL_SPECS = {
 	iron: { accent: '#c0c2c6', symmetry: 4, cleavage: 0.48, specular: 0.88, translucency: 0.0, metallic: 0.92, opaque: 1, transGain: 0.45, microDepth: 1.0, kind: 'mineral' },
 	seawater: { accent: '#78d2dc', symmetry: 0, cleavage: 0.0, specular: 0.94, translucency: 0.95, metallic: 0.02, opaque: 0, transGain: 0.54, microDepth: 1.0, kind: 'water' },
 	leaf: { accent: '#a2d458', symmetry: 0, cleavage: 0.0, specular: 0.28, translucency: 0.86, metallic: 0.0, opaque: 0, transGain: 0.94, microDepth: 1.0, kind: 'leaf' }
+};
+
+// Electron-view relief per material, read by the nanoscale floor (1 local unit = 50 nm).
+// steps: step height, steps per unit, angle, weight of a second set; cells: coarse and fine amplitude
+// (negative = etch pit, positive = raised block or globule), share of cells used, flat top;
+// metric: square, rhomb, hexagon, triangle weights (the rest is round); hills: hill amplitude and
+// frequency, ripple amplitude and frequency; plates: plate tilt, plate edge, groove, slip steps;
+// extra: second step set angle, pit skew, lattice angle, step waviness; shape: dome profile.
+const RELIEF = {
+	// Frosted, conchoidally fractured grain: curved ripples, hillocks and triangular etch pits.
+	quartz: { steps: [ 0, 0.5, 0, 0 ], cells: [ - 0.55, - 0.45, 0.32, 0 ], metric: [ 0, 0, 0, 1 ], hills: [ 0.32, 0.42, 0.3, 2.4 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0.2, 0.35, 1 ], shape: [ 0, 0, 0, 0 ] },
+	// Rhombohedral cleavage: two step sets 75 degrees apart and lopsided rhombic etch pits.
+	calcite: { steps: [ 0.17, 0.55, 0, 0.75 ], cells: [ - 0.75, - 0.55, 0.45, 0 ], metric: [ 0, 1, 0, 0 ], hills: [ 0.06, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 1.309, 0.5, 0.22, 0.22 ], shape: [ 0, 0, 0, 0 ] },
+	// Cubic salt: square blocks with flat tops on right-angled steps, square hopper pits between.
+	halite: { steps: [ 0.1, 0.45, 0, 1 ], cells: [ 0.6, - 0.5, 0.34, 1 ], metric: [ 1, 0, 0, 0 ], hills: [ 0.04, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 1.5708, 0, 0, 0.12 ], shape: [ 0, 0, 0, 0 ] },
+	// Feldspar: a staircase of flat cleavage steps, with a second near-right-angle set.
+	feldspar: { steps: [ 0.26, 0.7, 0.15, 0.35 ], cells: [ - 0.3, - 0.3, 0.16, 0.6 ], metric: [ 0.6, 0, 0, 0 ], hills: [ 0.05, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 1.5, 0.2, 0.1, 0.3 ], shape: [ 0, 0, 0, 0 ] },
+	// Olivine: no cleavage; uneven conchoidal fracture with lens-shaped etch pits.
+	olivine: { steps: [ 0.05, 0.4, 0.5, 0 ], cells: [ - 0.45, - 0.35, 0.3, 0 ], metric: [ 0, 0.35, 0, 0 ], hills: [ 0.3, 0.33, 0.28, 2.8 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0.35, 0.8, 1.2 ], shape: [ 0, 0, 0, 0 ] },
+	// Sulfur: rounded growth hillocks studded with small globules.
+	sulfur: { steps: [ 0.06, 0.35, 0.9, 0 ], cells: [ 0.5, 0.55, 0.36, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.5, 0.26, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 0.8 ], shape: [ 1, 0, 0, 0 ] },
+	// Ice: smooth with hexagonal sublimation pits.
+	ice: { steps: [ 0.08, 0.45, 0, 0 ], cells: [ - 0.6, - 0.45, 0.36, 0 ], metric: [ 0, 0, 1, 0 ], hills: [ 0.12, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 0.3 ], shape: [ 0, 0, 0, 0 ] },
+	// Hematite: overlapping tilted plates with small raised hexagonal platelets.
+	hematite: { steps: [ 0.05, 0.3, 0, 0 ], cells: [ 0.3, 0.32, 0.26, 1 ], metric: [ 0, 0, 1, 0 ], hills: [ 0.1, 0.3, 0, 1 ], plates: [ 0.38, 0.35, 0, 0 ], extra: [ 0, 0, 0.2, 0.4 ], shape: [ 0, 0, 0, 0 ] },
+	// Iron: grains with etched boundary grooves, slip steps and small oxide nodules.
+	iron: { steps: [ 0, 0.5, 0, 0 ], cells: [ 0, 0.6, 0.3, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.07, 0.3, 0, 1 ], plates: [ 0.08, 0.08, 0.7, 0.2 ], extra: [ 0, 0, 0, 0.3 ], shape: [ 1, 0, 0, 0 ] },
+	// Graphite: flat sheets broken by wandering step edges, with soft wrinkles.
+	graphite: { steps: [ 0.2, 0.32, 0.4, 0 ], cells: [ 0, 0, 0, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.04, 0.3, 0.14, 1.4 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 2.6 ], shape: [ 0, 0, 0, 0 ] },
+	// Volcanic glass: smooth, with round vesicles and faint Wallner ripples.
+	'basalt-glass': { steps: [ 0, 0.5, 0, 0 ], cells: [ - 0.8, - 0.7, 0.34, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.14, 0.25, 0.12, 3 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 0 ], shape: [ 1, 0, 0, 0 ] }
 };
 
 function seeded( seed ) {
@@ -323,7 +354,12 @@ function applyRegime( litColour, blurColour, nWorld, viewDir, semDetail, labelTi
 			.add( rim.mul( 0.74 ) )
 			.add( semDetail.mul( 0.24 ).mul( rim.mul( 0.65 ).add( 0.35 ) ) )
 			.clamp( 0.01, 0.94 );
-	const semCol = vec3( semVal );
+	// While light still forms the image (grey below about 0.75) what is left as colour drains is
+	// a soft luminance, not an electron picture: rims and edge glow belong to the electron view only.
+	// Mixing them in early drew bright wireframe outlines over every specimen near s = -5.9.
+	const electron = smoothstep( 0.72, 0.98, shared.grey );
+	const softGrey = lum.mul( 0.82 ).add( 0.02 );
+	const semCol = vec3( mix( softGrey, semVal, electron ) );
 
 	// Once all visible channels drain to zero, stay at full SEM brightness until label colours enter.
 	const monoMix = max( shared.grey, smoothstep( 0.0, 0.14, keepPeak ).oneMinus() );
@@ -501,6 +537,7 @@ function createSharedUniforms() {
 		dof: uniform( 0 ),
 		flatten: uniform( 0 ),
 		reveal: uniform( 0.5 ),
+		view: uniform( new THREE.Vector2( 10, 0 ) ), // view width and instrument resolution, local units
 		trueColor: uniform( new THREE.Color( 0.8, 0.78, 0.72 ) ),
 		groundColor: uniform( new THREE.Color( 0.8, 0.78, 0.72 ) ),
 		accentColor: uniform( new THREE.Color( 0.95, 0.93, 0.88 ) ),
@@ -528,7 +565,7 @@ function applySiteUniforms( shared, profile ) {
 
 }
 
-function applyFrameUniforms( shared, frame, top, bottom, flattenLead = 0.35 ) {
+function applyFrameUniforms( shared, frame, top, bottom, flattenLead = 0.35, unitLog = ( top + bottom ) * 0.5 ) {
 
 	shared.weight.value = frame.weight ?? 1;
 	shared.time.value = frame.time ?? 0;
@@ -581,6 +618,11 @@ function applyFrameUniforms( shared, frame, top, bottom, flattenLead = 0.35 ) {
 	shared.flatten.value = THREE.MathUtils.smoothstep( bottom + FADE + flattenLead - s, 0, FADE * 1.15 );
 	// Progress from top (0) to bottom (1) of this layer's span.
 	shared.reveal.value = THREE.MathUtils.clamp( ( top - s ) / Math.max( 0.01, top - bottom ), 0, 1 );
+	// Light resolves about a quarter micron; the electron beam a few nanometres. The handover follows
+	// the greyscale ramp, so detail sharpens only once the image is really made by electrons.
+	const electron = THREE.MathUtils.smoothstep( c?.grey ?? 0, 0.55, 1.0 );
+	const resolution = THREE.MathUtils.lerp( 2.5e-7, 3e-9, electron );
+	shared.view.value.set( Math.pow( 10, s - unitLog ), resolution / Math.pow( 10, unitLog ) );
 
 }
 
@@ -696,7 +738,10 @@ function createSurfaceLayer() {
 
 		// Blend gently from site.groundColour toward material trueColour so brightness stays continuous with s = 1.
 		const revealMix = shared.reveal.mul( 0.30 ).add( 0.04 );
-		const bulk = mix( shared.groundColor, shared.trueColor, revealMix );
+		// A salt pan is white crust whatever ground it lies on, so halite leaves the ground colour
+		// over the first half decade instead of staying red-brown on Mars or beige on a beach.
+		const saltMix = shared.kindB.x.mul( smoothstep( 0.04, 0.4, shared.reveal ) ).mul( 0.8 );
+		const bulk = mix( mix( shared.groundColor, shared.trueColor, revealMix ), shared.trueColor, saltMix );
 		const gLum = shared.groundColor.dot( vec3( 0.2126, 0.7152, 0.0722 ) ).max( 0.015 );
 		const tLum = shared.trueColor.dot( vec3( 0.2126, 0.7152, 0.0722 ) ).max( 0.015 );
 		// Hue-matched tint carries the material's true hue at the ground's luminance (vital for sulfur on dark rock).
@@ -707,16 +752,15 @@ function createSurfaceLayer() {
 		const domeMed = smoothstep( 0.62, 0.08, grainMed.x );
 		const domeFine = smoothstep( 0.62, 0.08, grainFine.x );
 		const sandDome = mix( domeMed, domeFine, grainBlend.mul( 0.65 ).add( 0.2 ) );
-		const sandVar = mix(
-			mix( float( 0.78 ), float( 1.18 ), grainMed.z ),
-			mix( float( 0.80 ), float( 1.18 ), grainFine.z ),
-			grainBlend.mul( 0.65 ).add( 0.2 )
-		);
+		// Tone varies smoothly, never by Voronoi cell: a flat tone per cell read as a flat-shaded
+		// polygon tiling at s = -1. The cell distance (continuous) only rounds the grains.
+		const sandVar = fbmMed.mul( 0.2 ).add( fbmFine.mul( 0.14 ) ).add( 1.0 )
+			.mul( domeFine.mul( 0.1 ).add( 0.94 ) );
 		const ripple = sin( fp.x.mul( 2.1 ).add( fp.y.mul( 0.65 ) ).add( fbmCoarse.mul( 2.6 ) ) ).mul( 0.5 ).add( 0.5 );
 		const fineRipple = sin( fp.x.mul( 9.5 ).add( fp.y.mul( 3.2 ) ).add( fbmMed.mul( 2.0 ) ) ).mul( 0.5 ).add( 0.5 );
 
 		// 1. Quartz: warm wind-rippled rounded frosted sand grains.
-		const qGrainTint = mix( bulk.mul( 0.84 ), shared.accentColor.mul( 0.95 ), smoothstep( 0.55, 0.95, grainFine.z ).mul( 0.45 ) );
+		const qGrainTint = mix( bulk.mul( 0.84 ), shared.accentColor.mul( 0.95 ), smoothstep( 0.55, 0.95, grainFine.z ).mul( domeFine ).mul( 0.35 ) );
 		const quartzCol = qGrainTint.mul( sandVar ).mul( sandDome.mul( 0.32 ).add( 0.72 ) )
 			.mul( ripple.mul( 0.16 ).add( fineRipple.mul( 0.06 ) ).add( 0.88 ) );
 
@@ -731,16 +775,17 @@ function createSurfaceLayer() {
 		);
 
 		// 3. Feldspar: angular blocky granitic grit with crisp flat clast facets (no mud cracks).
-		const blockyFacet = mix( float( 0.72 ), float( 1.24 ), grainMed.z )
-			.mul( mix( float( 0.84 ), float( 1.16 ), grainFine.z ) );
-		const twinStripe = sin( fp.x.mul( 28.0 ).add( grainMed.z.mul( 19.0 ) ) ).mul( 0.5 ).add( 0.5 );
+		// Granite grit: pink-white feldspar mottled with grey quartz and dark mica flecks.
+		const blockyFacet = smoothstep( - 0.25, 0.3, fbmMed ).mul( 0.26 ).add( 0.84 ).mul( fbmFine.mul( 0.16 ).add( 1.0 ) )
+			.mul( pinpointSparkle( fp.mul( 14.0 ), float( 0.7 ) ).mul( 0.62 ).oneMinus() );
+		const twinStripe = sin( fp.x.mul( 28.0 ).add( fbmMed.mul( 6.0 ) ) ).mul( 0.5 ).add( 0.5 ).mul( domeMed );
 		const feldTone = mix( bulk.mul( 0.86 ), bulk.mul( 1.12 ), twinStripe.mul( 0.28 ) );
 		const feldsparCol = feldTone.mul( blockyFacet ).mul( fbmFine.mul( 0.14 ).add( 0.94 ) );
 
 		// 4. Olivine: rich bottle-green & golden-peridot volcanic sand with tiny dark basalt specks.
 		const darkSpeck = smoothstep( 0.84, 0.94, grainFine.z ).mul( domeFine );
 		const olivBase = mix( hueMatched, shared.trueColor, revealMix.mul( 0.85 ).add( 0.15 ) );
-		const olivGrain = mix( olivBase.mul( vec3( 0.78, 0.92, 0.68 ) ), shared.accentColor.mul( 0.92 ), grainFine.z.mul( 0.58 ) );
+		const olivGrain = mix( olivBase.mul( vec3( 0.78, 0.92, 0.68 ) ), shared.accentColor.mul( 0.92 ), grainFine.z.mul( domeFine ).mul( 0.58 ) );
 		const olivineCol = mix(
 			olivGrain.mul( sandDome.mul( 0.34 ).add( 0.70 ) ).mul( ripple.mul( 0.14 ).add( 0.90 ) ),
 			olivBase.mul( 0.28 ),
@@ -751,7 +796,7 @@ function createSurfaceLayer() {
 		const saltRidge = smoothstep( 0.16, 0.028, polyNet.y );
 		const saltSeam = smoothstep( 0.028, 0.004, polyNet.y );
 		const saltSpark = pinpointSparkle( fp.mul( 24.0 ), float( 0.72 ) );
-		const saltFlat = bulk.mul( mix( float( 0.82 ), float( 1.08 ), grainFine.z ) ).mul( fbmFine.mul( 0.12 ).add( 0.94 ) );
+		const saltFlat = bulk.mul( fbmMed.mul( 0.12 ).add( 0.98 ) ).mul( fbmFine.mul( 0.12 ).add( 0.94 ) );
 		const saltCrust = mix( bulk.mul( 1.34 ), shared.accentColor, shared.reveal.mul( 0.42 ).add( 0.08 ) );
 		const haliteCol = mix(
 			mix( saltFlat, saltCrust, saltRidge.mul( 0.78 ) ),
@@ -773,13 +818,14 @@ function createSurfaceLayer() {
 		const cratBowl = smoothstep( 0.24, 0.04, cratR ).mul( cratHas );
 		const cratRim = smoothstep( 0.08, 0.0, abs( cratR.sub( 0.21 ) ) ).mul( cratHas );
 		const metalFleck = pinpointSparkle( fp.mul( 28.0 ), float( 0.76 ) );
-		const ironBase = bulk.mul( mix( float( 0.76 ), float( 1.14 ), grainFine.z ) ).mul( fbmMed.mul( 0.16 ).add( 0.94 ) );
+		const ironBase = bulk.mul( fbmFine.mul( 0.18 ).add( 0.96 ) ).mul( fbmMed.mul( 0.22 ).add( 0.94 ) );
 		const ironCol = ironBase.mul( cratBowl.mul( 0.34 ).oneMinus() ).mul( cratRim.mul( 0.22 ).add( 1.0 ) )
 			.add( shared.accentColor.mul( metalFleck ).mul( 0.24 ) );
 
 		// 8. Graphite: bed of overlapping dark shiny platy flakes (no mud cracks, no big specular blotches).
-		const flakeShade = mix( float( 0.58 ), float( 1.32 ), grainMed.z ).mul( mix( float( 0.72 ), float( 1.24 ), grainFine.z ) );
-		const flakeGlint = smoothstep( 0.78, 0.95, grainFine.z ).mul( smoothstep( 0.45, 0.12, grainFine.x ) );
+		// Graphite powder and flakes: a soft smeared sheen with scattered small glints, not tiles.
+		const flakeShade = fbmMed.mul( 0.34 ).add( 1.0 ).mul( fbmFine.mul( 0.22 ).add( 1.0 ) );
+		const flakeGlint = pinpointSparkle( fp.mul( 20.0 ), float( 0.8 ) );
 		const graphiteBase = mix( bulk.mul( 0.78 ), shared.trueColor, float( 0.38 ).add( shared.reveal.mul( 0.35 ) ) );
 		const graphiteCol = graphiteBase.mul( flakeShade ).add( shared.accentColor.mul( flakeGlint ).mul( 0.22 ) );
 
@@ -828,6 +874,10 @@ function createSurfaceLayer() {
 		let leafBedCol = mix( richHumus, mossCol, mossPatch.mul( 0.78 ).add( shared.reveal.mul( 0.22 ) ) );
 		leafBedCol = mix( leafBedCol, dryLeafCol, dryLitterPatch.mul( 0.48 ) );
 		leafBedCol = leafBedCol.mul( grassHatch.mul( 0.16 ).add( fineLoam.mul( 0.14 ) ).add( 0.96 ) );
+		// As the layer fades in over the ground scene it must show the meadow's own mean colour; the
+		// humus, moss and litter come in over the next decade instead of darkening the handover.
+		const meadow = shared.groundColor.mul( leafDapple.mul( 0.14 ).add( fineLoam.mul( 0.08 ) ).add( 1.0 ) );
+		leafBedCol = mix( meadow, leafBedCol, smoothstep( 0.02, 0.42, shared.reveal ) );
 
 		// 13. Seawater: open sea surface with multi-scale gravity & capillary waves and organic lacy foam streaks.
 		const t = shared.time;
@@ -860,7 +910,7 @@ function createSurfaceLayer() {
 		const eps = float( 0.035 );
 		const nXLand = fbm2( fp.add( vec2( eps, 0 ) ).mul( 4.2 ), seedZ ).sub( fbm2( fp.sub( vec2( eps, 0 ) ).mul( 4.2 ), seedZ ) );
 		const nZLand = fbm2( fp.add( vec2( 0, eps ) ).mul( 4.2 ), seedZ ).sub( fbm2( fp.sub( vec2( 0, eps ) ).mul( 4.2 ), seedZ ) );
-		const flakeTilt = vec2( grainFine.z.sub( 0.5 ), fract( grainFine.z.mul( 7.3 ) ).sub( 0.5 ) ).mul( 1.2 ).mul( isGraphite );
+		const flakeTilt = vec2( fbmFine, fbmMed ).mul( 0.7 ).mul( isGraphite );
 		const sandSlope = vec2( sin( fp.x.mul( 2.1 ).add( fp.y.mul( 0.65 ) ).add( fbmCoarse.mul( 2.6 ) ) ).mul( 0.18 ), fbmFine.mul( 0.24 ) )
 			.mul( isQuartz.add( isCalcite ).add( isOlivine ).add( isHematite ).clamp( 0, 1 ) );
 		const wp = fp.mul( 0.65 );
@@ -1113,7 +1163,10 @@ function createSurfaceLayer() {
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
 		const tipBright = mix( float( 0.44 ), float( 1.28 ), smoothstep( 0.0, 0.9, vUv.y ) );
 		const veinStripe = sin( vUv.x.mul( 22.0 ) ).mul( 0.06 ).mul( isLeaf ).add( 1.0 );
-		const albedo = vCol.mul( tipBright ).mul( veinStripe );
+		// Grass starts in the meadow's mean colour, matching the ground scene it fades in over, and turns
+		// to each blade's own green over the next decade (reveal 0 is s = 0.5, 0.42 is about s = -0.5).
+		const meadowIn = smoothstep( 0.02, 0.42, shared.reveal ).mul( isLeaf ).add( isLeaf.oneMinus() );
+		const albedo = mix( shared.groundColor.mul( 1.1 ), vCol, meadowIn ).mul( tipBright ).mul( veinStripe );
 
 		// Thin living grass blades transmit sunlight through both sides in daylight,
 		// and fall back cleanly to night sky + soft white ship lamp at night.
@@ -1613,12 +1666,14 @@ function createGrainLayer() {
 		const tLum = shared.trueColor.dot( vec3( 0.2126, 0.7152, 0.0722 ) ).max( 0.015 );
 		const hueMatched = shared.trueColor.mul( gLum.div( tLum ).clamp( 0.25, 2.2 ) );
 		const bulkBase = mix( shared.groundColor, shared.trueColor, revealMix );
-		const bulk = mix( bulkBase, mix( hueMatched, shared.trueColor, revealMix.mul( 0.8 ).add( 0.2 ) ), isSulfur );
+		const bulkSalt = mix( bulkBase, shared.trueColor, shared.kindB.x.mul( 0.85 ) );
+		const bulk = mix( bulkSalt, mix( hueMatched, shared.trueColor, revealMix.mul( 0.8 ).add( 0.2 ) ), isSulfur );
 
 		// Packed neighbouring mineral grains (rounded domes, not polygon cracks).
 		const bedGrains = voronoi2( fp.mul( 1.6 ), float( 0.88 ) );
 		const bedDome = smoothstep( 0.62, 0.08, bedGrains.x );
-		const bedShade = mix( float( 0.64 ), float( 1.14 ), bedGrains.z ).mul( bedDome.mul( 0.42 ).add( 0.58 ) );
+		// Smooth tone, rounded by the continuous cell distance; a flat tone per cell read as tiles.
+		const bedShade = fbm2( fp.mul( 0.9 ), seedZ.add( 2.2 ) ).mul( 0.3 ).add( 0.94 ).mul( bedDome.mul( 0.42 ).add( 0.58 ) );
 		let mineralBed = bulk.mul( bedShade );
 		mineralBed = mix( mineralBed, mineralBed.mul( vec3( 1.04, 1.03, 1.0 ) ), isCalcite );
 
@@ -1836,9 +1891,11 @@ function createGrainLayer() {
 		const finePits = voronoi2( sp.xz.mul( 42.0 ).add( vec2( fSeed.mul( 1.7 ), sp.y.mul( 9.0 ) ) ), float( 0.88 ) );
 		const microPit = smoothstep( 0.08, 0.28, frostPits.x ).mul( smoothstep( 0.06, 0.24, finePits.x ).mul( 0.45 ).add( 0.55 ) );
 
-		// Quartz & glass conchoidal Wallner fracture ripples.
-		const rippleDist = sp.sub( vec3( 0.42, 0.68, 0.32 ) ).length();
-		const conchRipple = sin( rippleDist.mul( 46.0 ) ).mul( smoothstep( 0.20, 0.96, rippleDist ).oneMinus() );
+		// Quartz & glass conchoidal fracture ripples: gentle curved arcs from a distant origin, warped and
+		// confined to patches, so they never close into a bullseye around a point on the grain.
+		const rippleDist = sp.sub( vec3( 2.6, 1.4, - 1.9 ) ).length().add( mx_noise_float( sp.mul( 3.0 ).add( vec3( fSeed, 1.7, 0 ) ) ).mul( 0.12 ) );
+		const ripplePatch = smoothstep( 0.0, 0.35, mx_noise_float( sp.mul( 1.6 ).add( vec3( 0, fSeed, 3.3 ) ) ) );
+		const conchRipple = sin( rippleDist.mul( 40.0 ) ).mul( ripplePatch );
 
 		// Calcite: sharp intersecting 75 / 105 degree rhombohedral cleavage lines & twin bands.
 		const cAxis1 = abs( fract( sp.x.mul( 7.5 ).add( sp.y.mul( 2.4 ) ) ).sub( 0.5 ) );
@@ -1857,16 +1914,27 @@ function createGrainLayer() {
 		const halInclusion = smoothstep( 0.17, 0.08, halBox ).mul( smoothstep( 0.52, 0.58, halInc.id ) );
 
 		// Olivine: irregular curved micro-fractures + tiny dark chromite inclusions (bottle-green).
-		const olivCrack = smoothstep( 0.0, 0.045, frostPits.y ).oneMinus();
+		// Open, wandering fractures (zero lines of a noise, cut into lengths), not a closed crack net.
+		const olivCrack = smoothstep( 0.04, 0.0, abs( mx_noise_float( sp.mul( 5.5 ).add( vec3( fSeed, 0, 2.1 ) ) ) ) )
+			.mul( smoothstep( - 0.05, 0.2, mx_noise_float( sp.mul( 2.2 ).add( vec3( 4.4, fSeed, 0 ) ) ) ) );
 		const olivInc = pinpointSparkle( sp.xz.mul( 16.0 ).add( vec2( fSeed, 3.1 ) ), float( 0.78 ) );
 
 		// Iron: polycrystalline etched metal grains + fine micrometeorite impact pocks (no streaky waffle).
-		const ironGrains = voronoi2( sp.xz.mul( 9.0 ).add( vec2( fSeed, 0 ) ), float( 0.85 ) );
-		const ironBound = smoothstep( 0.0, 0.055, ironGrains.y ).oneMinus();
+		// Etched meteoritic iron shows a Widmanstatten pattern: kamacite plates in three directions
+		// crossing at 60 degrees, edged with bright taenite. Plates come and go along each set.
+		const widBand = ( dir, freq, off ) => {
+
+			const u = sp.xz.dot( dir ).mul( freq ).add( off );
+			const keep = step( 0.45, hash21( vec2( floor( u ), off.mul( 13.0 ) ) ) );
+			return smoothstep( 0.07, 0.0, abs( fract( u ).sub( 0.5 ) ).sub( 0.38 ).abs() ).mul( keep );
+
+		};
+		const ironBound = max( widBand( vec2( 1, 0 ), float( 5.5 ), float( 0.3 ) ),
+			max( widBand( vec2( 0.5, 0.866 ), float( 5.0 ), float( 1.7 ) ), widBand( vec2( - 0.5, 0.866 ), float( 6.0 ), float( 2.9 ) ) ) ).mul( 0.85 );
 		const ironPock = pinpointSparkle( sp.xz.mul( 20.0 ).add( vec2( 2.3, fSeed ) ), float( 0.72 ) );
 
 		// Hematite: dark metallic specularite facets with rust-red powder caught in recessed crevices.
-		const hemDust = smoothstep( 0.0, 0.10, frostPits.y ).oneMinus();
+		const hemDust = microPit.oneMinus().mul( 0.9 );
 
 		// Graphite: stacked hexagonal basal step lines & curved cleavage wrinkles.
 		const graphSteps = crystalSteps( hexDist( sp.xz ).mul( 3.2 ).add( fbm2( sp.xz.mul( 3.5 ), fSeed ).mul( 0.25 ) ), float( 6.0 ), float( 0.9 ) );
@@ -1938,10 +2006,11 @@ function createGrainLayer() {
 			grainBase.mul( 0.58 ),
 			max( halStep.y.mul( 0.55 ), halInclusion.mul( 0.48 ) )
 		);
+		// Kamacite plates etch to slightly different greys; the taenite edging stays bright.
 		const ironCol = mix(
-			shared.trueColor.mul( mix( float( 0.76 ), float( 1.18 ), ironGrains.z ) ),
+			mix( shared.trueColor.mul( detailNoise.mul( 0.16 ).add( 0.94 ) ), shared.trueColor.mul( 1.3 ), ironBound.mul( 0.6 ) ),
 			shared.trueColor.mul( 0.42 ),
-			max( ironBound.mul( 0.62 ), ironPock.mul( 0.55 ) )
+			ironPock.mul( 0.55 )
 		);
 		// Hematite grain: dark metallic specularite crystal faces with rusty red ochre powder in pits.
 		const hemSpec = vec3( 0.095, 0.085, 0.090 ).mul( microPit.mul( 0.35 ).add( 0.78 ) );
@@ -1979,7 +2048,10 @@ function createGrainLayer() {
 		const emberCrack = quenchCrack.mul( isGlass ).mul( shared.extras.y );
 		const hotGlow = vec3( 2.6, 0.45, 0.05 ).mul( emberCrack );
 
-		const lit = sunShade( albedo, shared.accentColor, nWorld, viewDir, shared, shared.habit.z, shared.extras.x, shared.habit.w )
+		// Graphite is a dull grey metal-like lustre, not a mirror: full specular put a glittering white
+		// patch on the grain at s = -3.
+		const heroSpec = shared.habit.z.mul( isGraphite.mul( 0.7 ).oneMinus() );
+		const lit = sunShade( albedo, shared.accentColor, nWorld, viewDir, shared, heroSpec, shared.extras.x.mul( isGraphite.mul( 0.5 ).oneMinus() ), shared.habit.w )
 			.add( hotGlow );
 		const blurTarget = sunShade( grainBase, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared, float( 0.18 ), shared.extras.x, shared.habit.w );
 		const semDetail = max( stepSlope, max( microPit.oneMinus().mul( 0.65 ), max( vesRim.mul( isGlass ), snowFiligree.mul( isIce ) ) ) ).clamp( 0, 1 );
@@ -2340,8 +2412,12 @@ function createMicroscopeLayer() {
 		const vFine = voronoi2( fp.mul( 28.0 ), float( 0.88 ) );
 		const warpMed = fbm2( fp.mul( 1.9 ), seedZ );
 		const warpFine = fbm2( fp.mul( 14.0 ), seedZ.add( 3.7 ) );
-		// Fade fine-octave detail in as we zoom past s = -4.3 so s = -4 never aliases while -5 and -5.9 stay razor sharp.
-		const fineVis = smoothstep( 0.12, 0.52, shared.reveal );
+		// Fade fine-octave detail in past s = -4.3 so s = -4 never aliases. Near s = -5.9 the view is
+		// only about five wavelengths of light wide, so anything finer than a quarter micron blurs away
+		// again and the remaining lines go soft: the light limit, not a sharper and sharper drawing.
+		const limit = smoothstep( 0.6, 0.86, shared.reveal );
+		const edgeSoft = limit.mul( 0.72 ).oneMinus();
+		const fineVis = smoothstep( 0.12, 0.52, shared.reveal ).mul( limit.mul( 0.9 ).oneMinus() );
 
 		// Shared cell-local inclusion/vesicle probes at medium (s = -5) and fine (s = -5.9) scales.
 		// Centres stay well inside each cell so no feature ever clips into a hard square.
@@ -2390,9 +2466,12 @@ function createMicroscopeLayer() {
 		const fDepth = microDepth.mul( fTwin.mul( 0.42 ).add( 0.78 ) ).add( fEdge.mul( 0.52 ) ).sub( fExsol.mul( 0.14 ) );
 
 		// 4. Olivine: bottle-green fractured crystal with irregular curved cracks & dark chromite inclusions.
-		const oCrackC = smoothstep( 0.0, 0.055, vCoarse.y ).oneMinus();
-		const oCrackM = smoothstep( 0.0, 0.06, vMed.y ).oneMinus();
-		const oCrackF = smoothstep( 0.0, 0.07, vFine.y ).oneMinus().mul( fineVis );
+		// Olivine has no cleavage, so it breaks along curved, open fractures that wander and stop,
+		// not a closed polygon net: zero lines of the warp noise, cut into lengths by coarse cells.
+		const oCut = smoothstep( 0.42, 0.5, vCoarse.z );
+		const oCrackC = smoothstep( 0.03, 0.0, abs( warpMed ) ).mul( oCut ).mul( edgeSoft );
+		const oCrackM = smoothstep( 0.03, 0.0, abs( warpMed.add( 0.22 ) ) ).mul( smoothstep( 0.52, 0.6, vMed.z ) ).mul( edgeSoft );
+		const oCrackF = smoothstep( 0.035, 0.0, abs( warpFine ) ).mul( smoothstep( 0.5, 0.58, vFine.z ) ).mul( fineVis );
 		const oChromM = smoothstep( 0.14, 0.06, incMedR ).mul( incMedOn );
 		const oChromF = smoothstep( 0.14, 0.05, incFineR ).mul( incFineOn );
 		const oEdge = max( max( oCrackC, oCrackM.mul( 0.9 ) ), max( oCrackF.mul( 0.8 ), max( oChromM, oChromF ) ) );
@@ -2425,20 +2504,22 @@ function createMicroscopeLayer() {
 		const sDepth = microDepth.mul( sTwin.mul( 0.34 ).add( 0.84 ) ).add( sEdge.mul( 0.65 ) );
 
 		// --- Combine translucent mineral thin-section depth & edge ---
-		const transEdge = qEdge.mul( isQuartz )
+		const transEdgeSharp = qEdge.mul( isQuartz )
 			.add( cEdge.mul( isCalcite ) )
 			.add( fEdge.mul( isFeldspar ) )
 			.add( oEdge.mul( isOlivine ) )
 			.add( hEdge.mul( isHalite ) )
 			.add( iEdge.mul( isIce ) )
 			.add( sEdge.mul( isSulfur ) ).clamp( 0, 1 );
-		const transDepth = qDepth.mul( isQuartz )
+		const transEdge = transEdgeSharp.mul( edgeSoft );
+		const transDepthSharp = qDepth.mul( isQuartz )
 			.add( cDepth.mul( isCalcite ) )
 			.add( fDepth.mul( isFeldspar ) )
 			.add( oDepth.mul( isOlivine ) )
 			.add( hDepth.mul( isHalite ) )
 			.add( iDepth.mul( isIce ) )
 			.add( sDepth.mul( isSulfur ) );
+		const transDepth = mix( transDepthSharp, microDepth.mul( 1.04 ), limit.mul( 0.7 ) );
 		const transTintBase = mix( shared.trueColor, shared.accentColor, transEdge.mul( 0.14 ) );
 		// Olivine fracture seams carry subtle dark iron-oxide alteration tint.
 		const transTint = mix( transTintBase, vec3( 0.14, 0.11, 0.04 ), max( oCrackM, oChromM ).mul( isOlivine ).mul( 0.55 ) );
@@ -2464,20 +2545,31 @@ function createMicroscopeLayer() {
 		const gEdge = max( gQuench, max( max( gVesRimM, gVesRimF ), gWallner.mul( 0.45 ) ) );
 
 		// 9. Hematite: dark steel-grey specularite crystal plates with cherry-red internal fracture glints.
-		const hemAniso = mix( float( 0.68 ), float( 1.42 ), vMed.z ).mul( mix( float( 0.86 ), float( 1.16 ), mix( float( 0.5 ), vFine.z, fineVis ) ) );
-		const hemCrack = max( smoothstep( 0.0, 0.05, vCoarse.y ).oneMinus(), smoothstep( 0.0, 0.055, vMed.y ).oneMinus() )
-			.max( smoothstep( 0.0, 0.065, vFine.y ).oneMinus().mul( 0.82 ).mul( fineVis ) );
-		const hemTwin = sin( fp.x.mul( 24.0 ).add( fp.y.mul( 14.0 ) ).add( vMed.z.mul( 9.0 ) ) ).mul( 0.5 ).add( 0.5 ).mul( fineVis );
+		// Specular hematite is a felt of thin plates: under reflected light each plate shows its own grey
+		// (bireflectance), with red internal reflections in the gaps. Two lath sets 60 degrees apart, no crack net.
+		const hemR1 = vec2( fp.x.mul( 0.8 ).add( fp.y.mul( 0.6 ) ), fp.y.mul( 0.8 ).sub( fp.x.mul( 0.6 ) ) ).add( vec2( warpMed.mul( 0.25 ), 0 ) );
+		const hemR2 = vec2( hemR1.x.mul( 0.5 ).sub( hemR1.y.mul( 0.866 ) ), hemR1.x.mul( 0.866 ).add( hemR1.y.mul( 0.5 ) ) );
+		const hemL1 = cellLocal( hemR1.mul( vec2( 2.4, 8.5 ) ) );
+		const hemL2 = cellLocal( hemR2.mul( vec2( 2.4, 8.5 ) ).add( vec2( 0.37, 0.61 ) ) );
+		const hemM1 = smoothstep( 0.34, 0.2, hemL1.delta.mul( vec2( 0.9, 1.0 ) ).length() );
+		const hemM2 = smoothstep( 0.34, 0.2, hemL2.delta.mul( vec2( 0.9, 1.0 ) ).length() ).mul( smoothstep( 0.35, 0.45, hemL2.id ) );
+		const hemOnTop = hemM2.greaterThan( 0.5 ).select( hemL2.id, hemL1.id );
+		const hemAniso = mix( float( 0.62 ), float( 1.45 ), hemOnTop ).mul( mix( float( 0.86 ), float( 1.16 ), mix( float( 0.5 ), vFine.z, fineVis ) ) );
+		const hemCrack = max( hemM1, hemM2 ).oneMinus().mul( 0.75 ).mul( edgeSoft );
+		const hemTwin = sin( fp.x.mul( 24.0 ).add( fp.y.mul( 14.0 ) ).add( hemOnTop.mul( 9.0 ) ) ).mul( 0.5 ).add( 0.5 ).mul( fineVis );
 		const hemSteel = vec3( 0.032, 0.030, 0.034 ).mul( hemAniso ).mul( hemTwin.mul( 0.22 ).add( 0.88 ) );
 		const hemRedGlint = shared.trueColor.mul( 0.30 );
 		const hematiteBase = mix( hemSteel, hemRedGlint, max( hemCrack.mul( 0.78 ), max( oChromM, oChromF ).mul( 0.55 ) ) );
 
 		// 10. Iron: neutral metallic steel-grey etched ferrite/kamacite grains, slip bands & oxide inclusions.
-		const feBound = max( smoothstep( 0.0, 0.045, vCoarse.y ).oneMinus(), smoothstep( 0.0, 0.055, vMed.y ).oneMinus() )
-			.max( smoothstep( 0.0, 0.065, vFine.y ).oneMinus().mul( 0.8 ).mul( fineVis ) );
-		const feAng = vMed.z.mul( TAU );
-		const feSlip = sin( fp.x.mul( cos( feAng ) ).add( fp.y.mul( sin( feAng ) ) ).mul( 34.0 ) ).mul( 0.5 ).add( 0.5 ).mul( fineVis );
-		const feTone = mix( float( 0.72 ), float( 1.26 ), vMed.z ).mul( mix( float( 0.90 ), float( 1.10 ), mix( float( 0.5 ), vFine.z, fineVis ) ) );
+		// Polished iron in reflected light is a nearly even bright grey. What shows is sparse straight
+		// Neumann lamellae (twin bands from shock), in a different direction per crystal, and dark inclusions.
+		const feAngC = vCoarse.z.mul( TAU );
+		const feLamU = fp.x.mul( cos( feAngC ) ).add( fp.y.mul( sin( feAngC ) ) ).mul( 3.2 );
+		const feLamOn = step( 0.62, hash21( vec2( floor( feLamU ), vCoarse.z.mul( 91.0 ) ) ) );
+		const feBound = smoothstep( 0.05, 0.0, abs( fract( feLamU ).sub( 0.5 ) ) ).mul( feLamOn ).mul( 0.7 ).mul( edgeSoft );
+		const feSlip = sin( fp.x.mul( cos( feAngC ) ).add( fp.y.mul( sin( feAngC ) ) ).mul( 34.0 ) ).mul( 0.5 ).add( 0.5 ).mul( fineVis ).mul( 0.4 );
+		const feTone = warpMed.mul( 0.22 ).add( 1.0 ).mul( warpFine.mul( 0.1 ).add( 1.0 ) );
 		const feInc = max( oChromM, oChromF );
 		const ironBase = shared.trueColor.mul( feTone ).mul( feSlip.mul( 0.16 ).add( 0.92 ) )
 			.mul( feBound.mul( 0.68 ).oneMinus() )
@@ -2727,7 +2819,8 @@ function createMicroscopeLayer() {
 
 		// Mineral inclusions, vesicles & platelets: use reflected light for opaque minerals,
 		// calibrated brightfield for translucent minerals (never flat white plates!).
-		const rimRing = smoothstep( 0.72, 0.95, vMeta.z );
+		// The rims soften toward the light limit near s = -5.9 like everything else on the slide.
+		const rimRing = smoothstep( 0.72, 0.95, vMeta.z ).mul( smoothstep( 0.6, 0.86, shared.reveal ).mul( 0.75 ).oneMinus() );
 		const innerBub = smoothstep( 0.36, 0.14, sp.xz.sub( vec2( 0.18, - 0.12 ) ).length() ).mul( smoothstep( 0.4, 0.6, vMeta.x ) );
 		const minTransLit = transmittedShade( vCol, float( 0.95 ).add( rimRing.mul( 0.55 ) ).sub( innerBub.mul( 0.45 ) ), nWorld, viewDir, float( 0.92 ), transGain )
 			.mul( rimRing.mul( 0.32 ).oneMinus() );
@@ -3216,7 +3309,19 @@ function createNanoscaleLayer() {
 
 	};
 
-	// --- 4A. Nanoscale substrate (material-specific SEM nanostructures; zero PCB maze, zero black voids) ---
+	// Per-material relief recipe for the electron-view floor (see RELIEF). setSite changes the values only.
+	const relief = {
+		steps: uniform( new THREE.Vector4() ),
+		cells: uniform( new THREE.Vector4() ),
+		metric: uniform( new THREE.Vector4() ),
+		hills: uniform( new THREE.Vector4() ),
+		plates: uniform( new THREE.Vector4() ),
+		extra: uniform( new THREE.Vector4() ),
+		shape: uniform( new THREE.Vector4() ),
+		mean: uniform( new THREE.Color( 0.5, 0.5, 0.5 ) )
+	};
+
+	// --- 4A. Nanoscale substrate: a lit height field per material, shaded as a secondary-electron image ---
 	const nanoGeo = skirtPlaneGeometry( 96, 14, 170, 3.6 );
 	const nanoMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: false, depthWrite: false } );
 	{
@@ -3244,161 +3349,137 @@ function createNanoscaleLayer() {
 		const vCoord = varying( p );
 		const fp = vCoord;
 
-		// Scale-gated fine octave avoids aliasing at s = -6.5 (6.3 units) while staying sharp at s = -7.5 (0.63 units).
-		const fineVis = smoothstep( 0.14, 0.56, shared.reveal );
-		const warpC = fbm2( fp.mul( 0.75 ), seedZ );
-		const warpF = fbm2( fp.mul( 5.4 ), seedZ.add( 4.3 ) );
-		const vorC = voronoi2( fp.mul( 0.75 ), float( 0.85 ) );
-		const vorF = voronoi2( fp.mul( 5.2 ), float( 0.86 ) );
-		const cellM = cellLocal( fp.mul( 1.15 ) );
-		const cellF = cellLocal( fp.mul( 7.2 ).add( vec2( 1.9, - 1.3 ) ) );
-		const cellMOn = smoothstep( 0.28, 0.36, cellM.id );
-		const cellFOn = smoothstep( 0.24, 0.32, cellF.id ).mul( fineVis );
-		const fineGrain = fbm2( fp.mul( 18.0 ), seedZ.add( 1.7 ) ).mul( 0.5 ).add( 0.5 );
-		const atomicRows = sin( fp.x.mul( 56.0 ).add( fp.y.mul( 32.0 ).mul( smoothstep( 4.5, 5.5, shared.habit.x ) ) ) )
-			.mul( 0.5 ).add( 0.5 ).mul( smoothstep( 0.58, 0.98, shared.reveal ) ).mul( 0.14 );
+		// Pixel size and instrument resolution in local units. The finite-difference step follows the
+		// pixel, so every step edge glows one or two pixels wide at any zoom; near the light limit it
+		// widens to the blur of light itself, which is what softens the view at s = -5.9.
+		const resUnits = shared.view.y;
+		const pixel = fwidth( fp.x ).add( fwidth( fp.y ) ).mul( 0.5 );
+		const eps = max( pixel.mul( 1.3 ), resUnits.mul( 0.3 ) ).max( 0.0004 );
+		// A feature of this size shows once the instrument resolves it and while it spans a few pixels.
+		const octave = size => smoothstep( resUnits.mul( 0.45 ), resUnits.mul( 1.1 ), size )
+			.mul( smoothstep( pixel.mul( 3.0 ), pixel.mul( 9.0 ), size ) );
 
-		// Bounded per-terrace tone in [0, 1] so stepped planar terraces never drift bright/dark across the frame.
-		const stepTone = s => sin( s.x.mul( 7.3 ) ).mul( 0.5 ).add( 0.5 );
+		const st = relief.steps, ce = relief.cells, me = relief.metric, hi = relief.hills, pl = relief.plates, ex = relief.extra, sh = relief.shape;
 
-		// 1. Quartz: clean triangular/hexagonal screw-dislocation growth spirals & wide matte terraces.
-		const qAngM = cellM.delta.y.atan( cellM.delta.x.add( 0.000001 ) ).div( TAU );
-		const qRadM = hexDist( cellM.delta );
-		const qMaskM = smoothstep( 0.34, 0.22, qRadM ).mul( cellMOn );
-		const qSpiralM = crystalSteps( qRadM.mul( 1.0 ).add( qAngM.mul( 0.095 ) ), float( 10.5 ), float( 0.86 ) );
-		const qAngF = cellF.delta.y.atan( cellF.delta.x.add( 0.000001 ) ).div( TAU );
-		const qRadF = hexDist( cellF.delta );
-		const qMaskF = smoothstep( 0.34, 0.22, qRadF ).mul( cellFOn );
-		const qSpiralF = crystalSteps( qRadF.mul( 1.0 ).add( qAngF.mul( 0.11 ) ), float( 9.0 ), float( 0.86 ) );
-		const qTerr = crystalSteps( fp.x.mul( 0.42 ).add( fp.y.mul( 0.24 ) ).add( warpC.mul( 0.16 ) ), float( 4.0 ), float( 0.86 ) );
-		const qEdge = max( qTerr.y.mul( 0.65 ), max( qSpiralM.y.mul( qMaskM ).mul( 0.88 ), qSpiralF.y.mul( qMaskF ).mul( 0.82 ) ) );
-		const qBody = stepTone( qTerr ).mul( 0.36 ).add( qMaskM.mul( qSpiralM.x.clamp( 0, 1 ) ).mul( 0.34 ) ).add( 0.28 );
+		// One lattice orientation for every pit and block, so they line up as on a real crystal face.
+		const latC = cos( ex.z ), latS = sin( ex.z );
+		const cellMetric = d => {
 
-		// 2. Calcite: smooth 75 / 105 degree cleavage flats studded with nested rhombic dissolution etch pits.
-		const cPitM = rhombDist( cellM.delta );
-		const cPitF = rhombDist( cellF.delta );
-		const cInM = smoothstep( 0.26, 0.19, cPitM ).mul( cellMOn );
-		const cInF = smoothstep( 0.26, 0.19, cPitF ).mul( cellFOn );
-		const cRimM = crystalSteps( cPitM.mul( 1.0 ), float( 14.0 ), float( 0.90 ) ).y.mul( cInM );
-		const cRimF = crystalSteps( cPitF.mul( 1.0 ), float( 14.0 ), float( 0.90 ) ).y.mul( cInF );
-		const cStep = max(
-			smoothstep( 0.028, 0.006, abs( fract( fp.x.mul( 0.65 ) ).sub( 0.5 ) ) ),
-			smoothstep( 0.028, 0.006, abs( fract( fp.x.mul( 0.168 ).add( fp.y.mul( 0.628 ) ) ).sub( 0.5 ) ) )
-		).mul( 0.72 );
-		const cEdge = max( cStep, max( cRimM.mul( 0.95 ), cRimF.mul( 0.9 ) ) );
-		const cBody = float( 0.64 ).sub( cInM.mul( 0.38 ) ).sub( cInF.mul( 0.32 ) );
+			const q = vec2( d.x.mul( latC ).add( d.y.mul( latS ) ), d.y.mul( latC ).sub( d.x.mul( latS ) ) );
+			const tri = max( q.y, max( q.x.mul( 0.866 ).sub( q.y.mul( 0.5 ) ), q.x.mul( - 0.866 ).sub( q.y.mul( 0.5 ) ) ) ).mul( 2.0 );
+			const wRound = float( 1 ).sub( me.x ).sub( me.y ).sub( me.z ).sub( me.w ).max( 0 );
+			return max( abs( q.x ), abs( q.y ) ).mul( me.x )
+				.add( rhombDist( q ).mul( me.y ) )
+				.add( hexDist( q ).mul( me.z ) )
+				.add( tri.mul( me.w ) )
+				.add( q.length().mul( wRound ) );
 
-		// 3. Halite: crisp 90-degree orthogonal cubic step terraces & nested square cubic hopper pits.
-		const hStepM = max(
-			smoothstep( 0.030, 0.006, abs( fract( fp.x.mul( 0.95 ) ).sub( 0.5 ) ) ),
-			smoothstep( 0.030, 0.006, abs( fract( fp.y.mul( 0.95 ) ).sub( 0.5 ) ) )
-		);
-		const hStepF = max(
-			smoothstep( 0.034, 0.007, abs( fract( fp.x.mul( 6.8 ) ).sub( 0.5 ) ) ),
-			smoothstep( 0.034, 0.007, abs( fract( fp.y.mul( 6.8 ) ).sub( 0.5 ) ) )
-		).mul( fineVis );
-		const hBoxM = max( abs( cellM.delta.x ), abs( cellM.delta.y ) );
-		const hBoxF = max( abs( cellF.delta.x ), abs( cellF.delta.y ) );
-		const hPitM = smoothstep( 0.25, 0.18, hBoxM ).mul( cellMOn );
-		const hPitF = smoothstep( 0.25, 0.18, hBoxF ).mul( cellFOn );
-		const hRimM = crystalSteps( hBoxM, float( 14.0 ), float( 0.94 ) ).y.mul( hPitM );
-		const hRimF = crystalSteps( hBoxF, float( 14.0 ), float( 0.94 ) ).y.mul( hPitF );
-		const hEdge = max( max( hStepM.mul( 0.72 ), hStepF.mul( 0.65 ) ), max( hRimM, hRimF.mul( 0.9 ) ) );
-		const hBody = mix( float( 0.44 ), float( 0.76 ), hash21( floor( fp.mul( 0.95 ).add( 0.5 ) ) ) ).sub( hPitM.mul( 0.32 ) ).sub( hPitF.mul( 0.28 ) );
+		};
 
-		// 4. Ice: clean interlocking hexagonal basal facets and crisp 60-degree prism step ledges.
-		const iHexM = hexDist( cellM.delta );
-		const iHexF = hexDist( cellF.delta );
-		const iFacetM = smoothstep( 0.30, 0.24, iHexM ).mul( cellMOn );
-		const iFacetF = smoothstep( 0.30, 0.24, iHexF ).mul( cellFOn );
-		const iRimM = smoothstep( 0.045, 0.0, abs( iHexM.sub( 0.26 ) ) ).mul( cellMOn );
-		const iRimF = smoothstep( 0.045, 0.0, abs( iHexF.sub( 0.26 ) ) ).mul( cellFOn );
-		const iBound = max( smoothstep( 0.0, 0.04, vorC.y ).oneMinus().mul( 0.75 ), smoothstep( 0.0, 0.045, vorF.y ).oneMinus().mul( 0.65 ).mul( fineVis ) );
-		const iEdge = max( iBound, max( iRimM.mul( 0.9 ), iRimF.mul( 0.85 ) ) );
-		const iBody = mix( float( 0.38 ), float( 0.78 ), vorC.z ).add( iFacetM.mul( 0.14 ) ).add( iFacetF.mul( 0.12 ) );
+		// One octave of etch pits (amp < 0) or raised blocks and globules (amp > 0). Each cell has its own
+		// size; walls are pyramid facets, a flat top with steep sides (box), or a dome; the apex can be
+		// pushed off centre, which gives calcite's lopsided rhombic pits.
+		const cellRelief = ( q, period, amp, offset ) => {
 
-		// 5. Iron: polycrystalline metal grain boundaries, oriented slip bands & oxide nodule beds.
-		const feBoundC = smoothstep( 0.0, 0.042, vorC.y ).oneMinus();
-		const feBoundF = smoothstep( 0.0, 0.050, vorF.y ).oneMinus().mul( fineVis );
-		const feAng = vorC.z.mul( TAU );
-		const feSlip = sin( fp.x.mul( cos( feAng ) ).add( fp.y.mul( sin( feAng ) ) ).mul( 16.0 ) ).mul( 0.5 ).add( 0.5 );
-		const feNodF = smoothstep( 0.18, 0.08, cellF.delta.length() ).mul( cellFOn );
-		const feNodRim = smoothstep( 0.05, 0.0, abs( cellF.delta.length().sub( 0.15 ) ) ).mul( cellFOn );
-		const feEdge = max( max( feBoundC.mul( 0.88 ), feBoundF.mul( 0.78 ) ), feNodRim.mul( 0.9 ) );
-		const feBody = mix( float( 0.34 ), float( 0.78 ), vorC.z ).mul( feSlip.mul( 0.18 ).add( 0.88 ) ).add( feNodF.mul( 0.18 ) );
+			const c = cellLocal( q.div( period ).add( offset ) );
+			const on = smoothstep( ce.z.oneMinus(), ce.z.oneMinus().add( 0.05 ), c.id );
+			const r0 = mix( float( 0.09 ), float( 0.26 ), fract( c.id.mul( 7.13 ) ) );
+			const m = cellMetric( c.delta );
+			const mSkew = cellMetric( c.delta.sub( vec2( ex.y, ex.y.mul( 0.45 ) ).mul( r0 ).mul( 0.5 ) ) );
+			const inside = smoothstep( r0, r0.mul( 0.96 ), m );
+			const pyramid = r0.sub( mSkew ).div( r0 ).clamp( 0, 1 ).mul( inside );
+			const box = smoothstep( r0, r0.mul( 0.9 ), m );
+			const dome = safeSqrt( float( 1 ).sub( m.div( r0 ).mul( m.div( r0 ) ) ) );
+			const profile = mix( mix( pyramid, box, ce.w ), dome, sh.x );
+			return profile.mul( r0 ).mul( period ).mul( amp ).mul( on ).mul( octave( r0.mul( period ).mul( 2.0 ) ) );
 
-		// 6. Graphite: broad sweeping atomically-flat sheet step cliffs & delicate curved membrane wrinkles.
-		const grCliffM = crystalSteps( fp.x.mul( 0.34 ).add( fp.y.mul( 0.19 ) ).add( warpC.mul( 0.45 ) ), float( 3.2 ), float( 0.88 ) );
-		const grCliffF = crystalSteps( fp.y.mul( 2.1 ).sub( fp.x.mul( 1.2 ) ).add( warpF.mul( 0.4 ) ), float( 3.0 ), float( 0.88 ) );
-		const grWrinkleM = smoothstep( 0.045, 0.006, abs( sin( fp.x.mul( 1.9 ).add( warpC.mul( 2.8 ) ) ) ) );
-		const grWrinkleF = smoothstep( 0.045, 0.006, abs( sin( fp.y.mul( 11.5 ).sub( fp.x.mul( 5.2 ) ).add( warpF.mul( 2.4 ) ) ) ) ).mul( fineVis );
-		const grEdge = max( max( grCliffM.y.mul( 0.85 ), grCliffF.y.mul( 0.72 ).mul( fineVis ) ), max( grWrinkleM.mul( 0.82 ), grWrinkleF.mul( 0.78 ) ) );
-		const grBody = stepTone( grCliffM ).mul( 0.42 ).add( 0.26 ).add( grWrinkleM.mul( 0.14 ) );
+		};
 
-		// 7. Hematite: clustered tabular platelet mosaic beneath 3D radiating iron-rose rosettes.
-		const hemBoundC = smoothstep( 0.0, 0.05, vorC.y ).oneMinus();
-		const hemBoundF = smoothstep( 0.0, 0.055, vorF.y ).oneMinus().mul( fineVis );
-		const hemEdge = max( hemBoundC.mul( 0.82 ), hemBoundF.mul( 0.76 ) );
-		const hemBody = mix( float( 0.30 ), float( 0.74 ), vorC.z ).mul( mix( float( 0.82 ), float( 1.18 ), vorF.z ) );
+		// Stairs along one direction: gently tilted terraces with a sharp riser, in [-1, 0].
+		const terraces = ( q, ang, freq, warp ) => {
 
-		// 8. Feldspar: straight parallel cleavage ledges & fine polysynthetic twin/exsolution ribs.
-		const fLedge = crystalSteps( fp.x.mul( 0.58 ).add( fp.y.mul( 0.14 ) ), float( 4.5 ), float( 0.92 ) );
-		const fRibM = smoothstep( 0.32, 0.68, sin( fp.x.mul( 6.8 ).add( fp.y.mul( 1.6 ) ) ).mul( 0.5 ).add( 0.5 ) );
-		const fRibF = smoothstep( 0.32, 0.68, sin( fp.x.mul( 34.0 ).add( fp.y.mul( 8.0 ) ) ).mul( 0.5 ).add( 0.5 ) ).mul( fineVis );
-		const fCross = smoothstep( 0.025, 0.005, abs( fract( fp.y.mul( 0.85 ).sub( fp.x.mul( 0.2 ) ) ).sub( 0.5 ) ) );
-		const fEdge = max( fLedge.y.mul( 0.85 ), max( fCross.mul( 0.68 ), abs( fRibM.sub( 0.5 ) ).oneMinus().mul( 0.48 ) ) );
-		const fBody = stepTone( fLedge ).mul( 0.34 ).add( fRibM.mul( 0.26 ) ).add( fRibF.mul( 0.14 ) ).add( 0.24 );
+			const x = q.x.mul( cos( ang ) ).add( q.y.mul( sin( ang ) ) ).mul( freq ).add( warp );
+			return floor( x ).add( smoothstep( 0.84, 1.0, fract( x ) ) ).sub( x );
 
-		// 9. Olivine: smooth stepped orthorhombic fracture planes & faceted dislocation etch pits.
-		const oPlane = crystalSteps( fp.x.mul( 0.46 ).sub( fp.y.mul( 0.34 ) ).add( warpC.mul( 0.22 ) ), float( 3.6 ), float( 0.76 ) );
-		const oPitM = smoothstep( 0.20, 0.08, cellM.delta.length() ).mul( cellMOn );
-		const oPitRimM = smoothstep( 0.045, 0.0, abs( cellM.delta.length().sub( 0.18 ) ) ).mul( cellMOn );
-		const oPitRimF = smoothstep( 0.045, 0.0, abs( cellF.delta.length().sub( 0.18 ) ) ).mul( cellFOn );
-		const oSubGrain = smoothstep( 0.0, 0.045, vorC.y ).oneMinus().mul( 0.72 );
-		const oEdge = max( max( oPlane.y.mul( 0.72 ), oSubGrain ), max( oPitRimM.mul( 0.85 ), oPitRimF.mul( 0.82 ) ) );
-		const oBody = stepTone( oPlane ).mul( 0.34 ).add( mix( float( 0.26 ), float( 0.54 ), vorC.z ) ).sub( oPitM.mul( 0.28 ) );
+		};
 
-		// 10. Sulfur: orthorhombic S8 crystal lamellae and smooth curved growth hillocks.
-		const sLamM = crystalSteps( fp.x.mul( 0.52 ).add( fp.y.mul( 0.38 ) ).add( warpC.mul( 0.28 ) ), float( 4.0 ), float( 0.72 ) );
-		const sLamF = crystalSteps( fp.y.mul( 3.2 ).sub( fp.x.mul( 2.1 ) ).add( warpF.mul( 0.25 ) ), float( 3.5 ), float( 0.72 ) );
-		const sEdge = max( sLamM.y.mul( 0.78 ), sLamF.y.mul( 0.68 ).mul( fineVis ) );
-		const sBody = stepTone( sLamM ).mul( 0.42 ).add( 0.34 );
+		// The surface height in local units. Evaluated five times per pixel for slope and curvature.
+		const reliefAt = Fn( ( [ q, grainAng, stepMask ] ) => {
 
-		// 11. Basalt-glass: strictly AMORPHOUS silica — smooth conchoidal Wallner fracture ribs,
-		// circular nanoscale vesicles/pores & flow ridges (ZERO crystal terraces, ZERO PCB maze).
-		const gWaveM = sin( fp.x.mul( 1.9 ).add( warpC.mul( 3.6 ) ) ).mul( 0.5 ).add( 0.5 );
-		const gWaveF = sin( fp.sub( vec2( 0.3, - 0.2 ) ).length().mul( 18.0 ).add( warpF.mul( 2.2 ) ) ).mul( 0.5 ).add( 0.5 ).mul( fineVis );
-		const gVesM = smoothstep( 0.24, 0.09, cellM.delta.length() ).mul( cellMOn );
-		const gVesRimM = smoothstep( 0.05, 0.0, abs( cellM.delta.length().sub( 0.21 ) ) ).mul( cellMOn );
-		const gVesF = smoothstep( 0.22, 0.08, cellF.delta.length() ).mul( cellFOn );
-		const gVesRimF = smoothstep( 0.05, 0.0, abs( cellF.delta.length().sub( 0.19 ) ) ).mul( cellFOn );
-		const gCrack = smoothstep( 0.0, 0.036, vorC.y ).oneMinus().mul( 0.78 );
-		const gEdge = max( max( gVesRimM.mul( 0.92 ), gVesRimF.mul( 0.88 ) ), max( gCrack, gWaveM.mul( 0.28 ) ) );
-		const gBody = float( 0.54 ).add( gWaveM.mul( 0.22 ) ).add( gWaveF.mul( 0.14 ) ).sub( gVesM.mul( 0.42 ) ).sub( gVesF.mul( 0.36 ) );
+			const warp = mx_noise_float( vec3( q.mul( 0.3 ), seedZ ) );
+			// Cleavage or growth steps, one or two sets, which die out where the mask says.
+			const spacing = float( 1 ).div( st.y.max( 0.05 ) );
+			const set1 = terraces( q, ex.z.add( st.z ), st.y, warp.mul( ex.w ) );
+			const set2 = terraces( q, ex.z.add( st.z ).add( ex.x ), st.y.mul( 0.8 ), warp.mul( ex.w ).mul( - 0.7 ).add( 0.31 ) );
+			const steps = set1.add( set2.mul( st.w ) ).mul( st.x.mul( spacing ) ).mul( stepMask ).mul( octave( spacing.mul( 2.0 ) ) );
+			// Slip steps inside each metal grain, a different direction per grain.
+			const slip = terraces( q, grainAng, float( 2.4 ), warp.mul( 0.3 ) ).mul( pl.w.div( 2.4 ) ).mul( octave( float( 0.8 ) ) );
+			// Rounded hillocks, and curved conchoidal ripples in patches rather than across the frame.
+			const hf = hi.y.max( 0.01 );
+			const hill = mx_noise_float( vec3( q.mul( hf ), seedZ.add( 2.0 ) ) )
+				.add( mx_noise_float( vec3( q.mul( hf.mul( 2.4 ) ), seedZ.add( 5.0 ) ) ).mul( 0.35 ) )
+				.mul( hi.x.div( hf ) );
+			const rf = hi.w.max( 0.01 );
+			const ripplePatch = smoothstep( 0.05, 0.4, mx_noise_float( vec3( q.mul( 0.09 ), seedZ.add( 7.0 ) ) ) );
+			const ripple = sin( q.x.mul( 0.6 ).add( q.y.mul( 0.8 ) ).mul( rf ).add( warp.mul( 5.0 ) ) )
+				.mul( hi.z.div( rf ) ).mul( ripplePatch ).mul( octave( float( 6.283 ).div( rf ) ) );
+			// A specimen-scale swell, so the soft light-limit view still shows form.
+			const swell = mx_noise_float( vec3( q.mul( 0.07 ), seedZ.add( 9.0 ) ) ).mul( 2.0 );
+			const pits = cellRelief( q, float( 2.6 ), ce.x, vec2( 0.0, 0.0 ) )
+				.add( cellRelief( q, float( 0.34 ), ce.y, vec2( 3.7, 1.9 ) ) );
+			return steps.add( slip ).add( hill ).add( ripple ).add( swell ).add( pits );
 
-		const mineralEdge = qEdge.mul( isQuartz )
-			.add( cEdge.mul( isCalcite ) )
-			.add( hEdge.mul( isHalite ) )
-			.add( iEdge.mul( isIce ) )
-			.add( feEdge.mul( isIron ) )
-			.add( grEdge.mul( isGraphite ) )
-			.add( hemEdge.mul( isHematite ) )
-			.add( fEdge.mul( isFeldspar ) )
-			.add( oEdge.mul( isOlivine ) )
-			.add( sEdge.mul( isSulfur ) )
-			.add( gEdge.mul( isGlass ) ).clamp( 0, 1 );
-		const mineralBody = qBody.mul( isQuartz )
-			.add( cBody.mul( isCalcite ) )
-			.add( hBody.mul( isHalite ) )
-			.add( iBody.mul( isIce ) )
-			.add( feBody.mul( isIron ) )
-			.add( grBody.mul( isGraphite ) )
-			.add( hemBody.mul( isHematite ) )
-			.add( fBody.mul( isFeldspar ) )
-			.add( oBody.mul( isOlivine ) )
-			.add( sBody.mul( isSulfur ) )
-			.add( gBody.mul( isGlass ) ).clamp( 0.08, 1.0 );
-		const mineralTex = atomicRows.mul( isGlass.oneMinus() ).add( fineGrain.mul( 0.45 ) );
+		} );
+
+		// Plates (hematite) and grains (iron) come from one Voronoi lookup: each cell tilts its own way,
+		// and its border is a step edge (plates) or a thermally etched groove (grains).
+		const vor = voronoi2( fp.mul( 0.55 ), float( 0.9 ) );
+		const grainAng = vor.z.mul( TAU );
+		const plateTilt = vec2( hash21( vec2( vor.z, 3.1 ) ).sub( 0.5 ), hash21( vec2( vor.z, 7.7 ) ).sub( 0.5 ) ).mul( pl.x );
+		const borderW = eps.mul( 0.9 );
+		const cellVis = octave( float( 1.8 ) );
+		const plateEdge = smoothstep( borderW, 0.0, vor.y ).mul( pl.y ).mul( cellVis );
+		const grooveLip = smoothstep( borderW.mul( 1.6 ), 0.0, abs( vor.y.sub( borderW.mul( 1.8 ) ) ) ).mul( pl.z ).mul( cellVis );
+		const grooveFloor = smoothstep( borderW.mul( 1.4 ), 0.0, vor.y ).mul( pl.z ).mul( cellVis );
+
+		const stepMask = smoothstep( - 0.25, 0.25, mx_noise_float( vec3( fp.mul( 0.11 ), seedZ.add( 13.0 ) ) ) );
+		const h0 = reliefAt( fp, grainAng, stepMask );
+		const hxp = reliefAt( fp.add( vec2( eps, 0 ) ), grainAng, stepMask );
+		const hxm = reliefAt( fp.sub( vec2( eps, 0 ) ), grainAng, stepMask );
+		const hzp = reliefAt( fp.add( vec2( 0, eps ) ), grainAng, stepMask );
+		const hzm = reliefAt( fp.sub( vec2( 0, eps ) ), grainAng, stepMask );
+		const slopeX = hxp.sub( hxm ).div( eps.mul( 2 ) ).add( plateTilt.x );
+		const slopeZ = hzp.sub( hzm ).div( eps.mul( 2 ) ).add( plateTilt.y );
+		// Curvature over one step: negative on convex edges, which glow under the secondary-electron
+		// edge effect; positive in the bottoms of pits and steps, where fewer electrons escape.
+		const curv = hxp.add( hxm ).add( hzp ).add( hzm ).sub( h0.mul( 4 ) ).div( eps );
+		const convex = curv.mul( - 1.3 ).clamp( 0, 1 );
+		const concave = curv.mul( 1.3 ).clamp( 0, 1 );
+		const nRel = safeNorm( vec3( slopeX.negate(), float( 1 ), slopeZ.negate() ) );
+		// Secondary-electron yield rises roughly as 1 / cos(tilt): flats dark, slopes brighter.
+		const tilt = float( 1 ).div( nRel.y.max( 0.22 ) ).sub( 1 ).clamp( 0, 3 );
+		const detector = max( nRel.dot( safeNorm( vec3( - 0.58, 0.68, 0.44 ) ) ), 0.0 );
+		const grit = mx_noise_float( vec3( fp.mul( 16.0 ), seedZ.add( 1.7 ) ) ).mul( octave( float( 0.12 ) ) );
+
+		const seVal = float( 0.035 )
+			.add( detector.mul( 0.085 ) )
+			.add( tilt.mul( 0.16 ) )
+			.add( convex.mul( 0.62 ) )
+			.sub( concave.mul( 0.03 ) )
+			.add( plateEdge.mul( 0.42 ) )
+			.add( grooveLip.mul( 0.3 ) )
+			.sub( grooveFloor.mul( 0.03 ) )
+			.add( grit.mul( 0.018 ) )
+			.clamp( 0.012, 0.92 );
+		const semMono = vec3( seVal );
+
+		// Still seen by light: the specimen's own colour, softly shaded, as the channels drain.
+		const lightShade = detector.mul( 0.5 ).add( 0.66 ).add( convex.mul( 0.1 ) ).sub( concave.mul( 0.12 ) );
+		const optical = relief.mean.mul( lightShade ).mul( shared.keep );
+		const keepPeak = max( shared.keep.x, max( shared.keep.y, shared.keep.z ) );
+		const monoMix = max( smoothstep( 0.7, 0.98, shared.grey ), smoothstep( 0.0, 0.16, keepPeak ).oneMinus() );
+		const mineralLabeled = mix( semMono, semMono.mul( shared.trueColor ).mul( 1.6 ), 0.62 );
+		const mineralCol = mix( mix( optical, semMono, monoMix ), mineralLabeled, shared.labels );
 
 		// 12. Leaf: preserved near-black stroma background bridged by mid-grey stroma lamellae ribbons.
 		const lamWarpA = fbm2( fp.mul( 0.55 ), seedZ ).mul( 1.65 );
@@ -3423,26 +3504,21 @@ function createNanoscaleLayer() {
 		const waterEdge = smoothstep( 0.58, 0.92, abs( fluidWave ) ).mul( 0.24 );
 		const waterBody = thermA.mul( 0.35 ).add( thermB.mul( 0.25 ) ).add( 0.42 ).clamp( 0.08, 0.65 );
 
-		// Subtle surface normals for SEM directional detector relief.
-		const gx = fbm2( fp.add( vec2( 0.02, 0 ) ).mul( 4.5 ), seedZ ).sub( fbm2( fp.sub( vec2( 0.02, 0 ) ).mul( 4.5 ), seedZ ) );
-		const gz = fbm2( fp.add( vec2( 0, 0.02 ) ).mul( 4.5 ), seedZ ).sub( fbm2( fp.sub( vec2( 0, 0.02 ) ).mul( 4.5 ), seedZ ) );
-		const nMineral = safeNorm( vec3( gx.negate().mul( mineralEdge.mul( 3.2 ).add( 0.45 ) ), float( 1.0 ), gz.negate().mul( mineralEdge.mul( 3.2 ).add( 0.45 ) ) ) );
 		const nLeaf = safeNorm( vec3( leafEdge.mul( 0.9 ), float( 1.0 ), lamBody.mul( 0.35 ) ) );
 		const nWater = safeNorm( vec3( thermA.mul( 0.55 ), float( 1.0 ), thermB.mul( 0.55 ) ) );
-
-		const nLocal = mix( mix( nMineral, nLeaf, isLeaf ), nWater, isWater );
+		const nLocal = mix( nLeaf, nWater, isWater );
 		const nWorld = safeNorm( modelWorldMatrix.mul( vec4( nLocal, 0 ) ).xyz );
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
 
-		const edgeBoost = mix( mix( mineralEdge, leafEdge, isLeaf ), waterEdge, isWater ).clamp( 0, 1 );
-		const cavity = mix( mix( mineralBody, lamBody, isLeaf ), waterBody, isWater ).clamp( 0, 1 );
-		const surfTex = mix( mix( mineralTex, stromaGrain, isLeaf ), thermA.mul( 0.25 ).add( 0.25 ), isWater ).clamp( 0, 1 );
-		const solidFloor = max( isLeaf, isWater ).oneMinus();
-		// Hot basalt-glass keeps a faint deep thermal glow at quench cracks even in near-SEM transition.
-		const hotGlassTail = vec3( 1.4, 0.26, 0.03 ).mul( gCrack ).mul( isGlass ).mul( shared.extras.y ).mul( shared.grey.oneMinus() );
+		const edgeBoost = mix( leafEdge, waterEdge, isWater ).clamp( 0, 1 );
+		const cavity = mix( lamBody, waterBody, isWater ).clamp( 0, 1 );
+		const surfTex = mix( stromaGrain, thermA.mul( 0.25 ).add( 0.25 ), isWater ).clamp( 0, 1 );
+		const softCol = semShade( nWorld, viewDir, edgeBoost, cavity, surfTex, shared.trueColor, true, float( 0 ) );
+		// Hot basalt glass keeps a faint deep glow in its pits until the view turns fully electron.
+		const hotGlassTail = vec3( 1.4, 0.26, 0.03 ).mul( concave ).mul( isGlass ).mul( shared.extras.y ).mul( shared.grey.oneMinus() );
 		const shotNoise = hash21( floor( screenUV.mul( 960.0 ) ) ).sub( 0.5 ).mul( 0.012 );
 
-		nanoMat.colorNode = semShade( nWorld, viewDir, edgeBoost, cavity, surfTex, shared.trueColor, true, solidFloor )
+		nanoMat.colorNode = mix( mineralCol, softCol, max( isLeaf, isWater ) )
 			.add( hotGlassTail )
 			.add( vec3( shotNoise ) ).max( 0 );
 		nanoMat.opacityNode = shared.weight;
@@ -3643,6 +3719,14 @@ function createNanoscaleLayer() {
 		bounds.bottom = b.bottom;
 		const profile = materialProfile( site, plan );
 		applySiteUniforms( shared, profile );
+
+		const recipe = RELIEF[ profile.id ] ?? RELIEF.quartz;
+		for ( const key of [ 'steps', 'cells', 'metric', 'hills', 'plates', 'extra', 'shape' ] ) relief[ key ].value.fromArray( recipe[ key ] );
+		// The mean colour the light microscope showed, so the floor fades in without a jump:
+		// brightfield transmission for clear minerals, reflected light for opaque ones.
+		const tc = profile.trueColor, spec = profile.spec;
+		if ( profile.isOpaque ) relief.mean.value.copy( tc ).multiplyScalar( profile.isHematite ? 0.3 : 0.85 );
+		else relief.mean.value.setRGB( Math.pow( tc.r, spec.microDepth ), Math.pow( tc.g, spec.microDepth ), Math.pow( tc.b, spec.microDepth ) ).multiplyScalar( 0.96 * 0.9 * spec.transGain );
 
 		const rand = seeded( profile.seed ^ 0x27d4eb2d );
 		const fPos = featBuf.pos, fShape = featBuf.shape, fCol = featBuf.col;
@@ -3940,13 +4024,16 @@ function createNanoscaleLayer() {
 					const baseYaw = rand() * TAU;
 					for ( let p = 0; p < tier.petals && idx < FEAT_COUNT; p ++, idx ++ ) {
 
+						// Plates overlap like fallen scales: nearly flat, each propped a little on its
+						// neighbour, with the low edge on the floor so none hangs in the air.
 						const a = baseYaw + ( p / tier.petals ) * TAU + ( rand() - 0.5 ) * 0.35;
-						const spread = baseR * ( 0.22 + rand() * 0.38 );
+						const spread = baseR * ( 0.35 + rand() * 0.55 );
 						const r = baseR * ( 0.65 + rand() * 0.45 );
-						const fanTilt = 0.38 + rand() * 0.52;
+						const fanTilt = 0.06 + rand() * 0.2;
+						const thick = r * 0.1;
 
 						fPos[ idx * 4 ] = cx + Math.cos( a ) * spread;
-						fPos[ idx * 4 + 1 ] = 0.01 + r * 0.22;
+						fPos[ idx * 4 + 1 ] = r * Math.sin( fanTilt ) + thick * 0.6 + p * thick * 0.35;
 						fPos[ idx * 4 + 2 ] = cz + Math.sin( a ) * spread;
 						fPos[ idx * 4 + 3 ] = r;
 
@@ -3955,7 +4042,7 @@ function createNanoscaleLayer() {
 						fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.22;
 						fShape[ idx * 4 + 3 ] = tier.tile;
 
-						fCol[ idx * 4 ] = 0.065; // ultra-thin tabular hematite blade
+						fCol[ idx * 4 ] = 0.1; // thin tabular hematite plate
 						fCol[ idx * 4 + 1 ] = rand();
 						fCol[ idx * 4 + 2 ] = 0;
 						fCol[ idx * 4 + 3 ] = tier.fine;
@@ -4124,69 +4211,45 @@ function createNanoscaleLayer() {
 
 		} else {
 
-			// Crystalline nanostructures tailored by habit:
-			// Quartz: spiral-offset growth pyramids; Calcite: sheared rhombic cleavage blocks;
-			// Halite: 90-degree cubic step blocks; Ice: crisp hexagonal facets;
-			// Feldspar: aligned rectangular cleavage laths; Olivine & Sulfur: orthorhombic blocks.
+			// Most mineral faces carry their relief in the floor itself. Halite and calcite also grow
+			// loose single crystals that sit on the face: cubes for salt, skewed rhombs for calcite.
+			// One block each, resting on the floor; stacked layers read as voxels, not crystals.
 			let idx = 0;
-			const tiers = [
-				{ mounds: 32, layers: 5, tile: 16.0, minR: 0.45, maxR: 1.05, clearR: 2.1, fine: 0 },
-				{ mounds: 14, layers: 5, tile: 16.0, minR: 0.24, maxR: 0.42, clearR: 1.05, fine: 0 },
-				{ mounds: 46, layers: 5, tile: 2.2, minR: 0.075, maxR: 0.16, clearR: 0.0, fine: 1 }
-			];
-			const sym = Math.max( 2, profile.spec.symmetry );
-			for ( const tier of tiers ) {
+			if ( profile.isHalite || profile.isCalcite ) {
 
-				for ( let m = 0; m < tier.mounds && idx < FEAT_COUNT; m ++ ) {
+				const scatter = [
+					{ count: 26, tile: 16.0, minR: 0.18, maxR: 0.5, clearR: 1.9, fine: 0 },
+					{ count: 40, tile: 2.2, minR: 0.025, maxR: 0.07, clearR: 0.32, fine: 1 }
+				];
+				for ( const tier of scatter ) {
 
-					let cx = ( rand() - 0.5 ) * tier.tile;
-					let cz = ( rand() - 0.5 ) * tier.tile;
-					if ( tier.fine && m < 3 ) {
+					for ( let m = 0; m < tier.count && idx < FEAT_COUNT; m ++, idx ++ ) {
 
-						cx = m === 0 ? - 0.18 : m === 1 ? 0.20 : - 0.02;
-						cz = m === 0 ? - 0.16 : m === 1 ? - 0.14 : - 0.34;
+						let cx = ( rand() - 0.5 ) * tier.tile;
+						let cz = ( rand() - 0.5 ) * tier.tile;
+						if ( Math.hypot( cx, cz ) < tier.clearR ) {
 
-					} else if ( tier.clearR > 0 && Math.hypot( cx, cz ) < tier.clearR ) {
+							const a = rand() * TAU;
+							const r = tier.clearR + rand() * ( tier.tile * 0.42 - tier.clearR );
+							cx = Math.cos( a ) * r;
+							cz = Math.sin( a ) * r;
 
-						const a = rand() * TAU;
-						const r = tier.clearR + rand() * ( tier.tile * 0.42 - tier.clearR );
-						cx = Math.cos( a ) * r;
-						cz = Math.sin( a ) * r;
+						}
 
-					}
-
-					const baseR = tier.minR + rand() * ( tier.maxR - tier.minR );
-					// Align cleavage minerals (calcite, feldspar, halite) strongly to shared lattice axes.
-					const orient = ( profile.isFeldspar || profile.isCalcite || profile.isHalite )
-						? Math.floor( rand() * 2 ) * ( TAU / sym )
-						: Math.floor( rand() * sym ) * ( TAU / sym );
-
-					for ( let l = 0; l < tier.layers && idx < FEAT_COUNT; l ++, idx ++ ) {
-
-						const shrink = 1 - ( l / tier.layers ) * 0.72;
-						const r = baseR * shrink;
-						const h = baseR * ( 0.055 + 0.03 * ( 1 - profile.spec.cleavage ) );
-						// Spiral offset for quartz growth dislocations; lateral cleavage stair-step for calcite/feldspar.
-						const driftX = profile.isQuartz
-							? Math.cos( l * 1.15 ) * baseR * 0.09
-							: ( profile.isCalcite || profile.isFeldspar )
-								? l * baseR * 0.14
-								: ( rand() - 0.5 ) * baseR * 0.12 * l;
-						const driftZ = profile.isQuartz
-							? Math.sin( l * 1.15 ) * baseR * 0.09
-							: ( rand() - 0.5 ) * baseR * 0.10 * l;
-
-						fPos[ idx * 4 ] = cx + driftX;
-						fPos[ idx * 4 + 1 ] = 0.008 + l * h * 0.92;
-						fPos[ idx * 4 + 2 ] = cz + driftZ;
+						const r = tier.minR + rand() * ( tier.maxR - tier.minR ) * rand();
+						const aspect = profile.isHalite ? 0.85 + rand() * 0.3 : 0.55 + rand() * 0.25;
+						fPos[ idx * 4 ] = cx;
+						fPos[ idx * 4 + 1 ] = r * aspect * 0.92;
+						fPos[ idx * 4 + 2 ] = cz;
 						fPos[ idx * 4 + 3 ] = r;
 
-						fShape[ idx * 4 ] = orient + ( profile.isQuartz ? l * 0.08 : 0 );
-						fShape[ idx * 4 + 1 ] = ( rand() - 0.5 ) * 0.04 * ( 1 - profile.spec.cleavage );
-						fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.04 * ( 1 - profile.spec.cleavage );
+						// Salt cubes keep the face's lattice; calcite rhombs lie at random turns.
+						fShape[ idx * 4 ] = profile.isHalite ? ( rand() < 0.8 ? 0 : TAU / 8 ) : rand() * TAU;
+						fShape[ idx * 4 + 1 ] = ( rand() - 0.5 ) * 0.06;
+						fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.06;
 						fShape[ idx * 4 + 3 ] = tier.tile;
 
-						fCol[ idx * 4 ] = 0.12 + ( 1 - profile.spec.cleavage ) * 0.10;
+						fCol[ idx * 4 ] = aspect;
 						fCol[ idx * 4 + 1 ] = rand();
 						fCol[ idx * 4 + 2 ] = 0;
 						fCol[ idx * 4 + 3 ] = tier.fine;
@@ -4320,7 +4383,7 @@ function createNanoscaleLayer() {
 		setSite,
 		update( frame ) {
 
-			applyFrameUniforms( shared, frame, bounds.top, bounds.bottom, 0.15 );
+			applyFrameUniforms( shared, frame, bounds.top, bounds.bottom, 0.15, bounds.unitLog );
 
 		},
 		pick() {

@@ -7864,6 +7864,17 @@
 				if ( star.name === 'Sol' ) prepareEarth();
 
 				const planets = planetsFor( star );
+				if ( query.get( 'rings' ) === '1' ) {
+
+					for ( const planet of planets ) if ( ! planet.rings ) {
+
+						planet.rings = true;
+						planet.ringOpacity = 0.85;
+
+					}
+
+				}
+
 				const family = orbitalFamily( star, planets );
 				const model = scaleSystem( star, planets, family );
 				const { binary, outerRadius, radius } = model;

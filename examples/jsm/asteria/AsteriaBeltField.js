@@ -14,11 +14,11 @@
 import * as THREE from 'three/webgpu';
 import {
 	Continue, Fn, If, Loop, Return, atomicAdd, atomicLoad, atomicMin, atomicStore, cameraProjectionMatrix, cameraViewMatrix, float,
-	instanceIndex, instancedArray, int, ivec3, modelViewMatrix, mx_noise_float, normalGeometry, normalLocal, normalView, positionGeometry,
+	instanceIndex, instancedArray, int, ivec3, mix, modelViewMatrix, mx_noise_float, normalGeometry, normalLocal, normalView, positionGeometry,
 	positionView, select, smoothstep, storage, uint, uniform, uniformArray, uv, uvec3, varying, vec3, vec4, wgslFn
 } from 'three/tsl';
 import { addLight, rockGeometry } from './AsteriaBelts.js';
-import { CLUMP_GAIN, CLUMP_PEAK, CLUMP_SCALES, CLUMP_TURN, DENSE_SPAN, HAZE_STEPS, SHARED_CELL } from './AsteriaSmallBodies.js';
+import { CLUMP_GAIN, CLUMP_PEAK, CLUMP_SCALES, CLUMP_TURN, DENSE_SPAN, HAZE_STEPS, SHARED_CELL, hazeColumn } from './AsteriaSmallBodies.js';
 
 const AU_M = 149597870700;
 const LEVELS = 9, GRID = 2 * DENSE_SPAN + 1, CELLS = GRID ** 3;
@@ -28,6 +28,13 @@ const SPECK_PX = 6, SMALL_PX = 14, FULL_PX = 48, SPECK_MIN = 1.25;
 const SHAPES = 4;
 // Past the reach of the largest level. The haze is drawn at the far plane.
 const FAR = 1.5e6;
+// Stylised light. The haze scatters a little back, much forwards and some
+// evenly, and stays well under the brightness of a sunlit rock face. Rock is
+// paler than the true belt, softly shaded, lit from round about by the haze
+// and rimmed when backlit; far rock fades into the haze.
+const HAZE_BACK = 0.2, HAZE_FORWARD = 0.8, HAZE_EVEN = 0.3, HAZE_GAIN = 1.6, HAZE_TONE = 0.22;
+const WRAP = 0.3, RIM = 0.9, SKY = 0.8, FOG = 0.72;
+const LIFT = 1.3, LIFT_FLOOR = 0.06, LIGHT_FLOOR = 0.7;
 
 const clamp = ( v, a, b ) => Math.max( a, Math.min( b, v ) );
 
@@ -368,6 +375,48 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	// through a node of their own.
 	const read = storage( bodies.value, 'vec4', total * 3 ).toReadOnly();
 
+	// The light of the belt itself. Its dust and unresolved rock scatter
+	// starlight, most of it forwards, so the haze is brightest towards the
+	// star; and it is brightest along the belt's plane, where the view runs
+	// through the most material. Each body fades towards the haze behind it
+	// as it shrinks into the distance, as in aerial perspective, and is lit
+	// a little from all round by the field's own glow.
+	const eyeAU = uniform( new THREE.Vector3() ), shape = uniform( new THREE.Vector4() ), cloud = uniform( new THREE.Vector4() );
+	const lightFrame = uniform( new THREE.Vector3( 1, 0, 0 ) ), hazeColour = uniform( new THREE.Color() ), hazeScale = uniform( 1 ), hazeLight = uniform( 0 );
+	// How much material lies along the belt's radius, along its orbit and
+	// out of its plane from the eye, each way, for the haze behind a body.
+	const depthsOut = uniform( new THREE.Vector3( 1, 1, 1 ) ), depthsIn = uniform( new THREE.Vector3( 1, 1, 1 ) ), radial = uniform( new THREE.Vector2( 1, 0 ) );
+	const phaseOf = dir => {
+
+		const cosine = dir.dot( lightFrame ).clamp( - 1, 1 );
+		const angle = cosine.negate().acos();
+		const lambert = float( Math.PI ).sub( angle ).mul( angle.cos() ).add( angle.sin() ).div( Math.PI );
+		return lambert.mul( HAZE_BACK ).add( cosine.max( 0 ).pow( 5 ).mul( HAZE_FORWARD ) ).add( HAZE_EVEN );
+
+	};
+
+	const glowOf = ( depth, dir ) => {
+
+		const veil = depth.negate().exp().oneMinus();
+		return hazeColour.mul( sunlight ).mul( veil.mul( veil ) ).mul( phaseOf( dir ) ).mul( hazeLight.mul( HAZE_GAIN ) );
+
+	};
+
+	// The haze in a direction in the field's frame, from the depths along
+	// its axes: an ellipsoid that matches the full haze along each axis.
+	const hazeAt = dir => {
+
+		const along = vec3( dir.x.mul( radial.x ).add( dir.z.mul( radial.y ) ), dir.z.mul( radial.x ).sub( dir.x.mul( radial.y ) ), dir.y );
+		const depths = mix( depthsIn, depthsOut, along.sign().max( 0 ) );
+		return glowOf( float( 1 ).div( along.div( depths ).length().max( 1e-4 ) ), dir );
+
+	};
+
+	// Light on a body from the field round it, and from behind at its rim.
+	const skyGain = uniform( SKY ), fogGain = uniform( FOG );
+	const skyLight = hazeColour.mul( sunlight ).mul( hazeLight.mul( skyGain ) );
+	const fogOf = px => float( 1 ).sub( smoothstep( 3, 40, px ) ).mul( fogGain );
+
 	// Specks: a soft disc each, shaded as a little sphere lit by the star.
 	// They cover what is behind them by the share of a pixel they fill, so
 	// dark rock shows against the haze and a speck turns into a rock smoothly.
@@ -384,16 +433,21 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		const size = drawn.mul( middle.z.negate() ).div( focal );
 		speckMaterial.vertexNode = cameraProjectionMatrix.mul( vec4( middle.xy.add( positionGeometry.xy.mul( size ) ), middle.z, 1 ) );
 		const energy = varying( colour.rgb ), across = varying( drawn ), cover = varying( colour.w );
+		// Most specks are far, small and mostly haze.
+		const behind = varying( hazeAt( centre.xyz.normalize() ).mul( colour.w ) ), fog = varying( fogOf( centre.w ) );
 		speckMaterial.colorNode = Fn( () => {
 
 			// Outside the disc the edge is zero, which costs less than discarding.
 			const q = uv(), r2 = q.dot( q );
 			const normal = vec3( q, r2.oneMinus().max( 0 ).sqrt() );
 			const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
-			const lit = normal.dot( toStar ).max( 0 );
+			const lit = normal.dot( toStar ).add( WRAP ).div( 1 + WRAP ).max( 0 );
+			// Backlit, the rim of a speck catches the light.
+			const rim = normal.z.oneMinus().pow( 3 ).mul( toStar.z.negate().max( 0 ) ).mul( RIM );
+			const shaded = energy.mul( sunlight.mul( lit.mul( 2.4 ).add( rim ) ).add( skyLight ).add( fill ) );
 			// About a pixel of soft edge, so small specks do not shimmer.
 			const edge = smoothstep( float( 1 ).sub( float( 1.6 ).div( across ) ).max( 0 ), 1, r2.sqrt() ).oneMinus();
-			return vec4( energy.mul( sunlight.mul( lit.mul( 2.4 ) ).add( fill ) ).mul( edge ), edge.mul( cover ) );
+			return vec4( mix( shaded, behind, fog ).mul( edge ), edge.mul( cover ) );
 
 		} )();
 
@@ -428,17 +482,24 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 		} )();
 		const albedo = varying( colour.rgb ), metal = varying( colour.w ), offset = varying( turn.xyz.mul( 17 ) );
+		// Far rocks, a few pixels across, fade towards the haze behind them.
+		const behind = varying( hazeAt( centre.xyz.normalize() ) ), fog = varying( fogOf( centre.w.mul( focal ).div( centre.xyz.length() ) ) );
 		const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
-		const lit = normalView.dot( toStar ).max( 0 );
+		// A soft terminator, as on a rough, dusty surface.
+		const lit = normalView.dot( toStar ).add( WRAP ).div( 1 + WRAP ).max( 0 );
+		const view = positionView.normalize();
+		// Backlit, dust on a rock's rim glows.
+		const rim = normalView.dot( view.negate() ).max( 0 ).oneMinus().pow( 3 ).mul( view.dot( toStar ).max( 0 ).pow( 2 ) ).mul( RIM );
 		// Patches of fresher and darker ground, and fine grain, as on the
 		// sparse field's rocks, placed differently on each rock.
 		const ground = positionGeometry.add( offset );
 		let mottle = mx_noise_float( ground.mul( 2.3 ) ).mul( 0.5 ).add( 1 );
 		if ( octaves > 1 ) mottle = mottle.add( mx_noise_float( ground.mul( 9 ) ).mul( 0.16 ) ).add( mx_noise_float( ground.mul( 40 ) ).mul( 0.08 ) );
 		// Metal catches the star as the rock turns.
-		const halfway = toStar.sub( positionView.normalize() ).normalize();
+		const halfway = toStar.sub( view ).normalize();
 		const glint = normalView.dot( halfway ).max( 0 ).pow( 48 ).mul( metal ).mul( lit.greaterThan( 0 ).select( 1.6, 0 ) );
-		material.colorNode = albedo.mul( mottle ).mul( sunlight.mul( lit.mul( 2.4 ) ).add( fill ) ).add( sunlight.mul( glint ) );
+		const shaded = albedo.mul( mottle ).mul( sunlight.mul( lit.mul( 2.4 ).add( rim ) ).add( skyLight ).add( fill ) ).add( sunlight.mul( glint ) );
+		material.colorNode = mix( shaded, behind, fog );
 		return material;
 
 	}
@@ -482,8 +543,6 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 	// Haze: the belt's dust and unresolved rock, worked out along each
 	// direction from the eye, so it is brightest along the belt's plane.
-	const eyeAU = uniform( new THREE.Vector3() ), shape = uniform( new THREE.Vector4() ), cloud = uniform( new THREE.Vector4() );
-	const lightFrame = uniform( new THREE.Vector3( 1, 0, 0 ) ), hazeColour = uniform( new THREE.Color() ), hazeScale = uniform( 1 ), hazeLight = uniform( 0 );
 	const hazeMaterial = addLight( new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide } ) );
 	{
 
@@ -492,19 +551,10 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		// haze changes fastest.
 		const clip = cameraProjectionMatrix.mul( vec4( modelViewMatrix.mul( vec4( positionGeometry, 0 ) ).xyz, 1 ) );
 		hazeMaterial.vertexNode = vec4( clip.xy, clip.w.mul( 0.9999999 ), clip.w );
+		// The haze follows how much of the belt the view runs through, squared
+		// so it gathers along the plane and the sky out of the plane stays dark.
 		const depth = varying( hazeColumnGPU( eyeAU, positionGeometry.normalize(), shape, cloud ).mul( hazeScale ) );
-		// Rock is brightest seen with the star behind you; fine dust scatters
-		// forward, so there is a glow towards the star as well.
-		const cosine = positionGeometry.normalize().dot( lightFrame ).clamp( - 1, 1 );
-		const phase = cosine.negate().acos();
-		const lambert = float( Math.PI ).sub( phase ).mul( phase.cos() ).add( phase.sin() ).div( Math.PI );
-		const forward = cosine.max( 0 ).pow( 8 );
-		// Squared, so the haze gathers along the belt's plane, where the view
-		// runs through the most of it, and the sky out of the plane stays dark.
-		// The light it scatters only shades it, so the layer always shows.
-		const veil = depth.negate().exp().oneMinus();
-		const glow = veil.mul( veil ).mul( lambert.mul( 0.55 ).add( forward.mul( 0.35 ) ).add( 0.45 ).mul( 3.2 ) );
-		hazeMaterial.colorNode = hazeColour.mul( sunlight.mul( glow ) ).mul( hazeLight );
+		hazeMaterial.colorNode = glowOf( depth, positionGeometry.normalize() );
 
 	}
 
@@ -579,7 +629,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	// CPU state.
 	const plane = new THREE.Vector3(), local = new THREE.Vector3(), last = new THREE.Vector3(), toStar = new THREE.Vector3();
 	const inverse = new THREE.Quaternion(), spin = new THREE.Quaternion(), turned = new THREE.Quaternion(), view = new THREE.Matrix4(), north = new THREE.Vector3( 0, 1, 0 );
-	const size = new THREE.Vector2(), averaged = new THREE.Color(), framed = {};
+	const size = new THREE.Vector2(), averaged = new THREE.Color(), framed = {}, axis = new THREE.Vector3();
 	const presence = new Float32Array( LEVELS );
 	let active = false, wasInside = false, sourceKey = '', speed = 0;
 	const baseFar = camera.far;
@@ -590,7 +640,8 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		let before = 0;
 		for ( let i = 0; i < 8; i ++ ) {
 
-			const k = Math.min( i, source.palette.length - 1 ), rgb = source.palette[ k ];
+			// Paler than the true belt, the dark kinds most, so the field reads as sunlit rock.
+			const k = Math.min( i, source.palette.length - 1 ), rgb = source.palette[ k ].map( c => c * ( 1 + ( LIFT - 1 ) * tune.lift ) + LIFT_FLOOR * tune.lift );
 			palette.array[ i ].set( rgb[ 0 ], rgb[ 1 ], rgb[ 2 ], source.metal[ k ] ?? 0 );
 			const share = i < source.palette.length ? source.cumulative[ i ] - before : 0;
 			before = source.cumulative[ i ] ?? 1;
@@ -601,7 +652,10 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		}
 
 		for ( let i = 0; i < 8; i ++ ) cumulative.array[ i >> 2 ].setComponent( i & 3, i < source.cumulative.length - 1 ? source.cumulative[ i ] : 1 );
-		hazeColour.value.copy( averaged );
+		// Dark belts, such as the Trojans, still glow: the dust takes the
+		// rock's hue at no less than this brightness.
+		const tone = 0.2126 * averaged.r + 0.7152 * averaged.g + 0.0722 * averaged.b;
+		hazeColour.value.copy( averaged ).multiplyScalar( Math.max( 1, HAZE_TONE / Math.max( tone, 1e-3 ) ) );
 
 	}
 
@@ -629,7 +683,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	}
 
 	// Gains for trying the look in a running page.
-	const tune = { haze: 1, crowd: 1, compute: true, specks: true, rocks: true, mist: true, proxies: true };
+	const tune = { haze: 1, crowd: 1, sky: 1, fog: 1, lift: 1, compute: true, specks: true, rocks: true, mist: true, proxies: true };
 
 	return {
 		root, tune,
@@ -716,7 +770,9 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			toStar.subVectors( star, eye ).normalize();
 			light.value.copy( toStar );
 			const d = Math.max( 1e-6, star.distanceTo( eye ) );
-			sunlight.value.copy( irradiance ).multiplyScalar( clamp( ( luminosity / ( d * d ) ) ** 0.16, 0.4, 2 ) );
+			// Starlight compressed like the belts' points, with a floor so the
+			// far belts still read as lit rock.
+			sunlight.value.copy( irradiance ).multiplyScalar( clamp( ( luminosity / ( d * d ) ) ** 0.16, LIGHT_FLOOR, 2 ) );
 			near.value = camera.near;
 			dayTurn.value = days - Math.floor( days );
 
@@ -726,7 +782,15 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			cloud.value.set( source.giantOrbit ?? 0, 2 * Math.PI * ( source.phase ?? 0 ), 0, 0 );
 			lightFrame.value.copy( toStar ).applyQuaternion( inverse.copy( frame.quaternion ).invert() );
 			hazeScale.value = source.hazeScale;
+			// The haze's depth along the belt's radius, orbit and pole, each way.
+			const spread = Math.hypot( fx, fz ) || 1, rx = fx / spread, rz = fz / spread;
+			radial.value.set( rx, rz );
+			const column = ( x, y, z ) => Math.max( 1e-4, hazeColumn( source, eyeAU.value, axis.set( x, y, z ) ) * source.hazeScale );
+			depthsOut.value.set( column( rx, 0, rz ), column( - rz, 0, rx ), column( 0, 1, 0 ) );
+			depthsIn.value.set( column( - rx, 0, - rz ), column( rz, 0, - rx ), column( 0, - 1, 0 ) );
 			hazeLight.value = mist * tune.haze;
+			skyGain.value = SKY * tune.sky;
+			fogGain.value = FOG * tune.fog;
 			haze.visible = tune.mist;
 
 			placeProxies( tune.proxies ? occluders : null, eye );

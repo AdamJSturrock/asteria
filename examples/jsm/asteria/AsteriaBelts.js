@@ -181,9 +181,10 @@ export function rockGeometry( seed, detail, { lobes = false, roughness = 0.32, c
  * Bare rock in starlight. albedo: linear colour whose brightness is the
  * share of light it reflects. light: direction to the star in world space.
  * Each instance of a swarm gets its own shade. fill: light from all round,
- * such as sunlight scattered off the ring a chunk sits in.
+ * such as sunlight scattered off the ring a chunk sits in. lift: 0 to 1, how
+ * far towards the paler rock and field light of Stylised belts.
  */
-export function rockMaterial( albedo, light, sunlight, instanced = false, fill = null ) {
+export function rockMaterial( albedo, light, sunlight, instanced = false, fill = null, lift = null ) {
 
 	const material = new THREE.MeshBasicNodeMaterial();
 	const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
@@ -192,7 +193,15 @@ export function rockMaterial( albedo, light, sunlight, instanced = false, fill =
 	const mottle = mx_noise_float( positionLocal.mul( 2.3 ) ).mul( 0.5 ).add( mx_noise_float( positionLocal.mul( 9 ) ).mul( 0.16 ) ).add( mx_noise_float( positionLocal.mul( 40 ) ).mul( 0.08 ) ).add( 1 );
 	const shade = instanced ? hash( instanceIndex ).mul( 0.4 ).add( 0.8 ) : float( 1 );
 	// A uniform, not vec3(): vec3 of a Color reads as black in this build.
-	material.colorNode = uniform( albedo ).mul( mottle ).mul( shade ).mul( sunlight.mul( lit.mul( 2.4 ) ).add( fill ?? vec3( 0.03, 0.04, 0.055 ) ) );
+	let tone = uniform( albedo ), around = fill ?? vec3( 0.03, 0.04, 0.055 );
+	if ( lift ) {
+
+		tone = mix( tone, uniform( albedo.clone().multiplyScalar( 1.3 ).addScalar( 0.06 ) ), lift );
+		around = mix( around, sunlight.mul( 0.11 ), lift );
+
+	}
+
+	material.colorNode = tone.mul( mottle ).mul( shade ).mul( sunlight.mul( lit.mul( 2.4 ) ).add( around ) );
 	return material;
 
 }
@@ -206,13 +215,13 @@ const boost = ( rgb, amount ) => {
 
 // Starlight on a body d AU from its star, compressed like the belts' points
 // so the cold outer bodies stay visible.
-const starlightAt = ( out, irradiance, luminosity, d ) => out.copy( irradiance ).multiplyScalar( THREE.MathUtils.clamp( ( luminosity / ( d * d ) ) ** 0.16, 0.4, 2 ) );
+const starlightAt = ( out, irradiance, luminosity, d, floor = 0.4 ) => out.copy( irradiance ).multiplyScalar( THREE.MathUtils.clamp( ( luminosity / ( d * d ) ) ** 0.16, floor, 2 ) );
 
 /**
  * The close view of a belt: its largest nearby body, and a swarm of rocks of
  * the belt's own kinds round it, in a frame that orbits with them.
  */
-function createField( belt, anchor, { luminosity, irradiance, quality, tilt } ) {
+function createField( belt, anchor, { luminosity, irradiance, quality, tilt, styled } ) {
 
 	const data = rockField( belt, quality > 0.6 ? 1400 : 600 );
 	const { hero } = data;
@@ -225,7 +234,7 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt } ) 
 	const km = 1 / AU_KM;
 	const shapes = [ 0, 1, 2, 3 ].map( i => rockGeometry( hero.seed + 17 + i * 101, 2, { craters: 6 } ) );
 	const heroMesh = new THREE.Mesh( rockGeometry( hero.seed, quality > 0.6 ? 6 : 5, { craters: 60, roughness: 0.3, round: THREE.MathUtils.smoothstep( hero.radius, 120, 320 ) } ),
-		rockMaterial( boost( hero.family.surface.rgb, 1.1 ), light, sunlight ) );
+		rockMaterial( boost( hero.family.surface.rgb, 1.1 ), light, sunlight, false, null, styled ) );
 	heroMesh.name = 'A ' + Math.round( hero.radius * 2 ) + ' km ' + hero.family.name.toLowerCase() + ' body';
 	heroMesh.scale.setScalar( hero.radius * km );
 	heroMesh.raycast = () => {};
@@ -243,7 +252,7 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt } ) 
 
 	const meshes = [ ...batches.values() ].map( batch => {
 
-		const mesh = new THREE.InstancedMesh( shapes[ batch.shape ], rockMaterial( boost( batch.family.surface.rgb, 1.1 ), light, sunlight, true ), batch.rocks.length );
+		const mesh = new THREE.InstancedMesh( shapes[ batch.shape ], rockMaterial( boost( batch.family.surface.rgb, 1.1 ), light, sunlight, true, null, styled ), batch.rocks.length );
 		mesh.instanceMatrix.setUsage( THREE.DynamicDrawUsage );
 		mesh.frustumCulled = false;
 		mesh.raycast = () => {};
@@ -282,7 +291,8 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt } ) 
 			place( days );
 			toStar.subVectors( origin, group.position ).normalize();
 			light.value.copy( toStar ).applyQuaternion( tilt );
-			starlightAt( sunlight.value, irradiance, luminosity, origin.distanceTo( group.position ) );
+			// Stylised belts keep the far ones lit, as the crowded field round them is.
+			starlightAt( sunlight.value, irradiance, luminosity, origin.distanceTo( group.position ), styled.value > 0.5 ? 0.7 : 0.4 );
 			heroMesh.rotation.set( 0.4, TURN * days * 24 / ( 5 + 9 * ( hero.seed % 997 ) / 997 ), 0.2 );
 
 		},
@@ -543,7 +553,7 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 
 				field?.dispose();
 				const seen = toPlane( camera );
-				field = createField( belt, beltAnchor( belt, system, days.value, Math.atan2( seen.z, seen.x ) ), { luminosity, irradiance, quality, tilt } );
+				field = createField( belt, beltAnchor( belt, system, days.value, Math.atan2( seen.z, seen.x ) ), { luminosity, irradiance, quality, tilt, styled } );
 				field.belt = belt;
 				field.update( days.value, light.value );
 				group.add( field.group );

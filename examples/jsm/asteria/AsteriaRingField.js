@@ -20,7 +20,7 @@ import {
 } from 'three/tsl';
 import { RING_INNER, RING_OUTER, RING_SAMPLES, ringProfile } from './AsteriaGasGiant.js';
 import { giantRing } from './AsteriaCloudTops.js';
-import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, blockShapes, column, grooves, iceNoise, octave } from './AsteriaRingBlocks.js';
+import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, SPACING, TILE, bandFill, column, grooves, noising, octave, shaping } from './AsteriaRingBlocks.js';
 
 const TAU = Math.PI * 2;
 // Coarsest first: an octahedron, then an icosahedron split up to four times.
@@ -420,9 +420,29 @@ fn ringHalf(alpha: f32, left: f32, d: f32, radius: f32, near: f32) -> f32 {
 }
 ` );
 
-const idle = globalThis.requestIdleCallback ?? ( work => setTimeout( work, 200 ) );
-let library = null;
-const shapes = () => library ??= { ...blockShapes(), noise: iceNoise() };
+// Shapes and grain take a second to make, so they are made in small steps
+// while the browser is idle, and finished at once only if a ring is reached first.
+const idle = globalThis.requestIdleCallback ?? ( work => setTimeout( () => work( { timeRemaining: () => 8 } ), 100 ) );
+let library = null, idling = false;
+const making = ( function* () {
+
+	const made = yield* shaping();
+	library = { ...made, noise: yield* noising() };
+
+} )();
+function work( deadline ) {
+
+	while ( ! library && deadline.timeRemaining() > 3 ) making.next();
+	if ( ! library ) idle( work );
+
+}
+
+const shapes = () => {
+
+	while ( ! library ) making.next();
+	return library;
+
+};
 
 let engine = null;
 
@@ -663,7 +683,8 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 	const trail = new THREE.Vector3(), back = new THREE.Quaternion();
 	const pixels = new THREE.Vector2(), walls = new Float64Array( 24 ), worldTurn = new THREE.Quaternion();
 	let near = false, live = false, close = false, cells = 280, budget = 1, frames = 0, reading = false, sheet = null;
-	idle( () => shapes() );
+	if ( ! idling ) idle( work );
+	idling = true;
 
 	// Most a band of one octave can hold, kept as the pilot flies along it.
 	function most( k, band ) {

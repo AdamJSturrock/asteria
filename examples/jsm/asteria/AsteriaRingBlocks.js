@@ -211,11 +211,19 @@ export function resolved( d, reach, dust = 0 ) {
  */
 export function iceNoise( size = 64, cells = 8 ) {
 
+	return finish( noising( size, cells ) );
+
+}
+
+/** iceNoise a few slices at a time: yields between them, returns the volume. */
+export function* noising( size = 64, cells = 8 ) {
+
 	const data = new Uint8Array( size ** 3 * 4 ), step = size / cells;
 	const corner = ( x, y, z, c ) => ( hash( ( imul( x % cells, 73856093 ) ^ imul( y % cells, 19349663 ) ^ imul( z % cells, 83492791 ) ^ imul( c + 1, 0x5bd1e995 ) ) >>> 0 ) >>> 8 ) / 16777216;
 	const ease = f => f * f * f * ( f * ( f * 6 - 15 ) + 10 );
 	for ( let k = 0, o = 0; k < size; k ++ ) for ( let j = 0; j < size; j ++ ) for ( let i = 0; i < size; i ++, o += 4 ) {
 
+		if ( i === 0 && j % 32 === 0 ) yield;
 		const x = floor( i / step ), y = floor( j / step ), z = floor( k / step );
 		const u = ease( i % step / step ), v = ease( j % step / step ), w = ease( k % step / step );
 		for ( let c = 0; c < 4; c ++ ) {
@@ -365,15 +373,38 @@ function carve( n ) {
  */
 export function blockShapes( levels = spheres() ) {
 
+	return finish( shaping( levels ) );
+
+}
+
+// Runs a stepwise build to its end.
+function finish( steps ) {
+
+	let step = steps.next();
+	while ( ! step.done ) step = steps.next();
+	return step.value;
+
+}
+
+/** blockShapes a few hundred vertices at a time: yields between them, returns the shapes. */
+export function* shaping( levels = spheres() ) {
+
 	const shapes = Array.from( { length: SHAPES }, ( _, n ) => carve( n ) );
 	const finest = levels.at( - 1 );
-	const scales = shapes.map( ( { radius } ) => {
+	const scales = [];
+	for ( const { radius } of shapes ) {
 
 		let sum = 0;
-		for ( let i = 0; i < finest.count; i ++ ) sum += radius( [ finest.positions[ i * 3 ], finest.positions[ i * 3 + 1 ], finest.positions[ i * 3 + 2 ] ] ) ** 2;
-		return 0.5 / sqrt( sum / finest.count );
+		for ( let i = 0; i < finest.count; i ++ ) {
 
-	} );
+			if ( i % 640 === 639 ) yield;
+			sum += radius( [ finest.positions[ i * 3 ], finest.positions[ i * 3 + 1 ], finest.positions[ i * 3 + 2 ] ] ) ** 2;
+
+		}
+
+		scales.push( 0.5 / sqrt( sum / finest.count ) );
+
+	}
 	const total = levels.reduce( ( sum, level ) => sum + level.count, 0 );
 	const data = new Float32Array( SHAPES * total * 8 );
 	const offsets = [];
@@ -386,6 +417,7 @@ export function blockShapes( levels = spheres() ) {
 			const { radius, fracture } = shapes[ s ], scale = scales[ s ];
 			for ( let i = 0; i < level.count; i ++ ) {
 
+				if ( i % 384 === 383 ) yield;
 				const d = [ level.positions[ i * 3 ], level.positions[ i * 3 + 1 ], level.positions[ i * 3 + 2 ] ];
 				const r = radius( d );
 				// Two directions across the surface at this point.

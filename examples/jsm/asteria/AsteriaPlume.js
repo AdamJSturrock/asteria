@@ -999,7 +999,7 @@ function setColor( target, value, fallback ) {
  *
  * @param {Object} [options] - seed, height, ventWidth, strength, wind, gravity, colour, temperature;
  * resolution (fraction of the screen to march at, default 0.4), insideResolution (when the eye is in the
- * column, default 0.2), insideSteps (share of the step budget there, default 0.8), bakeInterval (shortest time between bakes, default 1/30 s), volume ([ x, y, z ] voxels, default [ 80, 96, 80 ]), detail (how deep the finest
+ * column, default 0.175), insideSteps (share of the step budget there, default 0.8), bakeInterval (shortest time between bakes, default 1/30 s), volume ([ x, y, z ] voxels, default [ 80, 96, 80 ]), detail (how deep the finest
  * cells carve, default 0.15) and smooth (soften and sharpen the stretched result, default true).
  * @returns {{ mesh: THREE.Mesh, update: Function, dispose: Function, setResolution: Function,
  * look: THREE.Vector4, quality: THREE.Vector4 }}
@@ -1146,7 +1146,7 @@ export function createPlume( options = {} ) {
 	let volume = null;
 	const uTexel = uniform( new THREE.Vector2( 0.001, 0.001 ) );
 	// Inside the column the vapour is soft fog, so the march drops toward insideResolution there.
-	const insideResolution = clamp( Number( options.insideResolution ) || 0.2, 0.15, 1 );
+	const insideResolution = clamp( Number( options.insideResolution ) || 0.175, 0.15, 1 );
 	const insideSteps = clamp( Number( options.insideSteps ) || 0.8, 0.4, 1 );
 	let applied = resolution;
 	// The shortest time between bakes, in seconds. A thirtieth: the rise between bakes is made up by the
@@ -1196,7 +1196,7 @@ export function createPlume( options = {} ) {
 		uProjInv.value.copy( camera.projectionMatrixInverse );
 		uViewToLocal.value.multiplyMatrices( toLocal, camera.matrixWorld );
 
-		// The deeper the eye is in the column, the lower the resolution, in steps of 0.05 so the target is
+		// The deeper the eye is in the column, the lower the resolution, in steps of 0.025 so the target is
 		// rarely resized.
 		const e = uEye.value, lo = uBoxMin.value, hi = uBoxMax.value;
 		if ( volume ) {
@@ -1204,7 +1204,7 @@ export function createPlume( options = {} ) {
 			const axis = columnCenter( e.y, config, { x: lastWindX, z: lastWindZ } );
 			const depth = hypot( e.x - axis.x, e.z - axis.z ) / max( 1, columnRadius( e.y, config ) );
 			const deep = e.y > 0 && e.y < config.height ? smooth( depth, 1.4, 0.9 ) : 0;
-			const target = round( lerp( resolution, min( resolution, insideResolution ), deep ) * 20 ) / 20;
+			const target = round( lerp( resolution, min( resolution, insideResolution ), deep ) * 40 ) / 40;
 			uView.value.w = lerp( 1, insideSteps, deep );
 			if ( target !== applied ) {
 

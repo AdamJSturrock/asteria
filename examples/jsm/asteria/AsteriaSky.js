@@ -1,6 +1,9 @@
 import { createWeather } from './AsteriaWeather.js';
 import * as THREE from 'three/webgpu';
-import { mix, smoothstep, varying, wgslFn, uniform, texture3D, positionGeometry, uv, cameraWorldMatrix, vec3, vec4, instanceIndex, instancedArray } from 'three/tsl';
+import {
+	mix, smoothstep, varying, wgslFn, uniform, texture3D, positionGeometry, positionView, uv, cameraWorldMatrix, cameraNear, cameraFar,
+	perspectiveDepthToViewZ, screenUV, viewportDepthTexture, vec3, vec4, instanceIndex, instancedArray
+} from 'three/tsl';
 
 // A periodic 3D weather field, baked once per landing. Sampling the same
 // volume from above and below also keeps distant clouds fixed during flight.
@@ -109,8 +112,10 @@ fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:v
 }
 ` );
 
-// Keep the depth test near the front of the cloud deck. The lower bound
-// keeps a chase camera's ship in front while flying inside the volume.
+// Keep the depth test no further than the front of the cloud deck, so it
+// never cuts off cloud in front of hills. The march itself stops at the
+// ground, so the deck fades into a slope instead of ending in a line.
+// The few metres of floor keep the shell past the near plane.
 const cloudShell = wgslFn( `
 fn coastalCloudShell(ray:vec3f, up:vec3f, state:vec4f, weather:vec4f) -> vec3f {
 	let mu = dot(ray,up);
@@ -118,13 +123,13 @@ fn coastalCloudShell(ray:vec3f, up:vec3f, state:vec4f, weather:vec4f) -> vec3f {
 	let top = 3200.0+1400.0*weather.x;
 	let gap = max(0.0,max(base-state.x,state.x-top));
 	let dist = gap/sqrt(mu*mu+0.0225+gap/state.y);
-	return ray*sqrt(340.0*340.0+dist*dist);
+	return ray*max(8.0,dist);
 }
 ` );
 
 const vapour = wgslFn( `
 fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, pigment:vec3f, state:vec4f, weather:vec4f,
-	flow:vec2f, cloud:texture_3d<f32>, cloudSampler:sampler) -> vec4f {
+	flow:vec2f, limit:f32, cloud:texture_3d<f32>, cloudSampler:sampler) -> vec4f {
 	let d = normalize(ray);
 	let mu = dot(up,d);
 	let h = max(0.0,state.x);
@@ -153,9 +158,12 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, pigme
 	let topRoot = max(1.0,abs(b)+sqrt(max(0.0,upper)));
 	let fromBelow = select(bottomOffset/bottomRoot,bottomRoot,b<0.0);
 	let fromAbove = select(0.0,-topOffset/topRoot,b<0.0);
-	let first = max(0.0,select(fromAbove,fromBelow,h<base));
+	// The first 340 m stay clear so the chase camera's ship shows inside the
+	// deck. Cloud then thickens from nothing, so the ground never meets a line.
+	let first = max(340.0,select(fromAbove,fromBelow,h<base));
 	let exitTop = select(topOffset/topRoot,topRoot,b<0.0);
-	let last = select(exitTop,-bottomOffset/bottomRoot,b<0.0 && lower>=0.0 && h>=base);
+	// Air behind the ground or the ship holds no cloud that can be seen.
+	let last = min(limit,select(exitTop,-bottomOffset/bottomRoot,b<0.0 && lower>=0.0 && h>=base));
 	let beyond = max(0.0,h-top);
 	let rangeFade = 1.0-smoothstep(85000.0,280000.0,h);
 	let groundMask = mix(smoothstep(0.024,0.22,mu),1.0,smoothstep(500.0,base,h));
@@ -214,7 +222,7 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, pigme
 	let iceOffset = (iceHeight-h)*(2.0*radius+iceHeight+h);
 	let high = b*b+iceOffset;
 	let tHigh = abs(iceOffset)/max(1.0,abs(b)+sqrt(max(0.0,high)));
-	if(high>0.0 && fraction>0.0 && tHigh<max(0.0,h-8300.0)+115000.0){
+	if(high>0.0 && fraction>0.0 && tHigh<limit && tHigh<max(0.0,h-8300.0)+115000.0){
 		let p = (eye+d*tHigh-wind*3.6)/vec3f(83500.0,36000.0,25200.0);
 		let v = textureSampleLevel(cloud,cloudSampler,p,0.0).r;
 		let w = textureSampleLevel(cloud,cloudSampler,p*5.3+vec3f(v*0.35),0.0).r;
@@ -430,7 +438,12 @@ export function createSky( { scene, planet, radius, seed, sun, suns, camera } ) 
 
 		const shell = cloudShell( positionGeometry, up, state, weather );
 		m.positionNode = shell;
-		m.colorNode = vapour( varying( shell ), up, sunDir, eye, haze, pigment, state, weather, flow, volume, volume );
+		// Distance along this pixel's ray to whatever opaque thing is drawn
+		// there: the shell is centred on the eye, so scale its view depth.
+		const sceneDepth = viewportDepthTexture( screenUV ).r;
+		const sceneZ = perspectiveDepthToViewZ( sceneDepth, cameraNear, cameraFar ).negate();
+		const limit = sceneDepth.lessThan( 0.999999 ).select( sceneZ.mul( positionView.length().div( positionView.z.negate().max( 1e-4 ) ) ), 1e9 );
+		m.colorNode = vapour( varying( shell ), up, sunDir, eye, haze, pigment, state, weather, flow, limit, volume, volume );
 		clouds = add( new THREE.Mesh( new THREE.SphereGeometry( 1, 80, 56 ), m ), 50 );
 		clouds.name = 'Cumulus and cirrus';
 		if ( wet ) rain = add( rainfall( weather, eye, random, flow ), 51 );

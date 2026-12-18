@@ -10,7 +10,7 @@
 // instance buffers, never creating a new material or node graph.
 import * as THREE from 'three/webgpu';
 import {
-	Fn, abs, attribute, cameraPosition, cos, exp, float, floor, fract, max, min, mix,
+	Fn, abs, attribute, cameraPosition, cos, float, floor, fract, max, min, mix,
 	modelWorldMatrix, mx_noise_float, normalGeometry, positionGeometry, positionWorld,
 	pow, screenUV, sign, sin, smoothstep, sqrt, uniform, uv, varying, vec2, vec3, vec4
 } from 'three/tsl';
@@ -59,7 +59,7 @@ const MATERIAL_SPECS = {
 	graphite: { accent: '#7c848e', symmetry: 6, cleavage: 0.96, specular: 0.82, translucency: 0.2, metallic: 0.72, kind: 'mineral' },
 	iron: { accent: '#bcc5cf', symmetry: 4, cleavage: 0.58, specular: 0.96, translucency: 0.14, metallic: 0.94, kind: 'mineral' },
 	seawater: { accent: '#8be0e8', symmetry: 0, cleavage: 0.0, specular: 0.95, translucency: 0.95, metallic: 0.02, kind: 'water' },
-	leaf: { accent: '#9bc456', symmetry: 0, cleavage: 0.0, specular: 0.36, translucency: 0.82, metallic: 0.0, kind: 'leaf' }
+	leaf: { accent: '#a2d458', symmetry: 0, cleavage: 0.0, specular: 0.28, translucency: 0.86, metallic: 0.0, kind: 'leaf' }
 };
 
 function seeded( seed ) {
@@ -82,6 +82,25 @@ function wrapCpu( value ) {
 
 }
 
+// Boost chroma and lift a linear RGB colour so thin-section Beer-Lambert
+// transmission reads cleanly in true colour rather than dull grey.
+function boostTransmittance( color, satBoost, targetPeak, floorVal ) {
+
+	const lum = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+	const r = Math.max( floorVal, lum + ( color.r - lum ) * satBoost );
+	const g = Math.max( floorVal, lum + ( color.g - lum ) * satBoost );
+	const b = Math.max( floorVal, lum + ( color.b - lum ) * satBoost );
+	const peak = Math.max( r, g, b, 0.001 );
+	const gain = targetPeak / peak;
+	color.setRGB(
+		THREE.MathUtils.clamp( r * gain, floorVal, 0.96 ),
+		THREE.MathUtils.clamp( g * gain, floorVal, 0.96 ),
+		THREE.MathUtils.clamp( b * gain, floorVal, 0.96 )
+	);
+	return color;
+
+}
+
 const scratchA = new THREE.Color();
 const scratchB = new THREE.Color();
 
@@ -101,7 +120,7 @@ function materialProfile( site, plan ) {
 
 			scratchA.set( lush );
 			trueColor.lerp( scratchA, 0.58 );
-			accentColor.copy( trueColor ).lerp( scratchB.setRGB( 0.86, 0.96, 0.58 ), 0.38 );
+			accentColor.copy( trueColor ).lerp( scratchB.setRGB( 0.78, 0.94, 0.42 ), 0.42 );
 
 		}
 
@@ -137,8 +156,14 @@ function materialProfile( site, plan ) {
 
 // --- Shared TSL math and procedural fields -----------------------------------
 
-// Guard pow and normalize against negative or zero inputs, which are undefined in WGSL.
+// Guard pow, sqrt and normalize against negative or zero inputs, which are undefined in WGSL.
 const safePow = ( x, exponent ) => pow( max( x, 0.0001 ), exponent );
+const safePow3 = ( v, exponent ) => vec3(
+	safePow( v.x, exponent ),
+	safePow( v.y, exponent ),
+	safePow( v.z, exponent )
+);
+const safeSqrt = x => sqrt( max( x, 0.0 ) );
 const safeNorm = v => v.div( v.length().max( 0.000001 ) );
 const wrapCentered = ( v, period ) => v.sub( floor( v.div( period ).add( 0.5 ) ).mul( period ) );
 
@@ -185,8 +210,8 @@ const voronoi2 = Fn( ( [ p, jitter ] ) => {
 
 	}
 
-	const f1 = sqrt( d1 );
-	const f2 = sqrt( d2 );
+	const f1 = safeSqrt( d1 );
+	const f2 = safeSqrt( d2 );
 	return vec3( f1, f2.sub( f1 ), id );
 
 } );
@@ -217,9 +242,9 @@ const crystalSteps = ( field, levels, sharpness ) => {
 	const scaled = field.mul( levels );
 	const base = floor( scaled );
 	const frac = fract( scaled );
-	const band = mix( float( 0.24 ), float( 0.06 ), sharpness );
+	const band = mix( float( 0.22 ), float( 0.045 ), sharpness );
 	const riser = smoothstep( float( 0.5 ).sub( band ), float( 0.5 ).add( band ), frac );
-	const edge = smoothstep( float( 0.0 ), band.mul( 1.6 ), abs( frac.sub( 0.5 ) ) ).oneMinus();
+	const edge = smoothstep( float( 0.0 ), band.mul( 1.45 ), abs( frac.sub( 0.5 ) ) ).oneMinus();
 	return vec2( base.add( riser ).div( levels ), edge );
 
 };
@@ -243,10 +268,10 @@ const crystalField = ( p, symmetry, seedPhase ) => {
 	const isOrtho = smoothstep( 0.8, 1.6, symmetry ).mul( smoothstep( 2.8, 3.6, symmetry ).oneMinus() );
 	const organic = fbm2( q.mul( 0.42 ), seedPhase ).mul( 0.5 ).add( 0.5 );
 
-	const warp = fbm2( q.mul( 0.35 ), seedPhase.add( 4.2 ) ).mul( 0.28 );
+	const warp = fbm2( q.mul( 0.35 ), seedPhase.add( 4.2 ) ).mul( 0.24 );
 	const cHex = hex.mul( 0.38 ).add( warp );
-	const cBox = box.mul( 0.42 ).add( warp.mul( 0.55 ) );
-	const cOrtho = ortho.mul( 0.36 ).add( warp.mul( 0.8 ) );
+	const cBox = box.mul( 0.42 ).add( warp.mul( 0.5 ) );
+	const cOrtho = ortho.mul( 0.36 ).add( warp.mul( 0.75 ) );
 
 	return organic.mul( isHex.add( isBox ).add( isOrtho ).clamp( 0, 1 ).oneMinus() )
 		.add( cHex.mul( isHex ) )
@@ -255,38 +280,47 @@ const crystalField = ( p, symmetry, seedPhase ) => {
 
 };
 
-// Shared colour regime pipeline applied to every material across all four layers:
-// macro depth of field -> per-channel wavelength drain -> SEM greyscale -> label tint.
-function applyRegime( litColour, blurColour, nWorld, viewDir, semDetail, labelTint, shared ) {
+// Shared colour regime pipeline applied to optical layers (surface, grain, microscope):
+// macro depth of field -> per-channel wavelength drain -> calibrated SEM greyscale -> labels.
+// flatFloor suppresses the view-angle grazing rim on flat ground/slide planes so they
+// stay dark near-black in SEM mode instead of brightening toward the top of the frame.
+function applyRegime( litColour, blurColour, nWorld, viewDir, semDetail, labelTint, shared, flatFloor = false ) {
 
 	const camDist = cameraPosition.length().max( 0.001 );
 	const fragDist = cameraPosition.sub( positionWorld ).length();
-	const depthErr = abs( fragDist.sub( camDist ) ).div( camDist.mul( 0.36 ).max( 0.001 ) );
+	const depthErr = abs( fragDist.sub( camDist ) ).div( camDist.mul( 0.56 ).max( 0.001 ) );
 	const edgeDist = screenUV.sub( 0.5 ).length();
-	const defocus = depthErr.add( smoothstep( 0.2, 0.66, edgeDist ).mul( 0.72 ) );
-	const blur = shared.dof.mul( smoothstep( 0.14, 0.92, defocus ) ).clamp( 0, 1 );
-	const vignette = blur.mul( smoothstep( 0.3, 0.78, edgeDist ) ).mul( 0.15 ).oneMinus();
-	const opticalBase = mix( litColour, blurColour, blur.mul( 0.82 ) ).mul( vignette );
+	const defocus = depthErr.add( smoothstep( 0.28, 0.72, edgeDist ).mul( 0.55 ) );
+	const blur = shared.dof.mul( smoothstep( 0.18, 0.96, defocus ) ).clamp( 0, 1 );
+	const vignette = blur.mul( smoothstep( 0.34, 0.8, edgeDist ) ).mul( 0.12 ).oneMinus();
+	const opticalBase = mix( litColour, blurColour, blur.mul( 0.62 ) ).mul( vignette );
 
-	// Visible channels fail red first, then green, then blue.
-	const lum = opticalBase.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
+	// Visible channels fail red first, then green, then blue; keep = [1, 1, 1] keeps full true colour.
 	const drained = opticalBase.mul( shared.keep );
 	const keepPeak = max( shared.keep.x, max( shared.keep.y, shared.keep.z ) );
-	const optical = mix( vec3( lum.mul( 0.16 ) ), drained, smoothstep( 0.0, 0.3, keepPeak ) );
 
-	// SEM look: dark background with bright secondary-electron edges and directional relief.
+	// Calibrated linear-space SEM look: near-black void, mid-grey surfaces, bright narrow rims on edges.
 	const ndv = abs( nWorld.dot( viewDir ) ).clamp( 0, 1 );
-	const rim = safePow( ndv.oneMinus(), 1.85 );
-	const detector = nWorld.dot( vec3( - 0.54, 0.74, 0.4 ) ).mul( 0.5 ).add( 0.5 );
-	const semVal = float( 0.032 )
-		.add( lum.clamp( 0, 1.35 ).mul( 0.24 ) )
-		.add( detector.mul( 0.22 ).mul( semDetail.mul( 0.65 ).add( 0.35 ) ) )
-		.add( rim.mul( 0.82 ).mul( semDetail.mul( 0.55 ).add( 0.45 ) ) )
-		.add( semDetail.mul( 0.18 ) );
+	const rim = flatFloor ? float( 0.0 ) : safePow( ndv.oneMinus(), 3.2 );
+	const detDir = safeNorm( vec3( - 0.58, 0.68, 0.44 ) );
+	const detector = max( nWorld.dot( detDir ), 0.0 );
+	const lum = opticalBase.dot( vec3( 0.2126, 0.7152, 0.0722 ) ).clamp( 0, 1.2 );
+	const semVal = flatFloor
+		? float( 0.007 )
+			.add( lum.mul( 0.045 ) )
+			.add( semDetail.mul( 0.44 ) )
+			.clamp( 0.005, 0.82 )
+		: float( 0.018 )
+			.add( detector.mul( 0.12 ).mul( lum.mul( 0.45 ).add( 0.55 ) ) )
+			.add( rim.mul( 0.76 ) )
+			.add( semDetail.mul( 0.22 ).mul( rim.mul( 0.65 ).add( 0.35 ) ) )
+			.clamp( 0.006, 0.94 );
 	const semCol = vec3( semVal );
 
-	const afterGrey = mix( optical, semCol, shared.grey );
-	const labeled = mix( semCol, semCol.mul( labelTint ).mul( 1.5 ), 0.68 );
+	// Once all visible channels drain to zero, stay at full SEM brightness until label colours enter.
+	const monoMix = max( shared.grey, smoothstep( 0.0, 0.14, keepPeak ).oneMinus() );
+	const afterGrey = mix( drained, semCol, monoMix );
+	const labeled = mix( semCol, semCol.mul( labelTint ).mul( 1.6 ), 0.65 );
 	return mix( afterGrey, labeled, shared.labels );
 
 }
@@ -298,7 +332,7 @@ function sunShade( albedo, accent, nWorld, viewDir, sunDir, sunColor, specStreng
 	const sunUp = smoothstep( - 0.08, 0.22, sunDir.y );
 	const hemi = nWorld.y.mul( 0.5 ).add( 0.5 );
 	const worklight = max( nWorld.dot( viewDir ), 0.0 ).mul( sunUp.oneMinus() ).mul( 0.24 );
-	const ambient = mix( vec3( 0.14, 0.15, 0.17 ), vec3( 0.34, 0.37, 0.42 ), hemi )
+	const ambient = mix( vec3( 0.15, 0.16, 0.18 ), vec3( 0.36, 0.39, 0.44 ), hemi )
 		.mul( sunUp.mul( 0.65 ).add( 0.35 ) )
 		.add( vec3( worklight ) );
 
@@ -306,17 +340,17 @@ function sunShade( albedo, accent, nWorld, viewDir, sunDir, sunColor, specStreng
 	const halfVec = safeNorm( sunDir.add( viewDir ) );
 	const ndh = max( nWorld.dot( halfVec ), 0.0 );
 	const shininess = mix( float( 18 ), float( 92 ), specStrength );
-	const specTerm = safePow( ndh, shininess ).mul( specStrength ).mul( 0.72 ).mul( sunUp.mul( 0.85 ).add( 0.15 ) );
+	const specTerm = safePow( ndh, shininess ).mul( specStrength ).mul( 0.68 ).mul( sunUp.mul( 0.85 ).add( 0.15 ) );
 	const specTint = mix( vec3( 1.0 ), accent, metallic.mul( 0.75 ) );
 
 	// Soft backlit/subsurface warmth for translucent grains, ice, water and leaves.
 	const wrapLight = max( nWorld.dot( sunDir ).add( 0.45 ), 0.0 ).div( 1.45 );
 	const ndv = max( nWorld.dot( viewDir ), 0.0 );
-	const rimTrans = safePow( ndv.oneMinus(), 2.2 ).mul( translucency ).mul( wrapLight ).mul( 0.32 );
+	const rimTrans = safePow( ndv.oneMinus(), 2.2 ).mul( translucency ).mul( wrapLight ).mul( 0.3 );
 	const sss = accent.mul( sunColor ).mul( rimTrans );
 
 	const diffuse = albedo.mul( float( 1.0 ).sub( metallic.mul( 0.42 ) ) ).mul( direct.add( ambient ) );
-	const fresnel = safePow( ndv.oneMinus(), 4.0 ).mul( specStrength ).mul( 0.28 );
+	const fresnel = safePow( ndv.oneMinus(), 4.0 ).mul( specStrength ).mul( 0.24 );
 	return diffuse.add( sunColor.mul( specTint ).mul( specTerm.add( fresnel ) ) ).add( sss );
 
 }
@@ -345,7 +379,7 @@ function skirtPlaneGeometry( segments, innerRadius, outerRadius, power = 4 ) {
 
 }
 
-// Gently arched tapered blade / crystal needle along +Y, facing +Z.
+// Gently arched tapered grass blade / crystal needle standing along +Y, arching toward +Z.
 function bladeGeometry() {
 
 	const segs = 6;
@@ -353,15 +387,15 @@ function bladeGeometry() {
 	for ( let i = 0; i <= segs; i ++ ) {
 
 		const t = i / segs;
-		const width = ( 1 - t * t ) * 0.28 + 0.015;
+		const width = ( 1 - t * t ) * 0.24 + 0.012;
 		const y = t;
-		const arch = t * t * 0.42;
-		const ny = - 0.38 * t, nz = 1;
+		const arch = t * t * 0.32;
+		const ny = 0.24 + 0.28 * t, nz = 1;
 		const inv = 1 / Math.hypot( ny, nz );
 		for ( const side of [ - 1, 1 ] ) {
 
 			positions.push( side * width, y, arch );
-			normals.push( side * 0.18, ny * inv, nz * inv );
+			normals.push( side * 0.16, ny * inv, nz * inv );
 			uvs.push( side < 0 ? 0 : 1, t );
 
 		}
@@ -446,7 +480,7 @@ function applySiteUniforms( shared, profile ) {
 
 }
 
-function applyFrameUniforms( shared, frame, top, bottom ) {
+function applyFrameUniforms( shared, frame, top, bottom, flattenLead = 0.35 ) {
 
 	shared.weight.value = frame.weight ?? 1;
 	shared.time.value = frame.time ?? 0;
@@ -470,9 +504,9 @@ function applyFrameUniforms( shared, frame, top, bottom ) {
 	}
 
 	const s = frame.s ?? ( top + bottom ) * 0.5;
-	// Flatten outgoing 3D relief smoothly as the next layer below fades in, so
-	// shallower meshes never protrude into or depth-clip the incoming layer.
-	shared.flatten.value = THREE.MathUtils.smoothstep( bottom + FADE - s, 0, FADE * 1.15 );
+	// Compress outgoing 3D relief smoothly before the next deeper layer starts fading in
+	// so shallower meshes never protrude into the camera lens or depth-occlude the handoff.
+	shared.flatten.value = THREE.MathUtils.smoothstep( bottom + FADE + flattenLead - s, 0, FADE * 1.15 );
 	// Progress from top (0) to bottom (1) of this layer's span.
 	shared.reveal.value = THREE.MathUtils.clamp( ( top - s ) / Math.max( 0.01, top - bottom ), 0, 1 );
 
@@ -501,7 +535,7 @@ function createSurfaceLayer() {
 	const shared = createSharedUniforms();
 	const bounds = { ...DEFAULT_STEPS.surface };
 
-	// Animated seawater ripple field shared between slab height and fragment normal.
+	// Animated seawater ripple field shared across slab, foam tufts and surface normals.
 	const waterWave = ( p, t ) => {
 
 		const w1 = sin( p.dot( vec2( 1.9, 0.85 ) ).sub( t.mul( 2.2 ) ) ).mul( 0.45 );
@@ -512,8 +546,40 @@ function createSurfaceLayer() {
 
 	};
 
+	// Exact ground elevation shared by the slab, scatter pebbles/leaves and standing grass
+	// blades so every object sits firmly on the ground and never floats above it.
+	const surfaceRelief = ( worldXZ, localRadius ) => {
+
+		const seedZ = shared.extras.w;
+		const isLeaf = shared.mode.x;
+		const isWater = shared.mode.y;
+		const isIce = shared.mode.z;
+		const isGlass = shared.mode.w;
+
+		const landBump = fbm2( worldXZ.mul( 0.16 ), seedZ ).mul( 0.075 )
+			.add( fbm2( worldXZ.mul( 0.72 ), seedZ.add( 5.1 ) ).mul( 0.018 ) );
+		const drift = fbm2( vec2( worldXZ.x.mul( 0.14 ), worldXZ.y.mul( 0.34 ) ), seedZ ).mul( 0.09 );
+		const waveH = waterWave( worldXZ.mul( 0.65 ), shared.time ).mul( 0.065 );
+		const glassPlate = voronoi2( worldXZ.mul( 0.44 ), float( 0.82 ) );
+		const glassH = smoothstep( 0.0, 0.16, glassPlate.y ).mul( 0.065 ).add( fbm2( worldXZ.mul( 0.38 ), seedZ ).mul( 0.025 ) );
+
+		const raw = mix(
+			mix(
+				mix( landBump, glassH, isGlass ),
+				drift,
+				isIce
+			),
+			waveH,
+			isWater
+		).mul( isLeaf.mul( 0.45 ).oneMinus() );
+
+		const farDamp = smoothstep( 24, 130, localRadius ).oneMinus();
+		return raw.mul( farDamp ).mul( shared.flatten.oneMinus() );
+
+	};
+
 	// --- 1A. Continuous ground slab ---
-	const slabGeo = skirtPlaneGeometry( 112, 16, 420, 4 );
+	const slabGeo = skirtPlaneGeometry( 112, 18, 420, 4 );
 	const slabMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: false, depthWrite: false } );
 	{
 
@@ -524,66 +590,58 @@ function createSurfaceLayer() {
 		const isIce = shared.mode.z;
 		const isGlass = shared.mode.w;
 
-		const landBump = fbm2( p.mul( 0.16 ), seedZ ).mul( 0.14 )
-			.add( fbm2( p.mul( 0.72 ), seedZ.add( 5.1 ) ).mul( 0.032 ) );
-		const drift = fbm2( vec2( p.x.mul( 0.14 ), p.y.mul( 0.34 ) ), seedZ ).mul( 0.16 );
-		const waveH = waterWave( p.mul( 0.65 ), shared.time ).mul( 0.075 );
-		const glassPlate = voronoi2( p.mul( 0.44 ), float( 0.82 ) );
-		const glassH = smoothstep( 0.0, 0.16, glassPlate.y ).mul( 0.09 ).add( fbm2( p.mul( 0.38 ), seedZ ).mul( 0.04 ) );
-
-		const relief = mix(
-			mix(
-				mix( landBump, glassH, isGlass ),
-				drift,
-				isIce
-			),
-			waveH,
-			isWater
-		).mul( isLeaf.mul( 0.35 ).oneMinus() );
-
-		// Dampen relief slightly far out so the horizon stays flat, and flatten as grain fades in.
-		const farDamp = smoothstep( 18, 120, positionGeometry.xz.length() ).oneMinus();
-		const yLocal = relief.mul( farDamp ).mul( shared.flatten.oneMinus() );
+		const yLocal = surfaceRelief( p, positionGeometry.xz.length() );
 		slabMat.positionNode = vec3( positionGeometry.x, yLocal, positionGeometry.z );
 
 		const vCoord = varying( p );
-		const vRelief = varying( relief );
+		const vRelief = varying( yLocal );
 
-		// Fragment shading in wrapped slab coordinates.
 		const fp = vCoord;
 		const coarse = voronoi2( fp.mul( 0.72 ), float( 0.86 ) );
 		const fine = voronoi2( fp.mul( 4.1 ), float( 0.88 ) );
 		const micro = fbm2( fp.mul( 14.0 ), seedZ.add( 9.3 ) );
 
 		// Blend groundColour toward material true colour as camera dives closer to grain scale.
-		const revealMix = mix( float( 0.22 ), float( 0.72 ), shared.reveal );
+		const revealMix = mix( float( 0.18 ), float( 0.74 ), shared.reveal );
 		const bulk = mix( shared.groundColor, shared.trueColor, revealMix );
 
 		// Mineral soil & pebble bed.
-		const pebbleShade = mix( float( 0.68 ), float( 1.24 ), coarse.z )
-			.mul( mix( float( 0.84 ), float( 1.14 ), fine.z ) );
+		const pebbleShade = mix( float( 0.66 ), float( 1.24 ), coarse.z )
+			.mul( mix( float( 0.82 ), float( 1.16 ), fine.z ) );
 		const crevice = smoothstep( 0.02, 0.16, coarse.y ).mul( smoothstep( 0.015, 0.11, fine.y ).mul( 0.45 ).add( 0.55 ) );
-		const grit = micro.mul( 0.14 ).add( 1.0 );
-		const mineralCol = mix( bulk.mul( 0.38 ), bulk.mul( pebbleShade ).mul( grit ), crevice );
+		const grit = micro.mul( 0.16 ).add( 1.0 );
+		const mineralCol = mix( bulk.mul( 0.34 ), bulk.mul( pebbleShade ).mul( grit ), crevice );
 
 		// Basalt-glass: smooth dark obsidian plates with glowing cracks when hot.
 		const crackField = voronoi2( fp.mul( 0.44 ), float( 0.82 ) );
 		const subCrack = voronoi2( fp.mul( 1.85 ), float( 0.8 ) );
-		const fissure = smoothstep( 0.0, 0.09, crackField.y ).oneMinus()
-			.max( smoothstep( 0.0, 0.045, subCrack.y ).oneMinus().mul( 0.65 ) );
+		const fissure = smoothstep( 0.0, 0.085, crackField.y ).oneMinus()
+			.max( smoothstep( 0.0, 0.042, subCrack.y ).oneMinus().mul( 0.65 ) );
 		const pulse = sin( shared.time.mul( 1.8 ).add( crackField.z.mul( 6.28 ) ) ).mul( 0.22 ).add( 0.88 );
 		const lavaGlow = vec3( 3.1, 0.52, 0.06 ).mul( fissure ).mul( shared.extras.y ).mul( pulse );
-		const glassCol = mix( shared.trueColor.mul( micro.mul( 0.12 ).add( 0.92 ) ), shared.groundColor.mul( 0.25 ), fissure );
+		const glassCol = mix( shared.trueColor.mul( micro.mul( 0.12 ).add( 0.92 ) ), shared.groundColor.mul( 0.22 ), fissure );
 
 		// Ice & snowfield with sparkling crystal facets.
-		const snowSpark = smoothstep( 0.91, 0.995, hash21( floor( fp.mul( 28.0 ) ) ) );
+		const snowSpark = smoothstep( 0.9, 0.995, hash21( floor( fp.mul( 28.0 ) ) ) );
 		const snowCol = mix( bulk.mul( vec3( 0.82, 0.91, 1.0 ) ), shared.accentColor, smoothstep( - 0.25, 0.35, micro ) )
 			.add( vec3( 0.65, 0.78, 0.9 ).mul( snowSpark ).mul( 0.45 ) );
 
-		// Forest floor humus and fallen leaf litter under grass blades.
-		const litter = voronoi2( fp.mul( 1.35 ), float( 0.9 ) );
-		const litterTint = mix( shared.groundColor.mul( 0.62 ), shared.trueColor.mul( 0.95 ), smoothstep( 0.32, 0.78, litter.z ) );
-		const leafBedCol = mix( shared.groundColor.mul( 0.34 ), litterTint.mul( grit ), smoothstep( 0.03, 0.18, litter.y ) );
+		// Forest floor: organic mossy humus, dappled grass-blade shadow grain and leaf-litter
+		// patches (never polygonal tiles), blending cleanly into lush green leaf as we descend.
+		const humusMacro = fbm2( fp.mul( 0.32 ), seedZ.add( 1.7 ) );
+		const mossPatch = smoothstep( - 0.15, 0.38, fbm2( fp.mul( 0.85 ), seedZ.add( 4.3 ) ) );
+		const leafDapple = fbm2( fp.mul( 3.4 ).add( vec2( humusMacro.mul( 1.6 ), mossPatch.mul( 1.1 ) ) ), seedZ.add( 8.2 ) );
+		const grassHatch = sin( fp.x.mul( 2.8 ).add( fbm2( fp.mul( 1.9 ), seedZ ).mul( 3.2 ) ) )
+			.mul( cos( fp.y.mul( 3.1 ).sub( fbm2( fp.mul( 2.1 ), seedZ.add( 2.4 ) ).mul( 2.9 ) ) ) );
+		const fineLoam = fbm2( fp.mul( 16.0 ), seedZ.add( 12.1 ) );
+		const dryLitterPatch = smoothstep( 0.22, 0.62, leafDapple ).mul( shared.reveal.mul( 0.65 ).oneMinus() );
+
+		const richHumus = shared.groundColor.mul( vec3( 0.56, 0.5, 0.38 ) );
+		const dryLeafCol = shared.groundColor.mul( vec3( 0.88, 0.72, 0.42 ) );
+		const mossCol = mix( shared.groundColor.mul( 0.96 ), shared.trueColor.mul( 1.04 ), shared.reveal.mul( 0.65 ).add( 0.28 ) );
+		let leafBedCol = mix( richHumus, mossCol, mossPatch.mul( 0.78 ).add( shared.reveal.mul( 0.22 ) ) );
+		leafBedCol = mix( leafBedCol, dryLeafCol, dryLitterPatch.mul( 0.48 ) );
+		leafBedCol = leafBedCol.mul( grassHatch.mul( 0.16 ).add( fineLoam.mul( 0.14 ) ).add( 0.96 ) );
 
 		// Seawater ripples, translucent teal body and lacy foam streaks.
 		const t = shared.time;
@@ -610,7 +668,7 @@ function createSurfaceLayer() {
 			isWater
 		);
 
-		// Analytic normal perturbation so sunlight sculpts every pebble, crack and moving wave.
+		// Analytic normal perturbation so sunlight sculpts pebbles, humus, cracks and waves.
 		const eps = float( 0.04 );
 		const nXLand = fbm2( fp.add( vec2( eps, 0 ) ).mul( 4.2 ), seedZ ).sub( fbm2( fp.sub( vec2( eps, 0 ) ).mul( 4.2 ), seedZ ) );
 		const nZLand = fbm2( fp.add( vec2( 0, eps ) ).mul( 4.2 ), seedZ ).sub( fbm2( fp.sub( vec2( 0, eps ) ).mul( 4.2 ), seedZ ) );
@@ -628,12 +686,23 @@ function createSurfaceLayer() {
 		const specScale = mix( shared.habit.z, float( 0.96 ), isWater ).mul( mix( float( 1 ), float( 0.25 ), foamAmt.mul( isWater ) ) );
 		const lit = sunShade( albedo, shared.accentColor, nWorld, viewDir, shared.sun, shared.sunColor, specScale, shared.extras.x, shared.habit.w )
 			.add( lavaGlow.mul( isGlass ) );
-		const blurTarget = sunShade( bulk, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.2 ), shared.extras.x, shared.habit.w )
+		const blurTarget = sunShade( bulk, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.18 ), shared.extras.x, shared.habit.w )
 			.add( lavaGlow.mul( 0.45 ).mul( isGlass ) );
 		const semDetail = crevice.oneMinus().mul( 0.55 ).add( vRelief.abs().mul( 1.2 ) ).clamp( 0, 1 );
 
-		slabMat.colorNode = applyRegime( lit, blurTarget, nWorld, viewDir, semDetail, shared.trueColor, shared );
-		slabMat.opacityNode = shared.weight;
+		// At low weight (s ~ 1), let high-contrast ground texture lead gently ahead of the
+		// flat fill so the surface fades in with crisp detail instead of a uniform tint wash.
+		const leafDetail = max( abs( grassHatch ).mul( 0.85 ), max( dryLitterPatch, mossPatch.mul( 0.7 ) ) );
+		const detailContrast = mix(
+			mix( crevice.oneMinus().max( fissure.mul( isGlass ) ).max( snowSpark.mul( isIce ) ), leafDetail, isLeaf ),
+			foamAmt.max( crest.mul( 0.65 ) ),
+			isWater
+		).clamp( 0, 1 );
+		const detailLead = smoothstep( 0.0, 0.2, shared.weight ).mul( 0.6 );
+		const slabAlpha = mix( shared.weight, max( shared.weight, detailLead ), detailContrast );
+
+		slabMat.colorNode = applyRegime( lit, blurTarget, nWorld, viewDir, semDetail, shared.trueColor, shared, true );
+		slabMat.opacityNode = slabAlpha;
 
 	}
 
@@ -644,13 +713,13 @@ function createSurfaceLayer() {
 	slabMesh.raycast = () => {};
 	group.add( slabMesh );
 
-	// --- 1B. Multi-tier wrapped 3D pebbles, crystal shards, snow clumps, foam tufts, leaf litter ---
-	const SCATTER_COUNT = 720;
+	// --- 1B. Multi-tier grounded pebbles, crystal shards, snow clumps, foam tufts, flat leaf litter ---
+	const SCATTER_COUNT = 840;
 	const scatterBuf = instancedFrom( new THREE.IcosahedronGeometry( 1, 2 ), SCATTER_COUNT );
 	const scatterMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: true, depthWrite: true } );
 	{
 
-		const iPos = attribute( 'iPos', 'vec4' ); // x, y, z, scale
+		const iPos = attribute( 'iPos', 'vec4' ); // x, yOffset, z, scale
 		const iShape = attribute( 'iShape', 'vec4' ); // yaw, aspectY, phase, tile
 		const iCol = attribute( 'iCol', 'vec4' ); // r, g, b, angularity
 
@@ -663,8 +732,9 @@ function createSurfaceLayer() {
 		const relXZ = wrapCentered( iPos.xz.sub( shared.pan ), tile );
 		const edgeR = max( abs( relXZ.x ), abs( relXZ.y ) ).div( tile.mul( 0.5 ) );
 		const tileFade = smoothstep( 0.78, 0.98, edgeR ).oneMinus();
+		const groundY = surfaceRelief( relXZ.add( shared.pan ), relXZ.length() );
 
-		// Shape the unit icosahedron into rocks, angular crystals, 6-fold snow clumps or flat leaves.
+		// Shape the unit icosahedron into rocks, crystals, 6-fold snow clumps or flat pointed fallen leaves.
 		const p0 = positionGeometry;
 		const ang = p0.z.atan( p0.x.add( 0.000001 ) );
 		const hexLobe = cos( ang.mul( 6.0 ) ).mul( 0.24 ).add( 0.88 );
@@ -676,22 +746,34 @@ function createSurfaceLayer() {
 			sign( p0.z ).mul( safePow( abs( p0.z ), 0.62 ) )
 		).mul( 0.92 );
 		let shaped = mix( lumpy, faceted, iCol.w );
-		shaped = mix( shaped, vec3( p0.x.mul( hexLobe ), p0.y.mul( 0.34 ), p0.z.mul( hexLobe ) ), isIce );
-		// Fallen leaves curve subtly into oval plates; water foam tufts puff up softly.
-		const leafCurl = vec3( p0.x.mul( 1.25 ), p0.y.mul( 0.14 ).add( p0.x.mul( p0.x ).mul( 0.16 ) ), p0.z.mul( 0.72 ) );
-		shaped = mix( shaped, leafCurl, isLeaf );
-		shaped = mix( shaped, lumpy.mul( vec3( 1.35, 0.28, 1.35 ) ), isWater );
-		shaped = vec3( shaped.x, shaped.y.mul( iShape.y ), shaped.z );
+		shaped = mix( shaped, vec3( p0.x.mul( hexLobe ), p0.y.mul( 0.3 ), p0.z.mul( hexLobe ) ), isIce );
 
-		const rotated = rotateYXZ( shaped, iShape.x, iShape.z.mul( 0.25 ), iShape.z.mul( - 0.18 ) );
+		// Fallen leaf litter: flat, pointed, paper-thin leaf blade with a gentle V-fold along the midrib.
+		const leafTaper = safePow( max( float( 1.0 ).sub( p0.x.mul( p0.x ) ), 0.015 ), 0.55 )
+			.mul( float( 0.88 ).sub( p0.x.mul( 0.22 ) ) );
+		const leafZ = p0.z.mul( 0.76 ).mul( leafTaper );
+		const leafY = p0.y.mul( 0.018 ).add( abs( leafZ ).mul( 0.05 ) ).add( p0.x.mul( p0.x ).mul( 0.018 ) );
+		const leafFlat = vec3( p0.x.mul( 1.25 ), leafY, leafZ );
+		shaped = mix( shaped, leafFlat, isLeaf );
+		shaped = mix( shaped, lumpy.mul( vec3( 1.35, 0.22, 1.35 ) ), isWater );
+		shaped = vec3( shaped.x, shaped.y.mul( mix( iShape.y, float( 1.0 ), isLeaf ) ), shaped.z );
+
+		// Fallen leaves hug the ground almost flat; pebbles tumble gently on the soil.
+		const tiltAmp = mix( float( 0.24 ), float( 0.032 ), isLeaf );
+		const pitch = iShape.z.sub( 0.5 ).mul( tiltAmp );
+		const roll = fract( iShape.z.mul( 3.7 ) ).sub( 0.5 ).mul( tiltAmp );
+		const rotated = rotateYXZ( shaped, iShape.x, pitch, roll );
 		const sc = iPos.w.mul( tileFade );
-		const waterBob = waterWave( relXZ.add( shared.pan ).mul( 0.65 ), shared.time ).mul( 0.075 ).mul( isWater );
-		const yBase = iPos.y.add( waterBob );
-		const yOut = rotated.y.mul( sc ).add( yBase ).mul( shared.flatten.oneMinus() );
+		const sink = shared.flatten.mul( 0.008 );
+		const yOut = groundY.add( rotated.y.mul( sc ).add( iPos.y ).mul( shared.flatten.oneMinus() ) ).sub( sink );
 
 		scatterMat.positionNode = vec3( relXZ.x.add( rotated.x.mul( sc ) ), yOut, relXZ.y.add( rotated.z.mul( sc ) ) );
 
-		const nLocal = safeNorm( rotateYXZ( normalGeometry.div( vec3( 1, iShape.y.max( 0.15 ), 1 ) ), iShape.x, iShape.z.mul( 0.25 ), iShape.z.mul( - 0.18 ) ) );
+		// Fallen leaves have crisp upward-facing blade normals (with slight V-fold tilt) instead
+		// of balloon-like sphere normals so they read as flat leaves rather than glossy ellipsoids.
+		const rockN = safeNorm( normalGeometry.div( vec3( 1, iShape.y.max( 0.16 ), 1 ) ) );
+		const leafN = safeNorm( vec3( p0.x.mul( - 0.08 ), float( 1.0 ), sign( p0.z ).mul( - 0.16 ) ) );
+		const nLocal = safeNorm( rotateYXZ( mix( rockN, leafN, isLeaf ), iShape.x, pitch, roll ) );
 		const vNorm = varying( safeNorm( modelWorldMatrix.mul( vec4( nLocal, 0 ) ).xyz ) );
 		const vLocal = varying( p0 );
 		const vCol = varying( iCol.rgb );
@@ -699,20 +781,35 @@ function createSurfaceLayer() {
 
 		const nWorld = safeNorm( vNorm );
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
-		const grainTex = mx_noise_float( vLocal.mul( 7.5 ).add( vec3( vSeed.mul( 11.0 ), 0, shared.extras.w ) ) ).mul( 0.16 ).add( 1.0 );
-		const revealMix = mix( float( 0.25 ), float( 0.78 ), shared.reveal );
+		const grainTex = mx_noise_float( vLocal.mul( 7.5 ).add( vec3( vSeed.mul( 11.0 ), 0, shared.extras.w ) ) ).mul( 0.14 ).add( 1.0 );
+		const revealMix = mix( float( 0.22 ), float( 0.78 ), shared.reveal );
 		const baseTint = mix( shared.groundColor, shared.trueColor, revealMix );
-		const albedo = mix( baseTint.mul( vCol ), vCol, float( 0.42 ) ).mul( grainTex );
+
+		// Crisp midrib & pinnate lateral veins on fallen leaf litter.
+		const midrib = smoothstep( 0.0, 0.075, abs( vLocal.z ) ).oneMinus().mul( isLeaf );
+		const sideVeins = smoothstep( 0.76, 0.96, sin( vLocal.x.mul( 24.0 ).sub( abs( vLocal.z ).mul( 20.0 ) ) ) )
+			.mul( 0.35 ).mul( isLeaf );
+		const leafEdgeAO = smoothstep( 0.72, 1.0, vLocal.xz.length() ).mul( 0.22 ).mul( isLeaf ).oneMinus();
+		const leafVeinTint = mix( vCol, vCol.mul( 1.28 ).add( shared.accentColor.mul( 0.16 ) ), max( midrib.mul( 0.75 ), sideVeins ) )
+			.mul( leafEdgeAO );
+
+		const rockAlbedo = mix( baseTint.mul( vCol ), vCol, float( 0.45 ) ).mul( grainTex );
+		const albedo = mix( rockAlbedo, leafVeinTint.mul( grainTex ), isLeaf );
 		const foamBright = mix( albedo, vec3( 0.94, 0.98, 1.0 ), isWater.mul( 0.72 ) );
 		const hotEdge = vec3( 2.4, 0.42, 0.05 ).mul( smoothstep( - 0.65, - 0.15, vLocal.y ).oneMinus().mul( isGlass ).mul( shared.extras.y ) );
 
-		const lit = sunShade( foamBright, shared.accentColor, nWorld, viewDir, shared.sun, shared.sunColor, shared.habit.z, shared.extras.x, shared.habit.w )
+		// Matte waxy finish on fallen leaves (no shiny plastic highlight).
+		const spec = mix( shared.habit.z, float( 0.11 ), isLeaf );
+		const lit = sunShade( foamBright, shared.accentColor, nWorld, viewDir, shared.sun, shared.sunColor, spec, shared.extras.x, shared.habit.w )
 			.add( hotEdge );
-		const blurTarget = sunShade( baseTint, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.25 ), shared.extras.x, shared.habit.w );
-		const semDetail = grainTex.sub( 0.84 ).mul( 2.4 ).clamp( 0, 1 );
+		const blurTarget = sunShade( baseTint, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.18 ), shared.extras.x, shared.habit.w );
+		const semDetail = grainTex.sub( 0.86 ).mul( 2.4 ).clamp( 0, 1 );
+
+		// Rise quickly out of 0 so crisp leaf litter and pebbles are visible as soon as surface fades in (s = 1).
+		const detailAlpha = safePow( shared.weight, 0.42 ).mul( smoothstep( 0.0, 0.02, shared.weight ) );
 
 		scatterMat.colorNode = applyRegime( lit, blurTarget, nWorld, viewDir, semDetail, shared.trueColor, shared );
-		scatterMat.opacityNode = shared.weight;
+		scatterMat.opacityNode = detailAlpha;
 
 	}
 
@@ -723,13 +820,13 @@ function createSurfaceLayer() {
 	scatterMesh.raycast = () => {};
 	group.add( scatterMesh );
 
-	// --- 1C. Grass blades, frost needles, glassy splinters & mineral shards ---
-	const BLADE_COUNT = 640;
+	// --- 1C. Standing grass tufts, frost needles, glassy splinters & mineral shards ---
+	const BLADE_COUNT = 960;
 	const bladeBuf = instancedFrom( bladeGeometry(), BLADE_COUNT );
 	const bladeMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: true, depthWrite: true, side: THREE.DoubleSide } );
 	{
 
-		const iPos = attribute( 'iPos', 'vec4' ); // x, y, z, height
+		const iPos = attribute( 'iPos', 'vec4' ); // x, yOffset, z, height
 		const iShape = attribute( 'iShape', 'vec4' ); // yaw, lean, width, tile
 		const iCol = attribute( 'iCol', 'vec4' ); // r, g, b, swayPhase
 
@@ -738,11 +835,12 @@ function createSurfaceLayer() {
 		const tile = iShape.w.max( 0.5 );
 		const relXZ = wrapCentered( iPos.xz.sub( shared.pan ), tile );
 		const edgeR = max( abs( relXZ.x ), abs( relXZ.y ) ).div( tile.mul( 0.5 ) );
-		const tileFade = smoothstep( 0.76, 0.98, edgeR ).oneMinus();
+		const tileFade = smoothstep( 0.78, 0.98, edgeR ).oneMinus();
+		const groundY = surfaceRelief( relXZ.add( shared.pan ), relXZ.length() );
 
-		const sway = sin( shared.time.mul( 1.65 ).add( iCol.w.mul( 6.28 ) ).add( relXZ.x.mul( 0.4 ) ) )
+		const sway = sin( shared.time.mul( 1.65 ).add( iCol.w.mul( 6.28 ) ).add( relXZ.x.mul( 0.35 ) ) )
 			.mul( positionGeometry.y.mul( positionGeometry.y ) )
-			.mul( isLeaf.mul( 0.24 ).add( isWater.mul( 0.14 ) ) );
+			.mul( isLeaf.mul( 0.18 ).add( isWater.mul( 0.12 ) ) );
 
 		const localP = vec3(
 			positionGeometry.x.mul( iShape.z ).add( sway ),
@@ -751,7 +849,8 @@ function createSurfaceLayer() {
 		).mul( tileFade );
 
 		const rotated = rotateYXZ( localP, iShape.x, iShape.y, float( 0 ) );
-		const yOut = rotated.y.add( iPos.y ).mul( shared.flatten.oneMinus() );
+		const sink = shared.flatten.mul( 0.008 );
+		const yOut = groundY.add( rotated.y.add( iPos.y ).mul( shared.flatten.oneMinus() ) ).sub( sink );
 		bladeMat.positionNode = vec3( relXZ.x.add( rotated.x ), yOut, relXZ.y.add( rotated.z ) );
 
 		const nLocal = safeNorm( rotateYXZ( normalGeometry, iShape.x, iShape.y, float( 0 ) ) );
@@ -761,20 +860,32 @@ function createSurfaceLayer() {
 
 		const nWorld = safeNorm( vNorm );
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
-		const tipBright = mix( float( 0.58 ), float( 1.22 ), vUv.y );
-		const veinStripe = sin( vUv.x.mul( 18.0 ) ).mul( 0.06 ).mul( isLeaf ).add( 1.0 );
+		// Rich shaded base rooted in the humus grading into bright sunlit tips.
+		const tipBright = mix( float( 0.44 ), float( 1.32 ), smoothstep( 0.0, 0.9, vUv.y ) );
+		const veinStripe = sin( vUv.x.mul( 22.0 ) ).mul( 0.06 ).mul( isLeaf ).add( 1.0 );
 		const albedo = vCol.mul( tipBright ).mul( veinStripe );
 
-		const lit = sunShade( albedo, shared.accentColor, nWorld, viewDir, shared.sun, shared.sunColor, shared.habit.z.mul( 0.8 ), shared.extras.x, shared.habit.w.max( 0.55 ) );
-		const blurTarget = sunShade( shared.trueColor, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.2 ), shared.extras.x, float( 0.5 ) );
+		// Thin living grass blades transmit sunlight through both sides instead of going dark
+		// when facing away from the sun.
+		const sunUp = smoothstep( - 0.08, 0.22, shared.sun.y );
+		const grassAmb = vec3( 0.22, 0.28, 0.18 ).mul( sunUp.mul( 0.65 ).add( 0.35 ) );
+		const twoSidedSun = abs( nWorld.dot( shared.sun ) ).mul( 0.65 ).add( 0.35 ).mul( sunUp.mul( 0.85 ).add( 0.15 ) );
+		const grassLit = albedo.mul( shared.sunColor.mul( twoSidedSun ).add( grassAmb ) )
+			.add( shared.accentColor.mul( shared.sunColor ).mul( vUv.y.mul( 0.28 ).mul( sunUp ) ) );
+		const stdLit = sunShade( albedo, shared.accentColor, nWorld, viewDir, shared.sun, shared.sunColor, shared.habit.z.mul( 0.75 ), shared.extras.x, shared.habit.w.max( 0.55 ) );
+		const lit = mix( stdLit, grassLit, isLeaf );
+		const blurTarget = sunShade( shared.trueColor, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.18 ), shared.extras.x, float( 0.5 ) );
+
+		const detailAlpha = safePow( shared.weight, 0.4 ).mul( smoothstep( 0.0, 0.02, shared.weight ) );
+
 		bladeMat.colorNode = applyRegime( lit, blurTarget, nWorld, viewDir, vUv.y, shared.trueColor, shared );
-		bladeMat.opacityNode = shared.weight.mul( mix( float( 1.0 ), float( 0.55 ), isWater ) );
+		bladeMat.opacityNode = detailAlpha.mul( mix( float( 1.0 ), float( 0.55 ), isWater ) );
 
 	}
 
 	const bladeMesh = new THREE.Mesh( bladeBuf.geometry, bladeMat );
 	bladeMesh.name = 'Surface blades and needles';
-	bladeMesh.renderOrder = - 39;
+	bladeMesh.renderOrder = - 38;
 	bladeMesh.frustumCulled = false;
 	bladeMesh.raycast = () => {};
 	group.add( bladeMesh );
@@ -791,10 +902,14 @@ function createSurfaceLayer() {
 
 		const rand = seeded( profile.seed ^ 0x41c64e6d );
 		const { pos, shape, col } = scatterBuf;
+
+		// Four nested tiles span the full 10 m view at s = 1 down to 1 cm at s = -2,
+		// with a small centre keep-out on coarse tiers so large pieces never loom at s = -1.
 		const tiers = [
-			{ count: 180, tile: 32, minS: 0.16, maxS: 0.58 },
-			{ count: 240, tile: 8, minS: 0.032, maxS: 0.12 },
-			{ count: 300, tile: 1, minS: 0.005, maxS: 0.022 }
+			{ count: 200, tile: 84, minS: 0.28, maxS: 0.72, clearR: 2.2 },
+			{ count: 220, tile: 22, minS: 0.10, maxS: 0.28, clearR: 0.75 },
+			{ count: 220, tile: 5.0, minS: 0.028, maxS: 0.088, clearR: 0.22 },
+			{ count: 200, tile: 1.2, minS: 0.006, maxS: 0.022, clearR: 0.0 }
 		];
 
 		let idx = 0;
@@ -802,22 +917,32 @@ function createSurfaceLayer() {
 
 			for ( let k = 0; k < tier.count; k ++, idx ++ ) {
 
-				const x = ( rand() - 0.5 ) * tier.tile;
-				const z = ( rand() - 0.5 ) * tier.tile;
+				let x = ( rand() - 0.5 ) * tier.tile;
+				let z = ( rand() - 0.5 ) * tier.tile;
+				if ( tier.clearR > 0 && Math.hypot( x, z ) < tier.clearR ) {
+
+					const a = rand() * TAU;
+					const r = tier.clearR + rand() * ( tier.tile * 0.42 - tier.clearR );
+					x = Math.cos( a ) * r;
+					z = Math.sin( a ) * r;
+
+				}
+
 				const u = rand();
 				let size = tier.minS + ( tier.maxS - tier.minS ) * ( u * u );
-				let aspectY = 0.42 + rand() * 0.44;
+				let aspectY = 0.38 + rand() * 0.38;
 				let angular = profile.spec.cleavage;
 
 				if ( profile.isLeaf ) {
 
-					aspectY = 0.25 + rand() * 0.25;
-					size *= 0.85;
-					angular = 0.1;
+					// Flat fallen leaf litter lying directly on the forest soil.
+					aspectY = 1.0;
+					size *= 0.82;
+					angular = 0.0;
 
 				} else if ( profile.isWater ) {
 
-					aspectY = 0.22 + rand() * 0.2;
+					aspectY = 0.2 + rand() * 0.18;
 					size *= ( 0.45 + 0.65 * profile.salt );
 					angular = 0.0;
 
@@ -828,9 +953,15 @@ function createSurfaceLayer() {
 
 				}
 
-				const y = profile.isWater ? 0.005 * size : size * aspectY * ( 0.18 + 0.22 * rand() );
+				// Embed pebbles slightly into the ground; lay leaves flush on the floor.
+				const yOffset = profile.isLeaf
+					? 0.003 * size
+					: profile.isWater
+						? 0.004 * size
+						: size * aspectY * ( 0.08 + 0.12 * rand() );
+
 				pos[ idx * 4 ] = x;
-				pos[ idx * 4 + 1 ] = y;
+				pos[ idx * 4 + 1 ] = yOffset;
 				pos[ idx * 4 + 2 ] = z;
 				pos[ idx * 4 + 3 ] = size;
 
@@ -839,12 +970,39 @@ function createSurfaceLayer() {
 				shape[ idx * 4 + 2 ] = rand();
 				shape[ idx * 4 + 3 ] = tier.tile;
 
-				cTmp.copy( profile.trueColor ).lerp( profile.accentColor, rand() * 0.42 );
-				if ( profile.isLeaf && rand() < 0.45 ) cTmp.lerp( profile.groundColor, 0.62 );
-				const shade = 0.72 + rand() * 0.52;
-				col[ idx * 4 ] = cTmp.r * shade;
-				col[ idx * 4 + 1 ] = cTmp.g * shade;
-				col[ idx * 4 + 2 ] = cTmp.b * shade;
+				if ( profile.isLeaf ) {
+
+					// Mix fresh fallen green leaves, olive leaves and warm russet forest litter.
+					const pick = rand();
+					if ( pick < 0.52 ) {
+
+						cTmp.copy( profile.trueColor ).lerp( profile.accentColor, rand() * 0.35 );
+
+					} else if ( pick < 0.78 ) {
+
+						cTmp.copy( profile.groundColor ).lerp( profile.trueColor, 0.35 + rand() * 0.35 );
+
+					} else {
+
+						cTmp.copy( profile.groundColor ).lerp( scratchA.setRGB( 0.42, 0.24, 0.08 ), 0.55 + rand() * 0.35 );
+
+					}
+
+					const shade = 0.72 + rand() * 0.44;
+					col[ idx * 4 ] = cTmp.r * shade;
+					col[ idx * 4 + 1 ] = cTmp.g * shade;
+					col[ idx * 4 + 2 ] = cTmp.b * shade;
+
+				} else {
+
+					cTmp.copy( profile.trueColor ).lerp( profile.accentColor, rand() * 0.42 );
+					const shade = 0.72 + rand() * 0.5;
+					col[ idx * 4 ] = cTmp.r * shade;
+					col[ idx * 4 + 1 ] = cTmp.g * shade;
+					col[ idx * 4 + 2 ] = cTmp.b * shade;
+
+				}
+
 				col[ idx * 4 + 3 ] = angular;
 
 			}
@@ -856,72 +1014,99 @@ function createSurfaceLayer() {
 		scatterBuf.colAttr.needsUpdate = true;
 		scatterBuf.geometry.instanceCount = idx;
 
-		// Populate blades: dense swaying grass for leaf, frost needles for ice,
-		// glassy ridges for basalt-glass, sparse crystal shards for minerals.
+		// Populate blades: clumped standing grass tufts for leaf (spanning 10 m down to 10 cm),
+		// frost needles for ice, glassy ridges for basalt-glass, sparse mineral splinters.
 		const bPos = bladeBuf.pos, bShape = bladeBuf.shape, bCol = bladeBuf.col;
-		const activeBlades = profile.isLeaf ? BLADE_COUNT : profile.isIce ? 420 : profile.isGlass ? 220 : profile.isWater ? 140 : 180;
-		for ( let i = 0; i < activeBlades; i ++ ) {
+		const bladeTiers = profile.isLeaf
+			? [
+				{ count: 360, tile: 76, minH: 0.75, maxH: 1.65, minW: 0.18, maxW: 0.32, clearR: 2.2, tuft: 5 },
+				{ count: 360, tile: 16, minH: 0.3, maxH: 0.8, minW: 0.07, maxW: 0.135, clearR: 0.62, tuft: 5 },
+				{ count: 240, tile: 2.8, minH: 0.045, maxH: 0.12, minW: 0.022, maxW: 0.044, clearR: 0.18, tuft: 4 }
+			]
+			: [
+				{ count: profile.isIce ? 200 : 120, tile: 72, minH: 0.22, maxH: 0.52, minW: 0.08, maxW: 0.16, clearR: 2.0, tuft: 1 },
+				{ count: profile.isIce ? 200 : 120, tile: 16, minH: 0.08, maxH: 0.22, minW: 0.04, maxW: 0.08, clearR: 0.55, tuft: 1 },
+				{ count: profile.isIce ? 140 : 80, tile: 3.2, minH: 0.02, maxH: 0.065, minW: 0.015, maxW: 0.032, clearR: 0.14, tuft: 1 }
+			];
 
-			const fineTier = i >= activeBlades * 0.55;
-			const tile = fineTier ? 4 : 16;
-			const x = ( rand() - 0.5 ) * tile;
-			const z = ( rand() - 0.5 ) * tile;
-			const baseH = fineTier ? 0.14 + rand() * 0.24 : 0.42 + rand() * 0.78;
-			let h = baseH;
-			let width = fineTier ? 0.045 + rand() * 0.04 : 0.12 + rand() * 0.11;
-			let lean = 0.35 + rand() * 0.65;
+		let bIdx = 0;
+		for ( const tier of bladeTiers ) {
 
-			if ( profile.isLeaf ) {
+			let tuftX = 0, tuftZ = 0;
+			for ( let k = 0; k < tier.count && bIdx < BLADE_COUNT; k ++, bIdx ++ ) {
 
-				h = baseH * ( 0.9 + rand() * 0.55 );
-				lean = 0.32 + rand() * 0.72;
+				const inTuft = k % tier.tuft;
+				if ( inTuft === 0 ) {
 
-			} else if ( profile.isIce ) {
+					tuftX = ( rand() - 0.5 ) * tier.tile;
+					tuftZ = ( rand() - 0.5 ) * tier.tile;
+					if ( tier.clearR > 0 && Math.hypot( tuftX, tuftZ ) < tier.clearR ) {
 
-				h = baseH * 0.36;
-				width *= 0.45;
-				lean = 0.75 + rand() * 0.65;
+						const a = rand() * TAU;
+						const r = tier.clearR + rand() * ( tier.tile * 0.42 - tier.clearR );
+						tuftX = Math.cos( a ) * r;
+						tuftZ = Math.sin( a ) * r;
 
-			} else if ( profile.isWater ) {
+					}
 
-				h = baseH * 0.25;
-				width *= 0.95;
-				lean = 1.32 + rand() * 0.2;
+				}
 
-			} else {
+				const spread = tier.tuft > 1 ? tier.tile * 0.0085 : 0;
+				const ang = ( inTuft / tier.tuft ) * TAU + ( rand() - 0.5 ) * 0.9;
+				const dist = rand() * spread;
+				const x = tuftX + Math.cos( ang ) * dist;
+				const z = tuftZ + Math.sin( ang ) * dist;
 
-				// Low crystalline splinters / flaky mineral edges hugging the ground.
-				h = baseH * 0.22;
-				width *= 0.65;
-				lean = 0.85 + rand() * 0.58;
+				let h = tier.minH + rand() * ( tier.maxH - tier.minH );
+				let width = tier.minW + rand() * ( tier.maxW - tier.minW );
+				let lean = 0.08 + rand() * 0.28;
+
+				if ( profile.isIce ) {
+
+					width *= 0.45;
+					lean = 0.55 + rand() * 0.65;
+
+				} else if ( profile.isWater ) {
+
+					h *= 0.45;
+					width *= 1.1;
+					lean = 1.25 + rand() * 0.22;
+
+				} else if ( ! profile.isLeaf ) {
+
+					width *= 0.65;
+					lean = 0.72 + rand() * 0.55;
+
+				}
+
+				// Root every blade slightly beneath the ground surface so bases never hover.
+				bPos[ bIdx * 4 ] = x;
+				bPos[ bIdx * 4 + 1 ] = - 0.02 * h;
+				bPos[ bIdx * 4 + 2 ] = z;
+				bPos[ bIdx * 4 + 3 ] = h;
+
+				bShape[ bIdx * 4 ] = tier.tuft > 1 ? ang : rand() * TAU;
+				bShape[ bIdx * 4 + 1 ] = lean;
+				bShape[ bIdx * 4 + 2 ] = width;
+				bShape[ bIdx * 4 + 3 ] = tier.tile;
+
+				cTmp.copy( profile.isWater ? profile.accentColor : profile.trueColor )
+					.lerp( profile.accentColor, rand() * 0.46 );
+				if ( profile.isWater ) cTmp.lerp( scratchA.setRGB( 0.95, 0.99, 1.0 ), 0.6 );
+				const shade = 0.78 + rand() * 0.42;
+				bCol[ bIdx * 4 ] = cTmp.r * shade;
+				bCol[ bIdx * 4 + 1 ] = cTmp.g * shade;
+				bCol[ bIdx * 4 + 2 ] = cTmp.b * shade;
+				bCol[ bIdx * 4 + 3 ] = rand();
 
 			}
-
-			bPos[ i * 4 ] = x;
-			bPos[ i * 4 + 1 ] = - 0.01 * h;
-			bPos[ i * 4 + 2 ] = z;
-			bPos[ i * 4 + 3 ] = h;
-
-			bShape[ i * 4 ] = rand() * TAU;
-			bShape[ i * 4 + 1 ] = lean;
-			bShape[ i * 4 + 2 ] = width;
-			bShape[ i * 4 + 3 ] = tile;
-
-			cTmp.copy( profile.isWater ? profile.accentColor : profile.trueColor )
-				.lerp( profile.accentColor, rand() * 0.48 );
-			if ( profile.isWater ) cTmp.lerp( scratchA.setRGB( 0.95, 0.99, 1.0 ), 0.6 );
-			const shade = 0.74 + rand() * 0.46;
-			bCol[ i * 4 ] = cTmp.r * shade;
-			bCol[ i * 4 + 1 ] = cTmp.g * shade;
-			bCol[ i * 4 + 2 ] = cTmp.b * shade;
-			bCol[ i * 4 + 3 ] = rand();
 
 		}
 
 		bladeBuf.posAttr.needsUpdate = true;
 		bladeBuf.shapeAttr.needsUpdate = true;
 		bladeBuf.colAttr.needsUpdate = true;
-		bladeBuf.geometry.instanceCount = activeBlades;
+		bladeBuf.geometry.instanceCount = bIdx;
 
 	}
 
@@ -942,7 +1127,7 @@ function createSurfaceLayer() {
 		setSite,
 		update( frame ) {
 
-			applyFrameUniforms( shared, frame, bounds.top, bounds.bottom );
+			applyFrameUniforms( shared, frame, bounds.top, bounds.bottom, 0.35 );
 
 		},
 		pick() {
@@ -976,6 +1161,27 @@ function createGrainLayer() {
 	const shared = createSharedUniforms();
 	const bounds = { ...DEFAULT_STEPS.grain };
 
+	// Shared leaf-vein and water-meniscus relief so surface trichomes and dew droplets sit flush.
+	const grainBedRelief = p => {
+
+		const isLeaf = shared.mode.x;
+		const isWater = shared.mode.y;
+		const seedZ = shared.extras.w;
+
+		const leafVein = abs( sin( p.x.mul( 1.9 ).add( fbm2( p.mul( 0.85 ), seedZ ).mul( 1.5 ) ) ) );
+		const veinRidge = smoothstep( 0.0, 0.14, leafVein ).oneMinus().mul( 0.035 );
+		const waterDip = sin( p.dot( vec2( 2.4, 1.7 ) ).sub( shared.time.mul( 2.1 ) ) ).mul( 0.022 )
+			.add( cos( p.dot( vec2( - 3.1, 2.8 ) ).add( shared.time.mul( 1.7 ) ) ).mul( 0.014 ) );
+		const baseDrop = mix( float( - 0.16 ), float( 0.0 ), max( isLeaf, isWater ) );
+		const relief = mix(
+			fbm2( p.mul( 0.8 ), seedZ ).mul( 0.04 ),
+			mix( veinRidge, waterDip, isWater ),
+			max( isLeaf, isWater )
+		);
+		return baseDrop.add( relief ).mul( shared.flatten.oneMinus() );
+
+	};
+
 	// --- 2A. Substrate bed (out-of-focus sand bed, leaf epidermis, or water meniscus volume) ---
 	const bedGeo = skirtPlaneGeometry( 88, 12, 180, 3.6 );
 	const bedMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: false, depthWrite: false } );
@@ -987,19 +1193,7 @@ function createGrainLayer() {
 		const isIce = shared.mode.z;
 		const seedZ = shared.extras.w;
 
-		// Leaf sits cleanly at y = 0 with gentle vein ridges; water ripples softly; mineral beds drop below the hero grain.
-		const leafVein = abs( sin( p.x.mul( 1.9 ).add( fbm2( p.mul( 0.85 ), seedZ ).mul( 1.6 ) ) ) );
-		const veinRidge = smoothstep( 0.0, 0.16, leafVein ).oneMinus().mul( 0.055 );
-		const waterDip = sin( p.dot( vec2( 2.4, 1.7 ) ).sub( shared.time.mul( 2.1 ) ) ).mul( 0.028 )
-			.add( cos( p.dot( vec2( - 3.1, 2.8 ) ).add( shared.time.mul( 1.7 ) ) ).mul( 0.018 ) );
-		const baseDrop = mix( float( - 0.24 ), float( 0.0 ), max( isLeaf, isWater ) );
-		const relief = mix(
-			fbm2( p.mul( 0.8 ), seedZ ).mul( 0.06 ),
-			mix( veinRidge, waterDip, isWater ),
-			max( isLeaf, isWater )
-		);
-
-		bedMat.positionNode = vec3( positionGeometry.x, baseDrop.add( relief ).mul( shared.flatten.oneMinus() ), positionGeometry.z );
+		bedMat.positionNode = vec3( positionGeometry.x, grainBedRelief( p ), positionGeometry.z );
 
 		const vCoord = varying( p );
 		const fp = vCoord;
@@ -1012,15 +1206,21 @@ function createGrainLayer() {
 		// Ice snow-bed: sparkling pale frosted sheet behind the 6-fold snow crystal.
 		const iceBed = mix( shared.trueColor.mul( 0.72 ), shared.accentColor, smoothstep( - 0.3, 0.5, fbm2( fp.mul( 2.4 ), seedZ ) ) );
 
-		// Leaf surface: waxy epidermis pavement cells, branching veins and breathing stomata pores.
-		const veinWarp = fbm2( fp.mul( 0.9 ), seedZ ).mul( 1.1 );
-		const midrib = smoothstep( 0.0, 0.14, abs( fp.x.add( sin( fp.y.mul( 0.7 ) ).mul( 0.18 ) ) ) ).oneMinus();
-		const branchVein = smoothstep( 0.0, 0.08, abs( fract( fp.y.mul( 0.85 ).add( abs( fp.x ).mul( 0.48 ) ).add( veinWarp.mul( 0.25 ) ) ).sub( 0.5 ) ) ).oneMinus();
-		const fineNet = smoothstep( 0.0, 0.09, voronoi2( fp.mul( 4.2 ).add( vec2( veinWarp.mul( 0.3 ), 0 ) ), float( 0.78 ) ).y ).oneMinus();
+		// Leaf epidermis: branching midrib & secondary veins, interlocking waxy pavement cells,
+		// and embossed breathing stomata with paired kidney-shaped guard cells.
+		const veinWarp = fbm2( fp.mul( 0.9 ), seedZ ).mul( 0.95 );
+		const midrib = smoothstep( 0.0, 0.095, abs( fp.x.add( sin( fp.y.mul( 0.7 ) ).mul( 0.15 ) ) ) ).oneMinus();
+		const branchVein = smoothstep( 0.0, 0.055, abs( fract( fp.y.mul( 0.85 ).add( abs( fp.x ).mul( 0.52 ) ).add( veinWarp.mul( 0.22 ) ) ).sub( 0.5 ) ) ).oneMinus();
+		const fineNet = smoothstep( 0.0, 0.065, voronoi2( fp.mul( 4.2 ).add( vec2( veinWarp.mul( 0.28 ), 0 ) ), float( 0.78 ) ).y ).oneMinus();
 		const veins = max( midrib, max( branchVein.mul( 0.72 ), fineNet.mul( 0.42 ) ) );
 
-		// Epidermal stomata pores scattered across the lamina (~40 um long).
-		const stomaGrid = fp.mul( 5.8 );
+		// Fine epidermal pavement cell mosaic visible clearly at s = -3 (1 mm) and into s = -4.
+		const epWarp = vec2( sin( fp.y.mul( 18.0 ) ).mul( 0.03 ), cos( fp.x.mul( 18.0 ) ).mul( 0.03 ) );
+		const pavement = voronoi2( fp.add( epWarp ).mul( 12.5 ), float( 0.76 ) );
+		const pavementWall = smoothstep( 0.0, 0.09, pavement.y ).oneMinus();
+
+		// Epidermal stomata pores integrated right into the cuticle (~35 um long).
+		const stomaGrid = fp.mul( 6.4 );
 		const stomaCell = floor( stomaGrid );
 		const stomaLocal = fract( stomaGrid ).sub( 0.5 );
 		const stomaAng = hash21( stomaCell ).mul( TAU );
@@ -1028,16 +1228,18 @@ function createGrainLayer() {
 		const su = stomaLocal.x.mul( cA ).sub( stomaLocal.y.mul( sA ) );
 		const sv = stomaLocal.x.mul( sA ).add( stomaLocal.y.mul( cA ) );
 		const stomaPresent = smoothstep( 0.42, 0.48, hash21( stomaCell.add( vec2( 17.3, 9.1 ) ) ) ).mul( veins.oneMinus() );
-		const poreEllip = sqrt( su.mul( su ).mul( 14.0 ).add( sv.mul( sv ).mul( 64.0 ) ) );
-		const guardEllip = sqrt( su.mul( su ).mul( 7.5 ).add( sv.mul( sv ).mul( 18.0 ) ) );
+		const poreEllip = safeSqrt( su.mul( su ).mul( 16.0 ).add( sv.mul( sv ).mul( 76.0 ) ) );
+		const guardEllip = safeSqrt( su.mul( su ).mul( 8.5 ).add( sv.mul( sv ).mul( 20.0 ) ) );
 		const breath = sin( shared.time.mul( 0.75 ).add( stomaAng ) ).mul( 0.08 ).add( 0.92 );
-		const poreDark = smoothstep( 0.15, 0.45, poreEllip.mul( breath ) ).oneMinus().mul( stomaPresent );
-		const guardRing = smoothstep( 0.58, 0.95, guardEllip ).oneMinus().mul( smoothstep( 0.38, 0.65, poreEllip ) ).mul( stomaPresent );
+		const poreDark = smoothstep( 0.14, 0.42, poreEllip.mul( breath ) ).oneMinus().mul( stomaPresent );
+		const guardRing = smoothstep( 0.56, 0.94, guardEllip ).oneMinus().mul( smoothstep( 0.34, 0.62, poreEllip ) ).mul( stomaPresent );
 
-		const leafTissue = shared.trueColor.mul( fbm2( fp.mul( 18.0 ), seedZ ).mul( 0.1 ).add( 0.96 ) );
-		const leafWithVeins = mix( leafTissue, shared.accentColor.mul( 1.12 ), veins.mul( 0.72 ) );
-		const leafWithGuard = mix( leafWithVeins, shared.accentColor.mul( 1.24 ), guardRing.mul( 0.55 ) );
-		const leafCol = mix( leafWithGuard, shared.trueColor.mul( 0.16 ), poreDark.mul( 0.88 ) );
+		const leafTissue = shared.trueColor.mul( fbm2( fp.mul( 18.0 ), seedZ ).mul( 0.08 ).add( 0.96 ) )
+			.mul( mix( float( 0.92 ), float( 1.08 ), pavement.z ) );
+		const leafPaved = mix( leafTissue, shared.accentColor.mul( 0.92 ), pavementWall.mul( 0.24 ) );
+		const leafWithVeins = mix( leafPaved, shared.accentColor.mul( 1.14 ), veins.mul( 0.72 ) );
+		const leafWithGuard = mix( leafWithVeins, shared.accentColor.mul( 1.24 ), guardRing.mul( 0.62 ) );
+		const leafCol = mix( leafWithGuard, shared.trueColor.mul( 0.14 ), poreDark.mul( 0.9 ) );
 
 		// Seawater droplet interior depth with refracted sunlight caustics and glinting deep plankton.
 		const causticA = sin( fp.x.mul( 5.2 ).add( fbm2( fp.mul( 2.1 ).add( vec2( shared.time.mul( 0.25 ), shared.time.mul( 0.17 ) ) ), seedZ ).mul( 3.2 ) ) );
@@ -1058,20 +1260,23 @@ function createGrainLayer() {
 			isWater
 		);
 
+		// Emboss stomatal guard-cell lips and leaf veins directly into the epidermal normal.
 		const eps = float( 0.025 );
 		const gx = fbm2( fp.add( vec2( eps, 0 ) ).mul( 5.0 ), seedZ ).sub( fbm2( fp.sub( vec2( eps, 0 ) ).mul( 5.0 ), seedZ ) );
 		const gz = fbm2( fp.add( vec2( 0, eps ) ).mul( 5.0 ), seedZ ).sub( fbm2( fp.sub( vec2( 0, eps ) ).mul( 5.0 ), seedZ ) );
-		const bumpGain = mix( float( 0.55 ), float( 0.9 ), isLeaf ).add( veins.mul( isLeaf ).mul( 0.7 ) );
-		const nLocal = safeNorm( vec3( gx.negate().mul( bumpGain ), float( 1.0 ), gz.negate().mul( bumpGain ) ) );
+		const stomaSlopeX = stomaLocal.x.mul( guardRing ).mul( 2.2 ).mul( isLeaf );
+		const stomaSlopeZ = stomaLocal.y.mul( guardRing ).mul( 2.2 ).mul( isLeaf );
+		const bumpGain = mix( float( 0.55 ), float( 0.72 ), isLeaf ).add( veins.mul( isLeaf ).mul( 0.65 ) );
+		const nLocal = safeNorm( vec3( gx.negate().mul( bumpGain ).add( stomaSlopeX ), float( 1.0 ), gz.negate().mul( bumpGain ).add( stomaSlopeZ ) ) );
 		const nWorld = safeNorm( modelWorldMatrix.mul( vec4( nLocal, 0 ) ).xyz );
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
 
 		const lit = sunShade( albedo, shared.accentColor, nWorld, viewDir, shared.sun, shared.sunColor, shared.habit.z, shared.extras.x, shared.habit.w );
-		const blurBase = mix( shared.trueColor, shared.accentColor, float( 0.25 ) );
-		const blurTarget = sunShade( blurBase, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.2 ), shared.extras.x, shared.habit.w );
-		const semDetail = max( veins.mul( isLeaf ), bedGrains.y.oneMinus().mul( 0.65 ) ).clamp( 0, 1 );
+		const blurBase = mix( shared.trueColor, shared.accentColor, float( 0.22 ) );
+		const blurTarget = sunShade( blurBase, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.18 ), shared.extras.x, shared.habit.w );
+		const semDetail = max( veins.mul( isLeaf ), max( guardRing.mul( 0.85 ), bedGrains.y.oneMinus().mul( 0.6 ) ) ).clamp( 0, 1 );
 
-		bedMat.colorNode = applyRegime( lit, blurTarget, nWorld, viewDir, semDetail, shared.trueColor, shared );
+		bedMat.colorNode = applyRegime( lit, blurTarget, nWorld, viewDir, semDetail, shared.trueColor, shared, true );
 		bedMat.opacityNode = shared.weight;
 
 	}
@@ -1143,17 +1348,17 @@ function createGrainLayer() {
 		const ang = p0.z.atan( p0.x.add( 0.000001 ) );
 		const hexSector = abs( fract( ang.div( TAU / 6.0 ).add( 0.5 ) ).sub( 0.5 ) ).mul( TAU / 6.0 );
 		const hexOutline = float( 0.866 ).div( cos( hexSector ).max( 0.45 ) ).clamp( 0.75, 1.15 );
-		const graphitePos = vec3( p0.x.mul( hexOutline ), p0.y.mul( 0.24 ), p0.z.mul( hexOutline ) );
+		const graphitePos = vec3( p0.x.mul( hexOutline ), p0.y.mul( 0.22 ), p0.z.mul( hexOutline ) );
 
 		// Ice: 6-fold dendritic snow crystal with six primary arms and 60-degree side branches.
-		const rHoriz = sqrt( p0.x.mul( p0.x ).add( p0.z.mul( p0.z ) ) );
-		const armAxis = smoothstep( 0.0, 0.36, hexSector ).oneMinus();
-		const branchRib = sin( rHoriz.mul( 15.0 ).sub( hexSector.mul( 18.0 ) ) ).mul( 0.5 ).add( 0.5 );
-		const dendrite = float( 0.52 ).add( armAxis.mul( 0.68 ) ).add( smoothstep( 0.22, 0.9, rHoriz ).mul( branchRib ).mul( 0.22 ).mul( smoothstep( 0.08, 0.52, hexSector ).oneMinus() ) );
-		const snowPlate = vec3( p0.x.mul( dendrite ), p0.y.mul( 0.14 ).mul( armAxis.mul( 0.55 ).add( 0.45 ) ), p0.z.mul( dendrite ) );
+		const rHoriz = safeSqrt( p0.x.mul( p0.x ).add( p0.z.mul( p0.z ) ) );
+		const armAxis = smoothstep( 0.0, 0.34, hexSector ).oneMinus();
+		const branchRib = sin( rHoriz.mul( 16.0 ).sub( hexSector.mul( 18.0 ) ) ).mul( 0.5 ).add( 0.5 );
+		const dendrite = float( 0.5 ).add( armAxis.mul( 0.68 ) ).add( smoothstep( 0.22, 0.9, rHoriz ).mul( branchRib ).mul( 0.24 ).mul( smoothstep( 0.08, 0.5, hexSector ).oneMinus() ) );
+		const snowPlate = vec3( p0.x.mul( dendrite ), p0.y.mul( 0.12 ).mul( armAxis.mul( 0.55 ).add( 0.45 ) ), p0.z.mul( dendrite ) );
 
-		// Water droplet: smooth surface-tension meniscus dome.
-		const dropletPos = vec3( p0.x.mul( 1.22 ), max( p0.y, - 0.15 ).mul( 0.46 ), p0.z.mul( 1.22 ) );
+		// Water droplet: low surface-tension meniscus dome that clears the lens cleanly.
+		const dropletPos = vec3( p0.x.mul( 1.2 ), max( p0.y, - 0.12 ).mul( 0.36 ), p0.z.mul( 1.2 ) );
 
 		let shaped = mix( quartzPos, feldPos, isFeldspar );
 		shaped = mix( shaped, cubicFinal, isCubic );
@@ -1164,9 +1369,10 @@ function createGrainLayer() {
 		shaped = vec3( shaped.x, shaped.y.mul( iShape.y ), shaped.z );
 
 		const rotated = rotateYXZ( shaped, iShape.x, float( 0 ), float( 0 ) );
-		// Collapse hero shell to zero on leaf so the epidermal vein/stomata bed and 3D guard cells rule without depth clutter.
+		// Collapse hero shell to zero on leaf so the epidermal vein/stomata bed rules cleanly.
 		const sc = iPos.w.mul( tileFade ).mul( isLeaf.oneMinus() );
-		const yOut = rotated.y.mul( sc ).add( iPos.y ).mul( shared.flatten.oneMinus() );
+		const sink = shared.flatten.mul( 0.008 );
+		const yOut = rotated.y.mul( sc ).add( iPos.y ).mul( shared.flatten.oneMinus() ).sub( sink );
 		heroMat.positionNode = vec3( relXZ.x.add( rotated.x.mul( sc ) ), yOut, relXZ.y.add( rotated.z.mul( sc ) ) );
 
 		const nRaw = safeNorm( rotateYXZ( normalGeometry.div( vec3( 1, iShape.y.max( 0.12 ), 1 ) ), iShape.x, float( 0 ), float( 0 ) ) );
@@ -1175,27 +1381,20 @@ function createGrainLayer() {
 		const vCol = varying( iCol.rgb );
 		const vMeta = varying( vec4( iShape.z, iCol.w, rHoriz, hexSector ) );
 
-		// Detailed procedural surface features for every material in the grain layer.
 		const sp = vSurf;
 		const fSeed = vMeta.x.mul( 9.7 ).add( shared.extras.w );
 		const frostPits = voronoi2( sp.xz.mul( 14.0 ).add( vec2( sp.y.mul( 5.0 ), fSeed ) ), float( 0.85 ) );
 		const microPit = smoothstep( 0.06, 0.24, frostPits.x );
-		// Curved conchoidal fracture ripples on quartz and basalt-glass.
 		const rippleDist = sp.sub( vec3( 0.45, 0.65, 0.35 ) ).length();
 		const conchRipple = sin( rippleDist.mul( 42.0 ) ).mul( smoothstep( 0.25, 0.95, rippleDist ).oneMinus() );
-		// Feldspar cleavage steps and polysynthetic twin bands.
 		const twinBands = sin( sp.x.mul( 34.0 ).add( sp.z.mul( 11.0 ) ) ).mul( 0.5 ).add( 0.5 );
 		const cleaveStep = crystalSteps( sp.x.mul( 2.4 ).add( sp.z.mul( 0.6 ) ).add( sp.y.mul( 1.8 ) ), float( 6.0 ), shared.habit.y );
-		// Intersecting metallic crystalline hatch bands on iron grains.
 		const ironHatch = sin( sp.x.mul( 28.0 ).add( sp.z.mul( 24.0 ) ) ).mul( sin( sp.x.mul( 22.0 ).sub( sp.z.mul( 31.0 ) ) ) ).mul( 0.5 ).add( 0.5 );
-		// Gas vesicles on basalt-glass.
 		const vesicles = smoothstep( 0.1, 0.24, voronoi2( sp.xz.mul( 8.5 ).add( vec2( fSeed, 0 ) ), float( 0.82 ) ).x ).oneMinus();
-		// Six-fold snowflake internal ice terraces & filigree branches.
 		const snowRings = sin( vMeta.z.mul( 26.0 ) ).mul( 0.5 ).add( 0.5 );
 		const snowArms = smoothstep( 0.0, 0.28, vMeta.w ).oneMinus();
 		const snowFiligree = snowArms.max( snowRings.mul( 0.55 ) );
 
-		// Perturb surface normal with fine pits, conchoidal ripples, cleavage ledges and snow ridges.
 		const detailX = mx_noise_float( sp.mul( 24.0 ).add( vec3( fSeed, 0, 0 ) ) ).mul( 0.26 )
 			.add( conchRipple.mul( 0.22 ).mul( isFeldspar.oneMinus() ) )
 			.add( cleaveStep.y.mul( 0.45 ).mul( shared.habit.y ) );
@@ -1204,7 +1403,6 @@ function createGrainLayer() {
 		const nWorld = safeNorm( vNorm.add( vec3( detailX, 0, detailZ ).mul( isWater.mul( 0.85 ).oneMinus() ) ) );
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
 
-		// Surface albedo by material.
 		const frosted = mix( shared.accentColor.mul( 1.04 ), shared.trueColor.mul( vCol ), microPit.mul( 0.72 ).add( 0.22 ) );
 		let albedo = frosted.mul( conchRipple.mul( 0.07 ).add( 1.0 ) );
 		albedo = mix( albedo, mix( shared.trueColor.mul( 0.82 ), shared.accentColor, twinBands.mul( 0.42 ).add( cleaveStep.y.mul( 0.32 ) ) ), isFeldspar );
@@ -1213,17 +1411,15 @@ function createGrainLayer() {
 		albedo = mix( albedo, mix( shared.trueColor.mul( vec3( 0.78, 0.92, 1.0 ) ), vec3( 0.98, 1.0, 1.0 ), snowFiligree.mul( 0.72 ) ), isIce );
 		albedo = mix( albedo, shared.accentColor.mul( 0.92 ), isWater );
 
-		// Faint lava glow inside micro-cracks on hot volcanic basalt-glass grains.
 		const emberCrack = smoothstep( 0.0, 0.06, frostPits.y ).oneMinus().mul( isGlass ).mul( shared.extras.y );
 		const hotGlow = vec3( 2.6, 0.45, 0.05 ).mul( emberCrack );
 
 		const lit = sunShade( albedo, shared.accentColor, nWorld, viewDir, shared.sun, shared.sunColor, shared.habit.z, shared.extras.x, shared.habit.w )
 			.add( hotGlow );
-		const blurTarget = sunShade( shared.trueColor, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.25 ), shared.extras.x, shared.habit.w );
+		const blurTarget = sunShade( shared.trueColor, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.22 ), shared.extras.x, shared.habit.w );
 		const semDetail = max( cleaveStep.y.mul( shared.habit.y ), max( microPit.oneMinus().mul( 0.72 ), snowFiligree.mul( isIce ) ) ).clamp( 0, 1 );
 
-		// Water droplet meniscus is translucent in the centre so plankton glints shine through,
-		// drawn after detailMesh so its glassy Fresnel dome blends smoothly over the plankton.
+		// Water droplet meniscus is translucent in the centre so plankton glints shine through.
 		const ndv = abs( nWorld.dot( viewDir ) ).clamp( 0, 1 );
 		const dropletAlpha = safePow( ndv.oneMinus(), 1.6 ).mul( 0.68 ).add( 0.14 );
 		const matAlpha = mix( float( 1.0 ), dropletAlpha, isWater );
@@ -1240,7 +1436,7 @@ function createGrainLayer() {
 	heroMesh.raycast = () => {};
 	group.add( heroMesh );
 
-	// --- 2C. Companion grains, stomata guard cells, frost crystals, glinting water plankton ---
+	// --- 2C. Companion sand grains, tiny waxy leaf dew/trichomes, ice stars, glinting water plankton ---
 	const DETAIL_COUNT = 96;
 	const detailBuf = instancedFrom( new THREE.IcosahedronGeometry( 1, 1 ), DETAIL_COUNT );
 	const detailMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: true, depthWrite: true, side: THREE.DoubleSide } );
@@ -1255,7 +1451,6 @@ function createGrainLayer() {
 		const isIce = shared.mode.z;
 		const tile = iShape.w.max( 0.5 );
 
-		// Plankton drift slowly through the water droplet; mineral neighbours stay put.
 		const drift = vec2(
 			sin( shared.time.mul( 0.45 ).add( iShape.z.mul( 6.28 ) ) ).mul( 0.12 ),
 			cos( shared.time.mul( 0.38 ).add( iShape.z.mul( 4.13 ) ) ).mul( 0.12 )
@@ -1263,47 +1458,44 @@ function createGrainLayer() {
 		const relXZ = wrapCentered( iPos.xz.add( drift ).sub( shared.pan ), tile );
 		const edgeR = max( abs( relXZ.x ), abs( relXZ.y ) ).div( tile.mul( 0.5 ) );
 		const tileFade = smoothstep( 0.76, 0.98, edgeR ).oneMinus();
+		const bedY = grainBedRelief( relXZ.add( shared.pan ) );
 
 		const p0 = positionGeometry;
 		const ang = p0.z.atan( p0.x.add( 0.000001 ) );
 		const iceStar = cos( ang.mul( 6.0 ) ).mul( 0.28 ).add( 0.85 );
 		let shaped = vec3( p0.x, p0.y.mul( iShape.y ), p0.z );
 		shaped = mix( shaped, vec3( p0.x.mul( iceStar ), p0.y.mul( 0.22 ), p0.z.mul( iceStar ) ), isIce );
-		// Leaf stomata guard-cell lips / surface trichomes.
-		shaped = mix( shaped, vec3( p0.x.mul( 1.55 ), p0.y.mul( 0.35 ), p0.z.mul( 0.72 ) ), isLeaf );
+		// Tiny glistening dew micro-beads sitting flush on the waxy leaf cuticle (never mismatched floating stomata).
+		shaped = mix( shaped, vec3( p0.x, max( p0.y, - 0.1 ).mul( 0.65 ), p0.z ), isLeaf );
 		// Plankton elongated copepod/diatom motes spinning gently in water.
 		shaped = mix( shaped, vec3( p0.x.mul( 1.8 ), p0.y.mul( 0.55 ), p0.z.mul( 0.75 ) ), isWater );
 
 		const spin = iShape.x.add( shared.time.mul( 0.65 ).mul( isWater ) );
 		const rotated = rotateYXZ( shaped, spin, iShape.z.mul( 0.4 ).mul( isLeaf.oneMinus() ), float( 0 ) );
 		const sc = iPos.w.mul( tileFade );
-		const bobY = sin( shared.time.mul( 0.9 ).add( iShape.z.mul( 12.0 ) ) ).mul( 0.04 ).mul( isWater );
-		const yOut = rotated.y.mul( sc ).add( iPos.y ).add( bobY ).mul( shared.flatten.oneMinus() );
+		const bobY = sin( shared.time.mul( 0.9 ).add( iShape.z.mul( 12.0 ) ) ).mul( 0.03 ).mul( isWater );
+		const baseY = mix( iPos.y, bedY, isLeaf );
+		const sink = shared.flatten.mul( 0.008 );
+		const yOut = rotated.y.mul( sc ).add( baseY ).add( bobY ).mul( shared.flatten.oneMinus() ).sub( sink );
 		detailMat.positionNode = vec3( relXZ.x.add( rotated.x.mul( sc ) ), yOut, relXZ.y.add( rotated.z.mul( sc ) ) );
 
 		const nLocal = safeNorm( rotateYXZ( normalGeometry, spin, iShape.z.mul( 0.4 ).mul( isLeaf.oneMinus() ), float( 0 ) ) );
 		const vNorm = varying( safeNorm( modelWorldMatrix.mul( vec4( nLocal, 0 ) ).xyz ) );
 		const vCol = varying( iCol.rgb );
-		const vLocal = varying( p0 );
 		const vPhase = varying( iShape.z );
 
 		const nWorld = safeNorm( vNorm );
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
-		// Carve the central stomatal slit between paired guard-cell lips on leaf.
-		const stomaSlit = smoothstep( 0.08, 0.32, abs( vLocal.z ) ).oneMinus()
-			.mul( smoothstep( 0.35, 0.78, abs( vLocal.x ) ).oneMinus() )
-			.mul( isLeaf );
-		const baseCol = mix( vCol, shared.trueColor.mul( 0.14 ), stomaSlit.mul( 0.9 ) );
-		// Plankton glint brightly as their translucent shells turn toward the sun.
-		const glint = safePow( max( nWorld.dot( safeNorm( shared.sun.add( viewDir ) ) ), 0.0 ), 18.0 )
+		const glint = safePow( max( nWorld.dot( safeNorm( shared.sun.add( viewDir ) ) ), 0.0 ), 22.0 )
 			.mul( sin( shared.time.mul( 2.8 ).add( vPhase.mul( 31.0 ) ) ).mul( 0.45 ).add( 0.65 ) )
-			.mul( isWater ).mul( 1.8 );
-		const lit = sunShade( baseCol, shared.accentColor, nWorld, viewDir, shared.sun, shared.sunColor, shared.habit.z, shared.extras.x, shared.habit.w )
+			.mul( max( isWater.mul( 1.8 ), isLeaf.mul( 0.95 ) ) );
+		const spec = mix( shared.habit.z, float( 0.92 ), isLeaf );
+		const lit = sunShade( vCol, shared.accentColor, nWorld, viewDir, shared.sun, shared.sunColor, spec, shared.extras.x, shared.habit.w )
 			.add( vec3( 0.85, 0.98, 1.0 ).mul( glint ) );
-		const blurTarget = sunShade( shared.trueColor, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.25 ), shared.extras.x, shared.habit.w );
+		const blurTarget = sunShade( shared.trueColor, shared.accentColor, vec3( 0, 1, 0 ), viewDir, shared.sun, shared.sunColor, float( 0.22 ), shared.extras.x, shared.habit.w );
 
-		detailMat.colorNode = applyRegime( lit, blurTarget, nWorld, viewDir, float( 0.6 ), shared.trueColor, shared );
-		detailMat.opacityNode = shared.weight.mul( mix( float( 1.0 ), float( 0.86 ), isWater ) );
+		detailMat.colorNode = applyRegime( lit, blurTarget, nWorld, viewDir, float( 0.55 ), shared.trueColor, shared );
+		detailMat.opacityNode = shared.weight.mul( mix( mix( float( 1.0 ), float( 0.58 ), isLeaf ), float( 0.86 ), isWater ) );
 
 	}
 
@@ -1327,25 +1519,25 @@ function createGrainLayer() {
 		const rand = seeded( profile.seed ^ 0x6c078965 );
 		const hPos = heroBuf.pos, hShape = heroBuf.shape, hCol = heroBuf.col;
 
-		// Instance 0 sits dead-centre at (0, 0) so zooming straight in lands on its face;
-		// instances 1..8 form a surrounding ring inside the 8 mm tile.
+		// Instance 0 sits dead-centre at (0, 0) with camera-safe low profile (top y <= 0.12)
+		// so zooming from s = -2 to s = -4 lands smoothly on its face without lens clipping.
 		for ( let i = 0; i < HERO_COUNT; i ++ ) {
 
 			let x = 0, z = 0;
-			let radius = profile.isIce ? 0.86 : profile.isWater ? 0.92 : 0.72;
+			let radius = profile.isIce ? 0.56 : profile.isWater ? 0.58 : 0.45;
 			if ( i > 0 ) {
 
 				const angle = ( ( i - 1 ) / ( HERO_COUNT - 1 ) ) * TAU + ( rand() - 0.5 ) * 0.35;
-				const dist = 2.05 + rand() * 0.95;
+				const dist = 1.65 + rand() * 1.15;
 				x = Math.cos( angle ) * dist;
 				z = Math.sin( angle ) * dist;
-				radius *= 0.62 + rand() * 0.42;
+				radius *= 0.65 + rand() * 0.48;
 
 			}
 
-			const aspectY = profile.isIce ? 0.55 : profile.isWater ? 0.62 : profile.isGraphite ? 0.45 : 0.52 + rand() * 0.16;
+			const aspectY = profile.isIce ? 0.48 : profile.isWater ? 0.52 : profile.isGraphite ? 0.38 : 0.36 + rand() * 0.1;
 			hPos[ i * 4 ] = x;
-			hPos[ i * 4 + 1 ] = profile.isWater ? - 0.06 : - 0.12 * radius;
+			hPos[ i * 4 + 1 ] = profile.isWater ? - 0.02 : - 0.07 * radius;
 			hPos[ i * 4 + 2 ] = z;
 			hPos[ i * 4 + 3 ] = radius;
 
@@ -1367,44 +1559,44 @@ function createGrainLayer() {
 		heroBuf.colAttr.needsUpdate = true;
 		heroBuf.geometry.instanceCount = HERO_COUNT;
 
-		// Populate 96 companion details: neighbouring sand grains, ice stars, leaf stomata/trichomes, or water plankton.
+		// Populate 96 companion details: neighbouring sand grains, ice stars, tiny leaf dew beads, or water plankton.
 		const dPos = detailBuf.pos, dShape = detailBuf.shape, dCol = detailBuf.col;
 		for ( let i = 0; i < DETAIL_COUNT; i ++ ) {
 
 			const fineTier = i >= 56;
-			const tile = fineTier ? 2.0 : 8.0;
+			const tile = fineTier ? 2.4 : 8.0;
 			let x = ( rand() - 0.5 ) * tile;
 			let z = ( rand() - 0.5 ) * tile;
 
-			// Keep coarse mineral neighbours off the dead-centre hero grain so its face stays unobstructed.
-			if ( ! profile.isLeaf && ! profile.isWater && ! fineTier && Math.hypot( x, z ) < 1.15 ) {
+			if ( ! profile.isLeaf && ! profile.isWater && ! fineTier && Math.hypot( x, z ) < 0.85 ) {
 
 				const a = rand() * TAU;
-				x = Math.cos( a ) * ( 1.25 + rand() * 2.2 );
-				z = Math.sin( a ) * ( 1.25 + rand() * 2.2 );
+				x = Math.cos( a ) * ( 0.95 + rand() * 2.2 );
+				z = Math.sin( a ) * ( 0.95 + rand() * 2.2 );
 
 			}
 
-			let size = fineTier ? 0.02 + rand() * 0.045 : 0.12 + rand() * 0.28;
-			let y = - 0.18 + rand() * 0.08;
-			let aspectY = 0.45 + rand() * 0.35;
+			let size = fineTier ? 0.016 + rand() * 0.036 : 0.1 + rand() * 0.22;
+			let y = - 0.12 + rand() * 0.06;
+			let aspectY = 0.42 + rand() * 0.3;
 
 			if ( profile.isWater ) {
 
-				size = fineTier ? 0.014 + rand() * 0.028 : 0.032 + rand() * 0.07;
-				y = - 0.16 + rand() * 0.3;
-				aspectY = 0.5 + rand() * 0.4;
+				size = fineTier ? 0.012 + rand() * 0.022 : 0.028 + rand() * 0.058;
+				y = - 0.08 + rand() * 0.14;
+				aspectY = 0.48 + rand() * 0.36;
 
 			} else if ( profile.isLeaf ) {
 
-				size = fineTier ? 0.016 + rand() * 0.024 : 0.035 + rand() * 0.045;
-				y = 0.008;
-				aspectY = 0.25 + rand() * 0.2;
+				// Subtle tiny translucent dew micro-beads sitting flush on the epidermis.
+				size = fineTier ? 0.005 + rand() * 0.009 : 0.012 + rand() * 0.018;
+				y = 0.0;
+				aspectY = 0.55;
 
 			} else if ( profile.isIce ) {
 
-				size = fineTier ? 0.03 + rand() * 0.06 : 0.12 + rand() * 0.24;
-				y = - 0.14 + rand() * 0.08;
+				size = fineTier ? 0.024 + rand() * 0.048 : 0.1 + rand() * 0.2;
+				y = - 0.1 + rand() * 0.06;
 
 			}
 
@@ -1420,9 +1612,12 @@ function createGrainLayer() {
 
 			if ( profile.isWater ) {
 
-				// Plankton range from pale translucent silica-teal to golden-green phytoplankton.
 				cTmp.setRGB( 0.55 + rand() * 0.42, 0.82 + rand() * 0.16, 0.72 + rand() * 0.26 );
 				if ( rand() < 0.38 ) cTmp.lerp( scratchA.setRGB( 0.76, 0.88, 0.42 ), 0.65 );
+
+			} else if ( profile.isLeaf ) {
+
+				cTmp.copy( profile.accentColor ).lerp( scratchA.setRGB( 0.9, 0.98, 0.88 ), 0.52 );
 
 			} else {
 
@@ -1462,7 +1657,7 @@ function createGrainLayer() {
 		setSite,
 		update( frame ) {
 
-			applyFrameUniforms( shared, frame, bounds.top, bounds.bottom );
+			applyFrameUniforms( shared, frame, bounds.top, bounds.bottom, 0.35 );
 
 		},
 		pick() {
@@ -1487,7 +1682,7 @@ function createGrainLayer() {
 
 // =============================================================================
 // Layer 3: microscope (100 um -> 500 nm, unitLog = -5.0, 1 unit = 10 um)
-// Transmitted-light microscope, draining red -> green -> blue toward 380 nm.
+// Brightfield transmitted-light microscope, then red -> green -> blue drain.
 // =============================================================================
 
 function createMicroscopeLayer() {
@@ -1497,19 +1692,25 @@ function createMicroscopeLayer() {
 	const shared = createSharedUniforms();
 	const bounds = { ...DEFAULT_STEPS.microscope };
 
-	// Brightfield transmitted-light shading: light shines from behind the specimen,
-	// darkening along grazing refractive boundaries (Becke line) and dense thickness.
-	const transmittedShade = ( tint, thickness, nWorld, viewDir, edgeStrength ) => {
+	// True Beer-Lambert brightfield transmission in linear RGB:
+	// T(d) = lamp * pow( transmittance, opticalDepth ). Using pow preserves full hue
+	// saturation in linear colour space (whereas exp(-(1 - tint)) washes dark colours to grey).
+	const transmittedShade = ( tint, opticalDepth, nWorld, viewDir, edgeStrength ) => {
 
 		const ndv = abs( nWorld.dot( viewDir ) ).clamp( 0, 1 );
-		const refractEdge = safePow( ndv.oneMinus(), 1.45 );
-		const lamp = vec3( 0.96, 0.98, 0.97 );
-		// Beer-Lambert transmission through the thin section.
-		const absorb = vec3( 1.0 ).sub( tint.clamp( 0.04, 0.98 ) ).mul( thickness.mul( 1.75 ).add( 0.12 ) );
-		const transmitted = lamp.mul( exp( absorb.negate() ) );
-		// Dark refractive Becke outline with a delicate bright inner phase halo.
-		const halo = smoothstep( 0.18, 0.42, ndv ).mul( smoothstep( 0.42, 0.72, ndv ).oneMinus() ).mul( 0.16 ).mul( edgeStrength );
-		return transmitted.mul( refractEdge.mul( edgeStrength ).mul( 0.68 ).oneMinus() ).add( vec3( halo ) );
+		const refractEdge = safePow( ndv.oneMinus(), 1.85 );
+		const lamp = vec3( 0.94, 0.97, 0.95 );
+		const safeTint = vec3(
+			tint.x.clamp( 0.004, 0.98 ),
+			tint.y.clamp( 0.004, 0.98 ),
+			tint.z.clamp( 0.004, 0.98 )
+		);
+		const transmitted = lamp.mul( safePow3( safeTint, opticalDepth.max( 0.08 ) ) );
+		// Crisp refractive Becke outline darkens along grazing edges while preserving specimen hue.
+		const edgeDark = refractEdge.mul( edgeStrength ).mul( 0.56 ).oneMinus();
+		const phaseSheen = smoothstep( 0.22, 0.48, ndv ).mul( smoothstep( 0.48, 0.76, ndv ).oneMinus() )
+			.mul( 0.08 ).mul( edgeStrength );
+		return transmitted.mul( edgeDark ).add( safeTint.mul( phaseSheen ) );
 
 	};
 
@@ -1526,7 +1727,7 @@ function createMicroscopeLayer() {
 
 		const cField = crystalField( p.mul( 0.52 ), shared.habit.x, seedZ );
 		const steps = crystalSteps( cField, float( 7.0 ), shared.habit.y );
-		const yRelief = mix( steps.x.mul( 0.14 ), float( 0.0 ), max( isLeaf, isWater ) ).mul( shared.flatten.oneMinus() );
+		const yRelief = mix( steps.x.mul( 0.08 ), float( 0.0 ), max( isLeaf, isWater ) ).mul( shared.flatten.oneMinus() );
 		slideMat.positionNode = vec3( positionGeometry.x, yRelief, positionGeometry.z );
 
 		const vCoord = varying( p );
@@ -1535,13 +1736,11 @@ function createMicroscopeLayer() {
 		// --- Minerals: crystal growth terraces, screw-dislocation spiral & geometric etch pits ---
 		const cf = crystalField( fp.mul( 0.52 ), shared.habit.x, seedZ );
 		const spiralAngle = fp.y.atan( fp.x.add( 0.000001 ) ).div( TAU );
-		// One full turn shifts the terrace index by exactly 1 step so the spiral has no seam.
 		const spiralSteps = crystalSteps( cf.add( spiralAngle.div( 7.5 ) ), float( 7.5 ), shared.habit.y );
 		const growth = crystalSteps( cf, float( 7.5 ), shared.habit.y );
 		const growthEdge = mix( growth.y, spiralSteps.y, shared.habit.y );
 		const fineSteps = crystalSteps( crystalField( fp.mul( 3.4 ), shared.habit.x, seedZ.add( 3.2 ) ), float( 5.0 ), shared.habit.y );
 
-		// Geometric etch pits matching crystal symmetry (triangular/hexagonal/square).
 		const pitCellP = fp.mul( 1.25 );
 		const pitGrid = floor( pitCellP );
 		const pitLocal = fract( pitCellP ).sub( 0.5 );
@@ -1550,53 +1749,67 @@ function createMicroscopeLayer() {
 		const pitDepth = smoothstep( 0.06, 0.42, pitShape ).oneMinus().mul( pitHas );
 		const pitRings = crystalSteps( pitShape, float( 4.0 ), float( 0.85 ) ).y.mul( pitDepth );
 
-		// Basalt-glass flow schlieren and micro-vesicles under transmitted light.
 		const flow = fbm2( vec2( fp.x.mul( 0.65 ), fp.y.mul( 2.1 ).add( fbm2( fp.mul( 0.5 ), seedZ ).mul( 1.4 ) ) ), seedZ );
 		const schlieren = sin( flow.mul( 9.0 ) ).mul( 0.5 ).add( 0.5 );
 
 		const terraceEdge = max( growthEdge, max( fineSteps.y.mul( 0.65 ), pitRings.mul( 0.9 ) ) );
 		const mineralThick = mix(
-			growth.x.mul( 0.45 ).add( 0.34 ).sub( pitDepth.mul( 0.22 ) ),
-			schlieren.mul( 0.52 ).add( 0.45 ),
+			growth.x.mul( 0.55 ).add( 0.42 ).sub( pitDepth.mul( 0.2 ) ),
+			schlieren.mul( 0.55 ).add( 0.45 ),
 			isGlass
 		);
-		const mineralTint = mix( shared.trueColor, shared.accentColor, fineSteps.x.mul( 0.28 ).add( pitDepth.mul( 0.2 ) ) );
+		// Lift very dark minerals slightly so their thin-section brightfield crystal facets stay legible.
+		const minLift = max( shared.trueColor, vec3( 0.08, 0.075, 0.075 ) );
+		const mineralTint = mix( minLift, shared.accentColor, fineSteps.x.mul( 0.3 ).add( pitDepth.mul( 0.22 ) ) );
 
-		// --- Leaf: brick-staggered rectangular plant cells with walls and clear central vacuole ---
-		// Cell grid (4 x 2 local units = 40 x 20 um) aligned exactly with streaming chloroplasts in microBodies.
-		const pCell = fp.add( vec2( 2.0, 0.42 ) );
-		const row = floor( pCell.y.mul( 0.5 ) );
-		const brickShift = fract( row.mul( 0.5 ) ).mul( 4.0 );
+		// --- Leaf: brick-staggered plant cells (1.60 x 1.00 units = 16 x 10 um) ---
+		// Cell (0, 0) is centred at (0.0, -0.20) so it frames the full view at s = -5 (10 um)
+		// while showing a rich tissue mosaic of ~6 cells across at s = -4 (100 um).
+		const pCell = fp.add( vec2( 0.8, 0.7 ) );
+		const row = floor( pCell.y );
+		const brickShift = fract( row.mul( 0.5 ) ).mul( 1.6 );
 		const qx = pCell.x.add( brickShift );
-		const col = floor( qx.mul( 0.25 ) );
-		const centerX = col.add( 0.5 ).mul( 4.0 ).sub( brickShift );
-		const centerZ = row.add( 0.5 ).mul( 2.0 );
+		const col = floor( qx.div( 1.6 ) );
+		const centerX = col.add( 0.5 ).mul( 1.6 ).sub( brickShift );
+		const centerZ = row.add( 0.5 );
 
-		const waveX = sin( pCell.y.mul( 1.4 ) ).mul( 0.055 );
-		const waveZ = cos( pCell.x.mul( 1.1 ) ).mul( 0.04 );
+		const waveX = sin( pCell.y.mul( 3.2 ) ).mul( 0.016 );
+		const waveZ = cos( pCell.x.mul( 2.6 ) ).mul( 0.012 );
 		const dx = pCell.x.sub( centerX ).add( waveX );
 		const dz = pCell.y.sub( centerZ ).add( waveZ );
-		const rq = vec2( abs( dx ), abs( dz ) ).sub( vec2( 1.62, 0.64 ) );
-		const wallSdf = max( rq, vec2( 0, 0 ) ).length().add( min( max( rq.x, rq.y ), 0.0 ) ).sub( 0.24 );
+		const rq = vec2( abs( dx ), abs( dz ) ).sub( vec2( 0.58, 0.28 ) );
+		const wallSdf = max( rq, vec2( 0, 0 ) ).length().add( min( max( rq.x, rq.y ), 0.0 ) ).sub( 0.14 );
 
-		// Crisp cellulose cell wall + thin bright middle lamella + bright clear vacuole inside.
-		const cellWall = smoothstep( - 0.05, 0.06, wallSdf );
-		const lamella = smoothstep( 0.06, 0.13, wallSdf );
-		const vacuole = smoothstep( - 0.36, - 0.16, wallSdf ).oneMinus();
-		const tonoplast = smoothstep( 0.0, 0.05, abs( wallSdf.add( 0.24 ) ) ).oneMinus();
-		const cytoGranule = fbm2( fp.mul( 9.5 ).add( vec2( shared.time.mul( 0.2 ), 0 ) ), seedZ ).mul( 0.5 ).add( 0.5 );
+		// Crisp multi-layer cellulose cell wall, thin bright middle lamella, pale-green streaming
+		// cytoplasm band and luminous clear pale-green central vacuole.
+		const cellWall = smoothstep( - 0.022, 0.018, wallSdf );
+		const innerBecke = smoothstep( 0.0, 0.022, abs( wallSdf.add( 0.008 ) ) ).oneMinus();
+		const lamella = smoothstep( 0.045, 0.08, wallSdf );
+		const vacuole = smoothstep( - 0.2, - 0.11, wallSdf ).oneMinus();
+		const tonoplast = smoothstep( 0.0, 0.02, abs( wallSdf.add( 0.155 ) ) ).oneMinus();
+		const cytoStream = fbm2( fp.mul( 14.0 ).add( vec2( shared.time.mul( 0.24 ), 0 ) ), seedZ ).mul( 0.5 ).add( 0.5 );
 
-		const wallCol = mix( shared.trueColor.mul( 0.48 ), shared.accentColor.mul( 0.92 ), lamella );
-		const cytoCol = mix( shared.trueColor.mul( 0.72 ), shared.accentColor.mul( 0.95 ), cytoGranule.mul( 0.45 ).add( 0.35 ) );
-		const vacCol = mix( vec3( 0.88, 0.96, 0.87 ), shared.accentColor.mul( 0.35 ).add( vec3( 0.68 ) ), 0.45 );
+		// Keep brightfield plant tissue vividly coloured (derived from site foliage colour so alien
+		// plants keep their hue too) with a luminous pale-tinted central vacuole instead of grey.
+		const greenWallBase = mix( shared.trueColor.mul( 1.25 ), shared.accentColor.mul( 0.44 ), 0.32 );
+		const foliageBright = shared.accentColor.mul( 0.65 ).add( shared.trueColor.mul( 1.2 ) );
+		const wallCol = mix( greenWallBase, shared.accentColor.mul( 0.92 ).add( vec3( 0.14 ) ), lamella );
+		const cytoCol = mix(
+			foliageBright.mul( 0.85 ).add( vec3( 0.12 ) ),
+			foliageBright.mul( 0.9 ).add( vec3( 0.24 ) ),
+			cytoStream.mul( 0.55 ).add( 0.25 )
+		);
+		const vacCol = mix( vec3( 0.72, 0.78, 0.72 ), foliageBright.add( vec3( 0.35 ) ), 0.55 );
+
 		let leafSlide = mix( cytoCol, vacCol, vacuole );
-		leafSlide = mix( leafSlide, shared.trueColor.mul( 0.62 ), tonoplast.mul( 0.32 ) );
+		leafSlide = mix( leafSlide, greenWallBase.mul( 0.72 ), tonoplast.mul( 0.26 ) );
 		leafSlide = mix( leafSlide, wallCol, cellWall );
+		leafSlide = mix( leafSlide, greenWallBase.mul( 0.36 ), innerBecke.mul( 0.68 ) );
 
-		// --- Seawater: brightfield luminous water column with subtle out-of-focus diffraction motes ---
+		// --- Seawater: brightfield luminous pale-aqua water column with soft diffraction rings ---
 		const bokehField = voronoi2( fp.mul( 0.42 ).add( vec2( shared.time.mul( 0.04 ), shared.time.mul( - 0.03 ) ) ), float( 0.88 ) );
-		const bokehRing = smoothstep( 0.15, 0.22, bokehField.x ).oneMinus().mul( smoothstep( 0.05, 0.14, bokehField.x ) ).mul( 0.12 );
-		const waterSlide = mix( vec3( 0.82, 0.94, 0.96 ), shared.accentColor.mul( 0.55 ).add( vec3( 0.48 ) ), 0.45 )
+		const bokehRing = smoothstep( 0.15, 0.22, bokehField.x ).oneMinus().mul( smoothstep( 0.05, 0.14, bokehField.x ) ).mul( 0.1 );
+		const waterSlide = mix( vec3( 0.72, 0.9, 0.94 ), shared.accentColor.mul( 0.48 ).add( vec3( 0.46, 0.58, 0.6 ) ), 0.42 )
 			.sub( vec3( bokehRing ) );
 
 		// Normal perturbation for refractive Becke edges and SEM transition.
@@ -1614,19 +1827,18 @@ function createMicroscopeLayer() {
 
 		const mineralLit = transmittedShade( mineralTint, mineralThick, nWorld, viewDir, float( 0.85 ) )
 			.mul( terraceEdge.mul( 0.42 ).oneMinus() )
-			.add( shared.accentColor.mul( terraceEdge ).mul( 0.16 ) );
-		const leafLit = leafSlide.mul( cellWall.mul( 0.22 ).oneMinus() );
+			.add( shared.accentColor.mul( terraceEdge ).mul( 0.14 ) );
 
 		// Soft microscope brightfield condenser vignette.
-		const fieldVig = smoothstep( 0.25, 0.82, screenUV.sub( 0.5 ).length() ).mul( 0.18 ).oneMinus();
-		const lit = mix( mix( mineralLit, leafLit, isLeaf ), waterSlide, isWater ).mul( fieldVig );
+		const fieldVig = smoothstep( 0.28, 0.84, screenUV.sub( 0.5 ).length() ).mul( 0.16 ).oneMinus();
+		const lit = mix( mix( mineralLit, leafSlide, isLeaf ), waterSlide, isWater ).mul( fieldVig );
 		const semDetail = mix(
-			mix( terraceEdge.mul( 0.92 ).add( pitDepth.mul( 0.25 ) ), cellWall.mul( 0.9 ).add( tonoplast.mul( 0.35 ) ), isLeaf ),
-			bokehRing.mul( 3.0 ),
+			mix( terraceEdge.mul( 0.9 ).add( pitDepth.mul( 0.22 ) ), cellWall.mul( 0.85 ).add( tonoplast.mul( 0.3 ) ), isLeaf ),
+			bokehRing.mul( 2.4 ),
 			isWater
 		).clamp( 0, 1 );
 
-		slideMat.colorNode = applyRegime( lit, lit, nWorld, viewDir, semDetail, shared.trueColor, shared );
+		slideMat.colorNode = applyRegime( lit, lit, nWorld, viewDir, semDetail, shared.trueColor, shared, true );
 		slideMat.opacityNode = shared.weight;
 
 	}
@@ -1638,29 +1850,32 @@ function createMicroscopeLayer() {
 	slideMesh.raycast = () => {};
 	group.add( slideMesh );
 
-	// --- 3B. Streaming chloroplasts (leaf), ornate glassy diatoms (seawater), crystal growth islands (minerals) ---
-	const BODY_COUNT = 240;
+	// --- 3B. Streaming chloroplasts & cell nuclei (leaf), ornate diatoms (seawater), crystal islands ---
+	const BODY_COUNT = 1024;
 	const bodyBuf = instancedFrom( new THREE.IcosahedronGeometry( 1, 2 ), BODY_COUNT );
 	const bodyMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: true, depthWrite: true, side: THREE.DoubleSide } );
 	{
 
 		const iPos = attribute( 'iPos', 'vec4' ); // cx, y, cz, scale
 		const iShape = attribute( 'iShape', 'vec4' ); // yaw, aspectY, phase, tile
-		const iCol = attribute( 'iCol', 'vec4' ); // r, g, b, subtype (0 centric/normal, 1 pennate/hero)
+		const iCol = attribute( 'iCol', 'vec4' ); // r, g, b, subtype (leaf: 0 chloro, 1 nucleus; water: 0 centric, 1 pennate)
 
 		const isLeaf = shared.mode.x;
 		const isWater = shared.mode.y;
 		const tile = iShape.w.max( 1.0 );
 
-		// Chloroplasts stream smoothly around their owning cell's rounded-rectangle perimeter.
-		// Hero chloroplast (subtype > 0.75) hovers gently near (0, 0) to hand off into nanoscale grana.
-		const isHeroChloro = smoothstep( 0.7, 0.8, iCol.w );
-		const streamAngle = iShape.z.mul( TAU ).add( shared.time.mul( mix( float( 0.24 ), float( 0.04 ), isHeroChloro ) ) );
+		// Chloroplasts stream smoothly around the inner cell perimeter around the clear vacuole;
+		// the cell nucleus rests quietly near one side of the cell with a gentle breathing drift.
+		const isNucleus = smoothstep( 0.5, 0.8, iCol.w );
+		const streamAngle = iShape.z.mul( TAU ).add( shared.time.mul( 0.22 ) );
 		const cA = cos( streamAngle ), sA = sin( streamAngle );
-		const orbX = sign( cA ).mul( safePow( abs( cA ), 0.56 ) ).mul( 1.42 );
-		const orbZ = sign( sA ).mul( safePow( abs( sA ), 0.56 ) ).mul( 0.56 );
-		const heroWobble = vec2( sin( shared.time.mul( 0.35 ) ).mul( 0.06 ), cos( shared.time.mul( 0.28 ) ).mul( 0.04 ) );
-		const chloroOff = mix( vec2( orbX, orbZ ), heroWobble, isHeroChloro );
+		const orbX = sign( cA ).mul( safePow( abs( cA ), 0.56 ) ).mul( 0.54 );
+		const orbZ = sign( sA ).mul( safePow( abs( sA ), 0.56 ) ).mul( 0.28 );
+		const nucWobble = vec2(
+			sin( shared.time.mul( 0.32 ).add( iShape.z.mul( TAU ) ) ).mul( 0.01 ),
+			cos( shared.time.mul( 0.27 ).add( iShape.z.mul( TAU ) ) ).mul( 0.008 )
+		);
+		const leafOff = mix( vec2( orbX, orbZ ), nucWobble, isNucleus );
 
 		// Diatoms drift lazily across the brightfield water column.
 		const waterDrift = vec2(
@@ -1668,41 +1883,46 @@ function createMicroscopeLayer() {
 			cos( shared.time.mul( 0.18 ).add( iShape.z.mul( 9.42 ) ) ).mul( 0.35 )
 		);
 
-		const worldXZ = iPos.xz.add( chloroOff.mul( isLeaf ) ).add( waterDrift.mul( isWater ) );
+		const worldXZ = iPos.xz.add( leafOff.mul( isLeaf ) ).add( waterDrift.mul( isWater ) );
 		const relXZ = wrapCentered( worldXZ.sub( shared.pan ), tile );
 		const edgeR = max( abs( relXZ.x ), abs( relXZ.y ) ).div( tile.mul( 0.5 ) );
-		const tileFade = smoothstep( 0.8, 0.98, edgeR ).oneMinus();
+		const tileFade = smoothstep( 0.84, 0.99, edgeR ).oneMinus();
 
 		const p0 = positionGeometry;
 		const ang = p0.z.atan( p0.x.add( 0.000001 ) );
-		const r2 = sqrt( p0.x.mul( p0.x ).add( p0.z.mul( p0.z ) ) );
+		const r2 = safeSqrt( p0.x.mul( p0.x ).add( p0.z.mul( p0.z ) ) );
 
-		// Chloroplast: plump biconvex lenticular disc.
-		const chloroPos = vec3( p0.x.mul( 1.28 ), p0.y.mul( 0.42 ), p0.z.mul( 0.86 ) );
+		// Leaf organelles: plump lenticular chloroplast discs and slightly rounder translucent nuclei.
+		const chloroPos = vec3( p0.x.mul( 1.26 ), p0.y.mul( 0.24 ), p0.z.mul( 0.82 ) );
+		const nucleusPos = vec3( p0.x.mul( 1.08 ), p0.y.mul( 0.22 ), p0.z.mul( 0.94 ) );
+		const leafBodyPos = mix( chloroPos, nucleusPos, isNucleus );
+
 		// Centric diatom: circular pillbox frustule; pennate diatom: boat-shaped pointed lancet.
 		const isPennate = smoothstep( 0.4, 0.6, iCol.w );
-		const centricPos = vec3( p0.x, p0.y.mul( 0.24 ), p0.z );
+		const centricPos = vec3( p0.x, p0.y.mul( 0.2 ), p0.z );
 		const pinch = float( 1.0 ).sub( p0.x.mul( p0.x ).mul( 0.78 ) ).max( 0.08 );
-		const pennatePos = vec3( p0.x.mul( 2.15 ), p0.y.mul( 0.22 ), p0.z.mul( 0.56 ).mul( pinch ) );
+		const pennatePos = vec3( p0.x.mul( 2.15 ), p0.y.mul( 0.18 ), p0.z.mul( 0.56 ).mul( pinch ) );
 		const diatomPos = mix( centricPos, pennatePos, isPennate );
+
 		// Mineral crystal growth platelet following crystal symmetry.
 		const hexShape = float( 0.866 ).div( cos( abs( fract( ang.div( TAU / 6.0 ).add( 0.5 ) ).sub( 0.5 ) ).mul( TAU / 6.0 ) ).max( 0.45 ) ).clamp( 0.78, 1.12 );
-		const boxShape = vec3( sign( p0.x ).mul( safePow( abs( p0.x ), 0.42 ) ), p0.y.mul( 0.22 ), sign( p0.z ).mul( safePow( abs( p0.z ), 0.42 ) ) );
+		const boxShape = vec3( sign( p0.x ).mul( safePow( abs( p0.x ), 0.42 ) ), p0.y.mul( 0.18 ), sign( p0.z ).mul( safePow( abs( p0.z ), 0.42 ) ) );
 		const isHex = smoothstep( 4.5, 5.5, shared.habit.x );
-		const mineralPos = mix( boxShape, vec3( p0.x.mul( hexShape ), p0.y.mul( 0.2 ), p0.z.mul( hexShape ) ), isHex );
+		const mineralPos = mix( boxShape, vec3( p0.x.mul( hexShape ), p0.y.mul( 0.16 ), p0.z.mul( hexShape ) ), isHex );
 
-		let shaped = mix( mineralPos, chloroPos, isLeaf );
+		let shaped = mix( mineralPos, leafBodyPos, isLeaf );
 		shaped = mix( shaped, diatomPos, isWater );
 		shaped = vec3( shaped.x, shaped.y.mul( iShape.y ), shaped.z );
 
 		// Orient chloroplasts tangent to their cell-wall streaming track; gently spin diatoms.
-		const chloroYaw = mix( cA.negate().mul( 0.56 ).atan( sA.negate().mul( 1.42 ).add( 0.000001 ) ), float( 0.35 ), isHeroChloro );
+		const chloroYaw = mix( cA.negate().mul( 0.28 ).atan( sA.negate().mul( 0.54 ).add( 0.000001 ) ), iShape.x, isNucleus );
 		const yaw = mix( iShape.x.add( shared.time.mul( 0.14 ).mul( isWater ) ), chloroYaw, isLeaf );
-		const tilt = mix( float( 0.08 ), float( 0.22 ), isWater ).mul( sin( iShape.z.mul( 19.0 ) ) );
+		const tilt = mix( float( 0.05 ), float( 0.16 ), isWater ).mul( sin( iShape.z.mul( 19.0 ) ) );
 
 		const rotated = rotateYXZ( shaped, yaw, tilt, float( 0 ) );
 		const sc = iPos.w.mul( tileFade );
-		const yOut = rotated.y.mul( sc ).add( iPos.y ).mul( shared.flatten.oneMinus() );
+		const sink = shared.flatten.mul( 0.004 );
+		const yOut = rotated.y.mul( sc ).add( iPos.y ).mul( shared.flatten.oneMinus() ).sub( sink );
 		bodyMat.positionNode = vec3( relXZ.x.add( rotated.x.mul( sc ) ), yOut, relXZ.y.add( rotated.z.mul( sc ) ) );
 
 		const nLocal = safeNorm( rotateYXZ( normalGeometry.div( vec3( 1, iShape.y.max( 0.18 ), 1 ) ), yaw, tilt, float( 0 ) ) );
@@ -1715,10 +1935,21 @@ function createMicroscopeLayer() {
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
 		const sp = vSurf;
 
-		// Chloroplast internal grana spots (bridge visually into nanoscale stacked thylakoids).
-		const granaDots = smoothstep( 0.06, 0.28, voronoi2( sp.xz.mul( 4.6 ).add( vec2( vMeta.y.mul( 7.0 ), 0 ) ), float( 0.72 ) ).x ).oneMinus();
-		const chloroTint = mix( vCol.mul( 1.15 ), vCol.mul( 0.62 ), granaDots.mul( 0.55 ) );
-		const chloroLit = transmittedShade( chloroTint, float( 0.78 ).add( granaDots.mul( 0.35 ) ), nWorld, viewDir, float( 0.85 ) );
+		// Saturated chlorophyll chloroplast discs with darker internal grana stacks, plus
+		// translucent plant cell nuclei showing a crisp nuclear envelope and round nucleolus.
+		const isNucFrag = smoothstep( 0.5, 0.8, vMeta.x );
+		const granaDots = smoothstep( 0.06, 0.28, voronoi2( sp.xz.mul( 4.4 ).add( vec2( vMeta.y.mul( 7.0 ), 0 ) ), float( 0.72 ) ).x ).oneMinus();
+		const chloroDepth = float( 0.68 ).add( granaDots.mul( 0.62 ) ).add( vMeta.z.mul( 0.22 ) );
+		const chloroLit = transmittedShade( vCol, chloroDepth, nWorld, viewDir, float( 0.92 ) );
+
+		const nucleolusDist = sp.xz.sub( vec2( 0.22, - 0.14 ) ).length();
+		const nucleolus = smoothstep( 0.22, 0.34, nucleolusDist ).oneMinus();
+		const chromatin = fbm2( sp.xz.mul( 5.5 ).add( vec2( vMeta.y.mul( 11.0 ), 0 ) ), shared.extras.w ).mul( 0.5 ).add( 0.5 );
+		const nucEnvelope = smoothstep( 0.76, 0.94, vMeta.z );
+		const nucDepth = float( 0.42 ).add( chromatin.mul( 0.28 ) ).add( nucleolus.mul( 0.85 ) ).add( nucEnvelope.mul( 0.45 ) );
+		const nucTint = mix( vCol, shared.trueColor.mul( 0.82 ), nucleolus.mul( 0.65 ) );
+		const nucleusLit = transmittedShade( nucTint, nucDepth, nWorld, viewDir, float( 0.9 ) );
+		const leafBodyLit = mix( chloroLit, nucleusLit, isNucFrag );
 
 		// Ornate glassy silica diatom frustule patterns (centric radial ribs + pennate striae & raphe).
 		const isPen = smoothstep( 0.4, 0.6, vMeta.x );
@@ -1733,26 +1964,25 @@ function createMicroscopeLayer() {
 		const pennateShell = max( raphe, max( pennateRim, striae.mul( 0.75 ) ) );
 
 		const silicaPattern = mix( centricShell, pennateShell, isPen );
-		const plastidCore = smoothstep( 0.22, 0.68, vMeta.z ).oneMinus().mul( 0.65 );
-		const diatomTint = mix( vec3( 0.86, 0.96, 0.98 ), vCol, plastidCore );
-		const diatomLit = transmittedShade( diatomTint, float( 0.36 ).add( silicaPattern.mul( 0.44 ) ), nWorld, viewDir, float( 1.0 ) )
-			.mul( silicaPattern.mul( 0.36 ).oneMinus() )
-			.add( vec3( 0.22, 0.3, 0.32 ).mul( silicaPattern ).mul( 0.35 ) );
+		const plastidCore = smoothstep( 0.22, 0.68, vMeta.z ).oneMinus().mul( 0.72 );
+		const diatomTint = mix( vec3( 0.82, 0.95, 0.97 ), vCol, plastidCore );
+		const diatomLit = transmittedShade( diatomTint, float( 0.55 ).add( silicaPattern.mul( 0.45 ) ), nWorld, viewDir, float( 1.0 ) )
+			.mul( silicaPattern.mul( 0.34 ).oneMinus() );
 
 		// Mineral crystal growth island.
 		const islandSteps = crystalSteps( vMeta.z.mul( 2.2 ), float( 4.0 ), shared.habit.y ).y;
-		const mineralLit = transmittedShade( vCol, float( 0.52 ).add( islandSteps.mul( 0.25 ) ), nWorld, viewDir, float( 0.9 ) )
-			.mul( islandSteps.mul( 0.34 ).oneMinus() );
+		const mineralLit = transmittedShade( vCol, float( 0.62 ).add( islandSteps.mul( 0.32 ) ), nWorld, viewDir, float( 0.9 ) )
+			.mul( islandSteps.mul( 0.32 ).oneMinus() );
 
-		const lit = mix( mix( mineralLit, chloroLit, isLeaf ), diatomLit, isWater );
+		const lit = mix( mix( mineralLit, leafBodyLit, isLeaf ), diatomLit, isWater );
 		const semDetail = mix(
-			mix( islandSteps.mul( 0.85 ).add( 0.25 ), granaDots.mul( 0.75 ).add( 0.35 ), isLeaf ),
+			mix( islandSteps.mul( 0.85 ).add( 0.25 ), mix( granaDots.mul( 0.7 ).add( 0.3 ), nucEnvelope.max( nucleolus ).mul( 0.8 ), isNucFrag ), isLeaf ),
 			silicaPattern.mul( 0.95 ).add( 0.2 ),
 			isWater
 		).clamp( 0, 1 );
 
 		bodyMat.colorNode = applyRegime( lit, lit, nWorld, viewDir, semDetail, shared.trueColor, shared );
-		bodyMat.opacityNode = shared.weight.mul( mix( float( 0.9 ), float( 0.84 ), isWater ) );
+		bodyMat.opacityNode = shared.weight.mul( mix( mix( float( 0.96 ), float( 0.9 ), isNucFrag.mul( isLeaf ) ), float( 0.88 ), isWater ) );
 
 	}
 
@@ -1763,8 +1993,8 @@ function createMicroscopeLayer() {
 	bodyMesh.raycast = () => {};
 	group.add( bodyMesh );
 
-	// --- 3C. Bacteria rods & spheres (seawater), cytoplasmic granules (leaf), sub-micron crystal nuclei ---
-	const SMALL_COUNT = 320;
+	// --- 3C. Bacteria rods & spheres (seawater), fine cytoplasmic vesicles (leaf), micro-crystallites ---
+	const SMALL_COUNT = 300;
 	const smallBuf = instancedFrom( new THREE.IcosahedronGeometry( 1, 1 ), SMALL_COUNT );
 	const smallMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: true, depthWrite: false } );
 	{
@@ -1775,40 +2005,39 @@ function createMicroscopeLayer() {
 
 		const isLeaf = shared.mode.x;
 		const isWater = shared.mode.y;
-		const tile = iShape.w.max( 0.25 );
+		const tile = iShape.w.max( 0.5 );
 
-		// Brownian jitter & gentle bacterial swimming in seawater; cytoplasmic flow in leaf.
 		const t = shared.time;
 		const ph = iShape.z.mul( TAU );
 		const jitter = vec2(
 			sin( t.mul( 2.9 ).add( ph ) ).mul( 0.045 ).add( cos( t.mul( 5.3 ).add( ph.mul( 2.1 ) ) ).mul( 0.018 ) ),
 			cos( t.mul( 2.4 ).add( ph.mul( 1.7 ) ) ).mul( 0.045 ).add( sin( t.mul( 4.7 ).add( ph ) ).mul( 0.018 ) )
-		).mul( isWater.add( isLeaf.mul( 0.55 ) ) );
+		).mul( isWater.add( isLeaf.mul( 0.45 ) ) );
 
 		const relXZ = wrapCentered( iPos.xz.add( jitter ).sub( shared.pan ), tile );
 		const edgeR = max( abs( relXZ.x ), abs( relXZ.y ) ).div( tile.mul( 0.5 ) );
-		const tileFade = smoothstep( 0.78, 0.98, edgeR ).oneMinus();
+		const tileFade = smoothstep( 0.8, 0.98, edgeR ).oneMinus();
 
 		const p0 = positionGeometry;
-		// Stretch rods smoothly into bacterial bacilli; keep cocci as tidy spheres.
-		const shaped = vec3( p0.x.mul( iShape.y ), p0.y.mul( 0.85 ), p0.z.mul( 0.85 ) );
+		const shaped = vec3( p0.x.mul( iShape.y ), p0.y.mul( 0.72 ), p0.z.mul( 0.72 ) );
 		const wiggle = sin( t.mul( 4.2 ).add( ph ) ).mul( 0.35 ).mul( isWater ).mul( iCol.w );
 		const yaw = iShape.x.add( wiggle );
-		const rotated = rotateYXZ( shaped, yaw, sin( ph ).mul( 0.25 ), float( 0 ) );
+		const rotated = rotateYXZ( shaped, yaw, sin( ph ).mul( 0.22 ), float( 0 ) );
 		const sc = iPos.w.mul( tileFade );
-		const yOut = rotated.y.mul( sc ).add( iPos.y ).mul( shared.flatten.oneMinus() );
+		const sink = shared.flatten.mul( 0.004 );
+		const yOut = rotated.y.mul( sc ).add( iPos.y ).mul( shared.flatten.oneMinus() ).sub( sink );
 		smallMat.positionNode = vec3( relXZ.x.add( rotated.x.mul( sc ) ), yOut, relXZ.y.add( rotated.z.mul( sc ) ) );
 
-		const nLocal = safeNorm( rotateYXZ( normalGeometry, yaw, sin( ph ).mul( 0.25 ), float( 0 ) ) );
+		const nLocal = safeNorm( rotateYXZ( normalGeometry, yaw, sin( ph ).mul( 0.22 ), float( 0 ) ) );
 		const vNorm = varying( safeNorm( modelWorldMatrix.mul( vec4( nLocal, 0 ) ).xyz ) );
 		const vCol = varying( iCol.rgb );
 
 		const nWorld = safeNorm( vNorm );
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
-		const lit = transmittedShade( vCol, float( 0.58 ), nWorld, viewDir, float( 0.95 ) );
+		const lit = transmittedShade( vCol, float( 0.72 ), nWorld, viewDir, float( 0.95 ) );
 
-		smallMat.colorNode = applyRegime( lit, lit, nWorld, viewDir, float( 0.75 ), shared.trueColor, shared );
-		smallMat.opacityNode = shared.weight.mul( 0.88 );
+		smallMat.colorNode = applyRegime( lit, lit, nWorld, viewDir, float( 0.7 ), shared.trueColor, shared );
+		smallMat.opacityNode = shared.weight.mul( mix( float( 0.88 ), float( 0.72 ), isLeaf ) );
 
 	}
 
@@ -1834,42 +2063,64 @@ function createMicroscopeLayer() {
 
 		if ( profile.isLeaf ) {
 
-			// Pack chloroplasts into the exact 4 x 2 brick plant cells of the 16 x 16 tile,
-			// plus a hero cluster near (0, 0) for the descent into nanoscale thylakoid grana.
+			// Populate every 1.60 x 1.00 brick plant cell inside the 16 x 16 tile with a
+			// translucent nucleus plus saturated emerald-green chloroplasts streaming around
+			// its clear central vacuole. Cell (0, 0) sits centred at (0.0, -0.20) for s = -5.
 			let idx = 0;
-			// Hero chloroplast resting on the bottom track of cell (0, 0) at (0, 0).
-			bPos[ 0 ] = 0; bPos[ 1 ] = 0.08; bPos[ 2 ] = 0; bPos[ 3 ] = 0.34;
-			bShape[ 0 ] = 0.2; bShape[ 1 ] = 0.95; bShape[ 2 ] = 0.1; bShape[ 3 ] = 16.0;
-			cTmp.copy( profile.trueColor ).multiplyScalar( 0.95 );
-			bCol[ 0 ] = cTmp.r; bCol[ 1 ] = cTmp.g; bCol[ 2 ] = cTmp.b; bCol[ 3 ] = 1.0;
-			idx ++;
+			for ( let row = - 8; row < 8 && idx < BODY_COUNT; row ++ ) {
 
-			for ( let row = 0; row < 8 && idx < BODY_COUNT; row ++ ) {
+				const shift = ( row & 1 ) ? 0.8 : 0.0;
+				const cz = ( row + 0.5 ) * 1.0 - 0.7;
+				for ( let col = - 5; col < 5 && idx < BODY_COUNT; col ++ ) {
 
-				const shift = ( row & 1 ) * 2.0;
-				const cz = ( row + 0.5 ) * 2.0 - 0.42;
-				for ( let col = 0; col < 4 && idx < BODY_COUNT; col ++ ) {
+					const cx = ( col + 0.5 ) * 1.6 - shift - 0.8;
+					const isHeroCell = row === 0 && col === 0;
+					const isNear = Math.abs( row ) <= 1 && Math.abs( col ) <= 1;
 
-					const cx = ( col + 0.5 ) * 4.0 - shift - 2.0;
-					const perCell = 7;
+					// One translucent nucleus tucked beside the central vacuole in every cell.
+					if ( idx < BODY_COUNT ) {
+
+						const side = isHeroCell ? - 1 : ( rand() < 0.5 ? - 1 : 1 );
+						bPos[ idx * 4 ] = cx + side * 0.25;
+						bPos[ idx * 4 + 1 ] = 0.012;
+						bPos[ idx * 4 + 2 ] = cz + ( isHeroCell ? - 0.03 : ( rand() - 0.5 ) * 0.1 );
+						bPos[ idx * 4 + 3 ] = isHeroCell ? 0.145 : 0.125 + rand() * 0.03;
+
+						bShape[ idx * 4 ] = isHeroCell ? 0.22 : rand() * TAU;
+						bShape[ idx * 4 + 1 ] = 0.85;
+						bShape[ idx * 4 + 2 ] = rand();
+						bShape[ idx * 4 + 3 ] = 16.0;
+
+						cTmp.copy( profile.accentColor ).lerp( scratchA.setRGB( 0.66, 0.78, 0.4 ), 0.42 );
+						bCol[ idx * 4 ] = cTmp.r;
+						bCol[ idx * 4 + 1 ] = cTmp.g;
+						bCol[ idx * 4 + 2 ] = cTmp.b;
+						bCol[ idx * 4 + 3 ] = 1.0; // nucleus subtype
+						idx ++;
+
+					}
+
+					// Streaming chloroplasts orbiting the inner perimeter of the cell wall.
+					const perCell = isHeroCell ? 8 : isNear ? 7 : 5;
 					for ( let k = 0; k < perCell && idx < BODY_COUNT; k ++, idx ++ ) {
 
 						bPos[ idx * 4 ] = cx;
-						bPos[ idx * 4 + 1 ] = 0.05 + rand() * 0.08;
+						bPos[ idx * 4 + 1 ] = 0.015 + rand() * 0.012;
 						bPos[ idx * 4 + 2 ] = cz;
-						bPos[ idx * 4 + 3 ] = 0.22 + rand() * 0.14;
+						bPos[ idx * 4 + 3 ] = 0.082 + rand() * 0.034;
 
 						bShape[ idx * 4 ] = rand() * TAU;
-						bShape[ idx * 4 + 1 ] = 0.78 + rand() * 0.35;
-						bShape[ idx * 4 + 2 ] = ( k + rand() * 0.45 ) / perCell;
+						bShape[ idx * 4 + 1 ] = 0.82 + rand() * 0.26;
+						bShape[ idx * 4 + 2 ] = ( k + rand() * 0.35 ) / perCell;
 						bShape[ idx * 4 + 3 ] = 16.0;
 
-						cTmp.copy( profile.trueColor ).lerp( profile.accentColor, rand() * 0.25 );
-						const s = 0.76 + rand() * 0.38;
-						bCol[ idx * 4 ] = cTmp.r * s;
-						bCol[ idx * 4 + 1 ] = cTmp.g * s;
-						bCol[ idx * 4 + 2 ] = cTmp.b * s;
-						bCol[ idx * 4 + 3 ] = 0.0;
+						// Vivid saturated chlorophyll transmittance colour (preserves alien foliage hues too).
+						cTmp.copy( profile.trueColor ).lerp( profile.accentColor, rand() * 0.18 );
+						boostTransmittance( cTmp, 1.65, 0.46 + rand() * 0.14, 0.018 );
+						bCol[ idx * 4 ] = cTmp.r;
+						bCol[ idx * 4 + 1 ] = cTmp.g;
+						bCol[ idx * 4 + 2 ] = cTmp.b;
+						bCol[ idx * 4 + 3 ] = 0.0; // chloroplast subtype
 
 					}
 
@@ -1882,28 +2133,29 @@ function createMicroscopeLayer() {
 		} else if ( profile.isWater ) {
 
 			// Centric wheel diatoms and pennate boat diatoms across coarse (16) and fine (4) tiles.
-			for ( let i = 0; i < BODY_COUNT; i ++ ) {
+			const count = 260;
+			for ( let i = 0; i < count; i ++ ) {
 
-				const fineTier = i >= 120;
+				const fineTier = i >= 140;
 				const tile = fineTier ? 4.0 : 16.0;
 				const pennate = rand() < 0.54 ? 1 : 0;
-				const x = i === 0 ? 0.35 : ( rand() - 0.5 ) * tile;
-				const z = i === 0 ? - 0.25 : ( rand() - 0.5 ) * tile;
-				const scale = fineTier ? 0.14 + rand() * 0.32 : 0.48 + rand() * 1.15;
+				const x = i === 0 ? 0.28 : ( rand() - 0.5 ) * tile;
+				const z = i === 0 ? - 0.22 : ( rand() - 0.5 ) * tile;
+				const scale = fineTier ? 0.11 + rand() * 0.22 : 0.42 + rand() * 0.95;
 
 				bPos[ i * 4 ] = x;
-				bPos[ i * 4 + 1 ] = 0.04 + rand() * 0.24;
+				bPos[ i * 4 + 1 ] = 0.018 + rand() * 0.065;
 				bPos[ i * 4 + 2 ] = z;
 				bPos[ i * 4 + 3 ] = scale;
 
 				bShape[ i * 4 ] = rand() * TAU;
-				bShape[ i * 4 + 1 ] = 0.8 + rand() * 0.35;
+				bShape[ i * 4 + 1 ] = 0.8 + rand() * 0.3;
 				bShape[ i * 4 + 2 ] = rand();
 				bShape[ i * 4 + 3 ] = tile;
 
-				// Golden-olive diatom chloroplasts inside glassy silica shells.
-				if ( rand() < 0.65 ) cTmp.setRGB( 0.68 + rand() * 0.22, 0.66 + rand() * 0.22, 0.28 + rand() * 0.2 );
-				else cTmp.setRGB( 0.32 + rand() * 0.24, 0.72 + rand() * 0.2, 0.64 + rand() * 0.22 );
+				// Vivid golden-amber and emerald-teal diatom plastids inside glassy silica frustules.
+				if ( rand() < 0.65 ) cTmp.setRGB( 0.58 + rand() * 0.22, 0.44 + rand() * 0.2, 0.05 + rand() * 0.08 );
+				else cTmp.setRGB( 0.08 + rand() * 0.1, 0.58 + rand() * 0.2, 0.46 + rand() * 0.22 );
 				bCol[ i * 4 ] = cTmp.r;
 				bCol[ i * 4 + 1 ] = cTmp.g;
 				bCol[ i * 4 + 2 ] = cTmp.b;
@@ -1911,41 +2163,41 @@ function createMicroscopeLayer() {
 
 			}
 
-			bodyBuf.geometry.instanceCount = BODY_COUNT;
+			bodyBuf.geometry.instanceCount = count;
 
 		} else {
 
 			// Stepped crystal growth islands & micro-inclusions across two tiles.
-			for ( let i = 0; i < BODY_COUNT; i ++ ) {
+			const count = 260;
+			for ( let i = 0; i < count; i ++ ) {
 
-				const fineTier = i >= 110;
+				const fineTier = i >= 130;
 				const tile = fineTier ? 4.0 : 16.0;
 				const x = ( rand() - 0.5 ) * tile;
 				const z = ( rand() - 0.5 ) * tile;
-				const scale = fineTier ? 0.08 + rand() * 0.26 : 0.42 + rand() * 1.35;
+				const scale = fineTier ? 0.07 + rand() * 0.2 : 0.38 + rand() * 1.1;
 
 				bPos[ i * 4 ] = x;
-				bPos[ i * 4 + 1 ] = 0.02 + rand() * 0.09;
+				bPos[ i * 4 + 1 ] = 0.012 + rand() * 0.032;
 				bPos[ i * 4 + 2 ] = z;
 				bPos[ i * 4 + 3 ] = scale;
 
-				// Crystal growth islands share the lattice orientation rather than random spin.
 				const orient = profile.spec.symmetry > 0 ? Math.floor( rand() * profile.spec.symmetry ) * ( TAU / profile.spec.symmetry ) : rand() * TAU;
 				bShape[ i * 4 ] = orient;
-				bShape[ i * 4 + 1 ] = 0.5 + rand() * 0.5;
+				bShape[ i * 4 + 1 ] = 0.5 + rand() * 0.42;
 				bShape[ i * 4 + 2 ] = rand();
 				bShape[ i * 4 + 3 ] = tile;
 
-				cTmp.copy( profile.trueColor ).lerp( profile.accentColor, rand() * 0.5 );
-				const s = 0.8 + rand() * 0.35;
-				bCol[ i * 4 ] = cTmp.r * s;
-				bCol[ i * 4 + 1 ] = cTmp.g * s;
-				bCol[ i * 4 + 2 ] = cTmp.b * s;
+				cTmp.copy( profile.trueColor ).lerp( profile.accentColor, rand() * 0.4 );
+				boostTransmittance( cTmp, 1.25, 0.58 + rand() * 0.22, 0.06 );
+				bCol[ i * 4 ] = cTmp.r;
+				bCol[ i * 4 + 1 ] = cTmp.g;
+				bCol[ i * 4 + 2 ] = cTmp.b;
 				bCol[ i * 4 + 3 ] = 0.0;
 
 			}
 
-			bodyBuf.geometry.instanceCount = BODY_COUNT;
+			bodyBuf.geometry.instanceCount = count;
 
 		}
 
@@ -1953,21 +2205,24 @@ function createMicroscopeLayer() {
 		bodyBuf.shapeAttr.needsUpdate = true;
 		bodyBuf.colAttr.needsUpdate = true;
 
-		// Populate fine sub-10 um bodies: bacteria rods & spheres in seawater,
-		// streaming organelles in leaf, and micro-crystallites in minerals.
+		// Populate fine sub-10 um bodies spread cleanly across full-viewport tiles (never bunched
+		// into a small square at centre): bacteria rods & spheres in seawater, subtle cytoplasmic
+		// organelles in leaf, and micro-crystallites in minerals.
 		const sPos = smallBuf.pos, sShape = smallBuf.shape, sCol = smallBuf.col;
-		for ( let i = 0; i < SMALL_COUNT; i ++ ) {
+		const smallActive = profile.isLeaf ? 140 : SMALL_COUNT;
+		for ( let i = 0; i < smallActive; i ++ ) {
 
-			const ultraFine = i >= 180;
-			const tile = ultraFine ? 0.5 : 4.0;
+			const fineTier = i >= smallActive * 0.55;
+			const tile = fineTier ? 2.8 : 14.0;
 			const x = ( rand() - 0.5 ) * tile;
 			const z = ( rand() - 0.5 ) * tile;
-			const isRod = profile.isWater ? ( rand() < 0.55 ? 1 : 0 ) : ( rand() < 0.28 ? 1 : 0 );
-			let scale = ultraFine ? 0.012 + rand() * 0.028 : 0.045 + rand() * 0.085;
+			const isRod = profile.isWater ? ( rand() < 0.56 ? 1 : 0 ) : ( rand() < 0.22 ? 1 : 0 );
+			let scale = fineTier ? 0.012 + rand() * 0.022 : 0.032 + rand() * 0.056;
+			if ( profile.isLeaf ) scale *= 0.65;
 			if ( profile.isWater ) scale *= 1.1;
 
 			sPos[ i * 4 ] = x;
-			sPos[ i * 4 + 1 ] = 0.03 + rand() * 0.14;
+			sPos[ i * 4 + 1 ] = 0.014 + rand() * 0.036;
 			sPos[ i * 4 + 2 ] = z;
 			sPos[ i * 4 + 3 ] = scale;
 
@@ -1978,15 +2233,17 @@ function createMicroscopeLayer() {
 
 			if ( profile.isWater ) {
 
-				cTmp.setRGB( 0.56 + rand() * 0.26, 0.72 + rand() * 0.2, 0.7 + rand() * 0.22 );
+				cTmp.setRGB( 0.26 + rand() * 0.22, 0.56 + rand() * 0.24, 0.52 + rand() * 0.26 );
 
 			} else if ( profile.isLeaf ) {
 
-				cTmp.copy( profile.trueColor ).lerp( profile.accentColor, 0.35 + rand() * 0.4 );
+				cTmp.copy( profile.trueColor ).lerp( profile.accentColor, 0.28 + rand() * 0.35 );
+				boostTransmittance( cTmp, 1.45, 0.56, 0.04 );
 
 			} else {
 
-				cTmp.copy( profile.trueColor ).lerp( profile.accentColor, rand() * 0.6 );
+				cTmp.copy( profile.trueColor ).lerp( profile.accentColor, rand() * 0.5 );
+				boostTransmittance( cTmp, 1.2, 0.64, 0.08 );
 
 			}
 
@@ -2000,7 +2257,7 @@ function createMicroscopeLayer() {
 		smallBuf.posAttr.needsUpdate = true;
 		smallBuf.shapeAttr.needsUpdate = true;
 		smallBuf.colAttr.needsUpdate = true;
-		smallBuf.geometry.instanceCount = SMALL_COUNT;
+		smallBuf.geometry.instanceCount = smallActive;
 
 	}
 
@@ -2021,7 +2278,7 @@ function createMicroscopeLayer() {
 		setSite,
 		update( frame ) {
 
-			applyFrameUniforms( shared, frame, bounds.top, bounds.bottom );
+			applyFrameUniforms( shared, frame, bounds.top, bounds.bottom, 0.35 );
 
 		},
 		pick() {
@@ -2046,7 +2303,7 @@ function createMicroscopeLayer() {
 
 // =============================================================================
 // Layer 4: nanoscale (500 nm -> 5 nm, unitLog = -7.3, 1 unit = 50 nm)
-// Scanning electron microscope look: dark background, bright secondary-electron edges.
+// Scanning electron microscope look: near-black void, mid-grey surfaces, crisp bright rims.
 // =============================================================================
 
 function createNanoscaleLayer() {
@@ -2056,30 +2313,45 @@ function createNanoscaleLayer() {
 	const shared = createSharedUniforms();
 	const bounds = { ...DEFAULT_STEPS.nanoscale };
 
-	// Dedicated SEM dark-field shading so nanoscale looks like an electron micrograph
-	// even at its top overlap while respecting frame.colour keep / grey / labels.
-	const semShade = ( nWorld, viewDir, edgeBoost, cavity, tint ) => {
+	// Calibrated linear-space SEM shading:
+	// - Near-black background void (linear ~0.005 -> sRGB ~0.09)
+	// - Mid-grey matte surfaces facing camera (linear 0.06..0.15 -> sRGB 0.28..0.42)
+	// - Crisp bright white rims (linear 0.65..0.94 -> sRGB 0.82..0.97) ONLY where
+	//   curved surfaces turn steeply away from the camera or on thin step/lamella edges.
+	// flatFloor avoids view-grazing brightening on the flat substrate background.
+	const semShade = ( nWorld, viewDir, edgeBoost, cavity, surfaceTex, tint, flatFloor = false ) => {
 
 		const ndv = abs( nWorld.dot( viewDir ) ).clamp( 0, 1 );
-		const rim = safePow( ndv.oneMinus(), 1.65 );
-		const detector = nWorld.dot( vec3( - 0.56, 0.72, 0.4 ) ).mul( 0.5 ).add( 0.5 );
-		const val = float( 0.028 )
-			.add( detector.mul( 0.24 ).mul( cavity ) )
-			.add( rim.mul( 0.92 ).mul( edgeBoost.mul( 0.55 ).add( 0.45 ) ) )
-			.add( edgeBoost.mul( 0.34 ) );
+		const rim = flatFloor ? float( 0.0 ) : safePow( ndv.oneMinus(), 3.2 );
+		const detDir = safeNorm( vec3( - 0.58, 0.68, 0.44 ) );
+		const detector = max( nWorld.dot( detDir ), 0.0 );
+
+		const val = flatFloor
+			? float( 0.005 )
+				.add( cavity.mul( 0.095 ) )
+				.add( surfaceTex.mul( 0.022 ) )
+				.add( edgeBoost.mul( 0.56 ) )
+				.clamp( 0.004, 0.88 )
+			: float( 0.016 )
+				.add( detector.mul( 0.135 ).mul( cavity ) )
+				.add( surfaceTex.mul( 0.028 ) )
+				.add( rim.mul( 0.8 ) )
+				.add( edgeBoost.mul( 0.24 ).mul( rim.mul( 0.72 ).add( 0.28 ) ) )
+				.clamp( 0.005, 0.95 );
 		const semMono = vec3( val );
 
-		// Subtle optical tail while draining out of blue light at the top of nanoscale.
-		const drained = tint.mul( val.mul( 1.25 ) ).mul( shared.keep );
+		// Subtle wavelength-drain optical tail at the top overlap (s ~ -5.9) while keeping full SEM
+		// greyscale throughout the electron view (s <= -6.4) and transitioning into label tints near -8.
+		const drained = semMono.mul( mix( vec3( 1.0 ), tint.mul( 1.45 ).add( vec3( 0.2 ) ), 0.58 ) ).mul( shared.keep );
 		const keepPeak = max( shared.keep.x, max( shared.keep.y, shared.keep.z ) );
-		const optical = mix( semMono, drained, smoothstep( 0.0, 0.45, keepPeak ).mul( shared.grey.oneMinus() ) );
-		const afterGrey = mix( optical, semMono, shared.grey );
-		const labeled = mix( semMono, semMono.mul( tint ).mul( 1.55 ), 0.62 );
+		const monoMix = max( shared.grey, smoothstep( 0.0, 0.16, keepPeak ).oneMinus() );
+		const afterGrey = mix( drained, semMono, monoMix );
+		const labeled = mix( semMono, semMono.mul( tint ).mul( 1.6 ), 0.62 );
 		return mix( afterGrey, labeled, shared.labels );
 
 	};
 
-	// --- 4A. Nanoscale substrate (atomic crystal steps / chloroplast stroma lamellae / liquid bulk) ---
+	// --- 4A. Nanoscale substrate (crystal nanosteps / stroma lamellae / dark liquid bulk) ---
 	const nanoGeo = skirtPlaneGeometry( 96, 14, 170, 3.6 );
 	const nanoMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: false, depthWrite: false } );
 	{
@@ -2091,50 +2363,64 @@ function createNanoscaleLayer() {
 
 		const cf = crystalField( p.mul( 0.85 ), shared.habit.x, seedZ );
 		const steps = crystalSteps( cf, float( 10.0 ), shared.habit.y.max( 0.45 ) );
-		const yOut = mix( steps.x.mul( 0.16 ), float( 0.0 ), max( isLeaf, isWater ) ).mul( shared.flatten.oneMinus() );
+		const yOut = mix( steps.x.mul( 0.09 ), float( 0.0 ), max( isLeaf, isWater ) ).mul( shared.flatten.oneMinus() );
 		nanoMat.positionNode = vec3( positionGeometry.x, yOut, positionGeometry.z );
 
 		const vCoord = varying( p );
 		const fp = vCoord;
 
 		// Minerals: sharp multi-scale crystal step edges + emerging atomic rows near 5 nm.
-		const coarseSteps = crystalSteps( crystalField( fp.mul( 0.85 ), shared.habit.x, seedZ ), float( 10.0 ), shared.habit.y.max( 0.45 ) );
-		const fineSteps = crystalSteps( crystalField( fp.mul( 4.8 ), shared.habit.x, seedZ.add( 5.4 ) ), float( 8.0 ), shared.habit.y.max( 0.55 ) );
+		const coarseSteps = crystalSteps( crystalField( fp.mul( 0.85 ), shared.habit.x, seedZ ), float( 10.0 ), shared.habit.y.max( 0.5 ) );
+		const fineSteps = crystalSteps( crystalField( fp.mul( 5.2 ), shared.habit.x, seedZ.add( 5.4 ) ), float( 8.0 ), shared.habit.y.max( 0.6 ) );
 		const rowPhase = fp.x.mul( 64.0 ).add( fp.y.mul( 37.0 ).mul( smoothstep( 4.5, 5.5, shared.habit.x ) ) );
-		const atomicRows = sin( rowPhase ).mul( 0.5 ).add( 0.5 ).mul( smoothstep( 0.55, 0.98, shared.reveal ) ).mul( 0.28 );
-		const mineralEdge = max( coarseSteps.y, fineSteps.y.mul( 0.78 ) ).add( atomicRows );
+		const atomicRows = sin( rowPhase ).mul( 0.5 ).add( 0.5 ).mul( smoothstep( 0.55, 0.98, shared.reveal ) ).mul( 0.16 );
+		const mineralEdge = max( coarseSteps.y, fineSteps.y.mul( 0.82 ) );
+		const mineralBody = coarseSteps.x.mul( 0.55 ).add( fineSteps.x.mul( 0.25 ) ).add( 0.18 );
+		const mineralTex = atomicRows.add( fbm2( fp.mul( 18.0 ), seedZ ).mul( 0.25 ).add( 0.25 ) );
 
-		// Leaf: dark chloroplast stroma floor with bright-rimmed bridging stroma lamellae membranes.
-		const lamWave = sin( fp.x.mul( 1.35 ).add( fbm2( fp.mul( 0.65 ), seedZ ).mul( 1.8 ) ) );
-		const lamRibbon = smoothstep( 0.02, 0.34, abs( lamWave ) ).oneMinus();
-		const lamRim = smoothstep( 0.0, 0.08, abs( abs( lamWave ).sub( 0.28 ) ) ).oneMinus();
-		const stromaStipple = smoothstep( 0.32, 0.82, fbm2( fp.mul( 16.0 ), seedZ.add( 2.1 ) ) ).mul( 0.22 );
-		const leafEdge = max( lamRim.mul( 0.9 ), lamRibbon.mul( 0.22 ).add( stromaStipple ) );
+		// Leaf: near-black stroma background bridged by crisp mid-grey stroma lamellae
+		// ribbons with bright thin SEM rims at both 300 nm (s = -6.5) and 30 nm (s = -7.5).
+		const lamWarpA = fbm2( fp.mul( 0.55 ), seedZ ).mul( 1.65 );
+		const lamWaveA = sin( fp.x.mul( 1.25 ).add( fp.y.mul( 0.42 ) ).add( lamWarpA ) );
+		const lamBodyA = smoothstep( 0.0, 0.26, abs( lamWaveA ) ).oneMinus();
+		const lamRimA = smoothstep( 0.0, 0.048, abs( abs( lamWaveA ).sub( 0.24 ) ) ).oneMinus();
 
-		// Seawater: fast thermally jostling density ripples in liquid bulk.
+		const lamWarpB = fbm2( fp.mul( 2.8 ), seedZ.add( 6.1 ) ).mul( 1.4 );
+		const lamWaveB = sin( fp.y.mul( 4.6 ).sub( fp.x.mul( 2.1 ) ).add( lamWarpB ) );
+		const lamBodyB = smoothstep( 0.0, 0.22, abs( lamWaveB ) ).oneMinus();
+		const lamRimB = smoothstep( 0.0, 0.042, abs( abs( lamWaveB ).sub( 0.2 ) ) ).oneMinus();
+
+		const lamBody = max( lamBodyA.mul( 0.88 ), lamBodyB.mul( 0.62 ) );
+		const leafEdge = max( lamRimA.mul( 0.92 ), lamRimB.mul( 0.72 ) );
+		const stromaGrain = fbm2( fp.mul( 26.0 ), seedZ.add( 2.1 ) ).mul( 0.5 ).add( 0.5 ).mul( lamBody.mul( 0.75 ).add( 0.12 ) );
+
+		// Seawater: near-black fluid void with faint rapidly jostling thermal density ridges.
 		const t = shared.time;
-		const thermA = fbm2( fp.mul( 2.6 ).add( vec2( t.mul( 0.95 ), t.mul( - 0.72 ) ) ), seedZ.add( t.mul( 0.45 ) ) );
-		const thermB = voronoi2( fp.mul( 6.4 ).sub( vec2( t.mul( 0.65 ), t.mul( 0.88 ) ) ), float( 0.92 ) );
-		const waterEdge = smoothstep( 0.02, 0.22, thermB.y ).oneMinus().mul( 0.55 ).add( thermA.mul( 0.5 ).add( 0.5 ).mul( 0.28 ) );
+		const thermA = fbm2( fp.mul( 2.8 ).add( vec2( t.mul( 0.95 ), t.mul( - 0.72 ) ) ), seedZ.add( t.mul( 0.45 ) ) );
+		const thermB = voronoi2( fp.mul( 6.8 ).sub( vec2( t.mul( 0.65 ), t.mul( 0.88 ) ) ), float( 0.92 ) );
+		const waterEdge = smoothstep( 0.0, 0.14, thermB.y ).oneMinus().mul( 0.22 );
+		const waterBody = thermA.mul( 0.5 ).add( 0.5 ).mul( 0.16 );
 
 		const eps = float( 0.02 );
 		const nx = crystalField( fp.add( vec2( eps, 0 ) ).mul( 0.85 ), shared.habit.x, seedZ )
 			.sub( crystalField( fp.sub( vec2( eps, 0 ) ).mul( 0.85 ), shared.habit.x, seedZ ) );
 		const nz = crystalField( fp.add( vec2( 0, eps ) ).mul( 0.85 ), shared.habit.x, seedZ )
 			.sub( crystalField( fp.sub( vec2( 0, eps ) ).mul( 0.85 ), shared.habit.x, seedZ ) );
-		const nMineral = safeNorm( vec3( nx.negate().mul( mineralEdge.mul( 4.5 ).add( 0.4 ) ), float( 1.0 ), nz.negate().mul( mineralEdge.mul( 4.5 ).add( 0.4 ) ) ) );
-		const nLeaf = safeNorm( vec3( lamRim.mul( 1.2 ), float( 1.0 ), lamRibbon.mul( 0.45 ) ) );
-		const nWater = safeNorm( vec3( thermA.mul( 0.85 ), float( 1.0 ), thermB.x.sub( 0.4 ).mul( 0.85 ) ) );
+		const nMineral = safeNorm( vec3( nx.negate().mul( mineralEdge.mul( 4.0 ).add( 0.35 ) ), float( 1.0 ), nz.negate().mul( mineralEdge.mul( 4.0 ).add( 0.35 ) ) ) );
+		const nLeaf = safeNorm( vec3( leafEdge.mul( 0.9 ), float( 1.0 ), lamBody.mul( 0.35 ) ) );
+		const nWater = safeNorm( vec3( thermA.mul( 0.65 ), float( 1.0 ), thermB.x.sub( 0.4 ).mul( 0.65 ) ) );
 
 		const nLocal = mix( mix( nMineral, nLeaf, isLeaf ), nWater, isWater );
 		const nWorld = safeNorm( modelWorldMatrix.mul( vec4( nLocal, 0 ) ).xyz );
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
 
 		const edgeBoost = mix( mix( mineralEdge, leafEdge, isLeaf ), waterEdge, isWater ).clamp( 0, 1 );
-		const cavity = mix( mix( coarseSteps.x.mul( 0.6 ).add( 0.35 ), lamRibbon.mul( 0.45 ).add( 0.2 ), isLeaf ), float( 0.45 ), isWater );
-		const grainNoise = hash21( floor( screenUV.mul( 920.0 ) ) ).sub( 0.5 ).mul( 0.035 );
+		const cavity = mix( mix( mineralBody, lamBody, isLeaf ), waterBody, isWater ).clamp( 0, 1 );
+		const surfTex = mix( mix( mineralTex, stromaGrain, isLeaf ), thermA.mul( 0.25 ).add( 0.25 ), isWater ).clamp( 0, 1 );
+		// Subtle SEM detector shot noise.
+		const shotNoise = hash21( floor( screenUV.mul( 960.0 ) ) ).sub( 0.5 ).mul( 0.012 );
 
-		nanoMat.colorNode = semShade( nWorld, viewDir, edgeBoost, cavity, shared.trueColor ).add( vec3( grainNoise ) ).max( 0 );
+		nanoMat.colorNode = semShade( nWorld, viewDir, edgeBoost, cavity, surfTex, shared.trueColor, true ).add( vec3( shotNoise ) ).max( 0 );
 		nanoMat.opacityNode = shared.weight;
 
 	}
@@ -2146,9 +2432,9 @@ function createNanoscaleLayer() {
 	nanoMesh.raycast = () => {};
 	group.add( nanoMesh );
 
-	// --- 4B. Thylakoid coin stacks (leaf), stepped crystal nano-terraces (minerals), jostling fluid clusters (seawater) ---
-	const FEAT_COUNT = 480;
-	const featBuf = instancedFrom( new THREE.SphereGeometry( 1, 16, 12 ), FEAT_COUNT );
+	// --- 4B. Thylakoid coin stacks (leaf), stepped crystal nano-terraces, jostling fluid clusters ---
+	const FEAT_COUNT = 640;
+	const featBuf = instancedFrom( new THREE.SphereGeometry( 1, 28, 16 ), FEAT_COUNT );
 	const featMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: true, depthWrite: true } );
 	{
 
@@ -2164,47 +2450,63 @@ function createNanoscaleLayer() {
 		const t = shared.time;
 		const ph = iCol.y.mul( TAU );
 		const jSpeed = mix( float( 1.9 ), float( 3.4 ), iCol.w );
-		const jAmp = mix( float( 0.22 ), float( 0.075 ), iCol.w ).mul( isWater );
+		const jAmp = mix( float( 0.18 ), float( 0.055 ), iCol.w ).mul( isWater );
 		const jostle = vec3(
 			sin( t.mul( jSpeed ).add( ph ) ).add( cos( t.mul( jSpeed.mul( 1.73 ) ).add( ph.mul( 2.3 ) ) ).mul( 0.45 ) ),
-			cos( t.mul( jSpeed.mul( 1.29 ) ).add( ph.mul( 1.4 ) ) ).mul( 0.6 ),
+			cos( t.mul( jSpeed.mul( 1.29 ) ).add( ph.mul( 1.4 ) ) ).mul( 0.5 ),
 			cos( t.mul( jSpeed.mul( 0.91 ) ).add( ph.mul( 3.1 ) ) ).add( sin( t.mul( jSpeed.mul( 1.51 ) ).sub( ph ) ).mul( 0.45 ) )
 		).mul( jAmp );
 
 		const relXZ = wrapCentered( iPos.xz.add( jostle.xz ).sub( shared.pan ), tile );
 		const edgeR = max( abs( relXZ.x ), abs( relXZ.y ) ).div( tile.mul( 0.5 ) );
-		const tileFade = smoothstep( 0.78, 0.98, edgeR ).oneMinus();
+		const tileFade = smoothstep( 0.8, 0.98, edgeR ).oneMinus();
 
 		const p0 = positionGeometry;
 		const ang = p0.z.atan( p0.x.add( 0.000001 ) );
 
-		// Leaf: coin-like bevelled thylakoid membrane discs stacked into tilted grana columns.
-		const coinY = sign( p0.y ).mul( safePow( abs( p0.y ), 0.36 ) ).mul( 0.16 );
+		// Leaf: bevelled coin-like thylakoid discs with flat tops and rounded SEM-catching rims.
+		const coinH = float( 0.18 );
+		const coinExp = float( 0.34 );
+		const coinY = sign( p0.y ).mul( safePow( abs( p0.y ), coinExp ) ).mul( coinH );
 		const thylakoidPos = vec3( p0.x, coinY, p0.z );
+		// Exact analytical outward normal of the bevelled coin: flat along +Y on the top face
+		// (mid-grey in SEM) and sweeping sharply to horizontal ONLY along the narrow coin rim.
+		const coinN = safeNorm( vec3(
+			p0.x.mul( coinH.mul( coinExp ) ),
+			sign( p0.y ).mul( safePow( abs( p0.y ), float( 2.0 ).sub( coinExp ) ) ),
+			p0.z.mul( coinH.mul( coinExp ) )
+		) );
 
-		// Minerals: flat-topped crystal step blocks shaped to crystal symmetry.
+		// Minerals: flat-topped crystal step blocks shaped to crystal symmetry with crisp bevel normals.
 		const hexOutline = float( 0.866 ).div( cos( abs( fract( ang.div( TAU / 6.0 ).add( 0.5 ) ).sub( 0.5 ) ).mul( TAU / 6.0 ) ).max( 0.45 ) ).clamp( 0.78, 1.12 );
 		const isHex = smoothstep( 4.5, 5.5, shared.habit.x );
 		const isBox = smoothstep( 2.8, 3.6, shared.habit.x ).mul( isHex.oneMinus() );
 		const boxXZ = vec2( sign( p0.x ).mul( safePow( abs( p0.x ), 0.36 ) ), sign( p0.z ).mul( safePow( abs( p0.z ), 0.36 ) ) );
 		const minXZ = mix( mix( p0.xz, boxXZ, isBox ), p0.xz.mul( hexOutline ), isHex );
-		const stepBlockY = sign( p0.y ).mul( safePow( abs( p0.y ), 0.32 ) ).mul( iCol.x );
+		const blockH = iCol.x.max( 0.1 );
+		const blockExp = float( 0.32 );
+		const stepBlockY = sign( p0.y ).mul( safePow( abs( p0.y ), blockExp ) ).mul( blockH );
 		const mineralPos = vec3( minXZ.x, stepBlockY, minXZ.y );
+		const mineralN = safeNorm( vec3(
+			p0.x.mul( blockH.mul( blockExp ) ),
+			sign( p0.y ).mul( safePow( abs( p0.y ), float( 2.0 ).sub( blockExp ) ) ),
+			p0.z.mul( blockH.mul( blockExp ) )
+		) );
 
-		// Seawater: softly deforming globular thermal clusters & tighter ion hydration shells.
-		const squash = sin( t.mul( 3.8 ).add( ph ) ).mul( 0.12 ).add( 1.0 );
+		// Seawater: softly deforming globular thermal clusters & hydrated salt ion shells.
+		const squash = sin( t.mul( 3.8 ).add( ph ) ).mul( 0.1 ).add( 1.0 );
 		const waterPos = vec3( p0.x.mul( squash ), p0.y.div( squash ), p0.z.mul( squash ) );
+		const waterN = safeNorm( vec3( normalGeometry.x.div( squash ), normalGeometry.y.mul( squash ), normalGeometry.z.div( squash ) ) );
 
 		const shaped = mix( mix( mineralPos, thylakoidPos, isLeaf ), waterPos, isWater );
+		const nShaped = safeNorm( mix( mix( mineralN, coinN, isLeaf ), waterN, isWater ) );
+
 		const rotated = rotateYXZ( shaped, iShape.x, iShape.y, iShape.z );
 		const sc = iPos.w.mul( tileFade );
-		// Sink gently below origin as molecule fades in around s = -8.3 so 3D atoms sit unobstructed.
-		const sink = shared.flatten.mul( 0.06 );
+		const sink = shared.flatten.mul( 0.05 );
 		const yOut = rotated.y.mul( sc ).add( iPos.y ).add( jostle.y ).mul( shared.flatten.oneMinus() ).sub( sink );
 		featMat.positionNode = vec3( relXZ.x.add( rotated.x.mul( sc ) ), yOut, relXZ.y.add( rotated.z.mul( sc ) ) );
 
-		const invY = mix( iCol.x.max( 0.14 ), float( 0.18 ), isLeaf );
-		const nShaped = safeNorm( vec3( normalGeometry.x, normalGeometry.y.div( mix( invY, float( 1.0 ), isWater ) ), normalGeometry.z ) );
 		const nLocal = safeNorm( rotateYXZ( nShaped, iShape.x, iShape.y, iShape.z ) );
 		const vNorm = varying( safeNorm( modelWorldMatrix.mul( vec4( nLocal, 0 ) ).xyz ) );
 		const vSurf = varying( p0 );
@@ -2212,18 +2514,24 @@ function createNanoscaleLayer() {
 
 		const nWorld = safeNorm( vNorm );
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
-		// Bright secondary-electron rim around the coin edge of every thylakoid and step block.
-		const coinRim = smoothstep( 0.45, 0.92, sqrt( vSurf.x.mul( vSurf.x ).add( vSurf.z.mul( vSurf.z ) ) ) );
-		const microBump = mx_noise_float( vSurf.mul( 9.0 ).add( vec3( vMeta.x.mul( 13.0 ), 0, shared.extras.w ) ) ).mul( 0.25 ).add( 0.5 );
+
+		// Keep the bright secondary-electron rim tight around the narrow outer coin/step perimeter
+		// (r > 0.88) while keeping flat top surfaces crisp matte mid-grey with subtle membrane grain.
+		const rDisc = safeSqrt( vSurf.x.mul( vSurf.x ).add( vSurf.z.mul( vSurf.z ) ) );
+		const tightRim = smoothstep( 0.86, 0.99, rDisc );
+		const membraneTex = mx_noise_float( vSurf.mul( 11.0 ).add( vec3( vMeta.x.mul( 13.0 ), 0, shared.extras.w ) ) ).mul( 0.5 ).add( 0.5 );
+		// Subtle ambient occlusion between stacked coins makes every groove between discs crisp.
+		const stackAO = smoothstep( - 0.35, 0.25, vSurf.y ).mul( 0.55 ).add( 0.45 );
+		const cavity = mix( stackAO.mul( 0.9 ), float( 0.52 ), isWater );
 		const edgeBoost = mix(
-			mix( coinRim.mul( 0.72 ).add( microBump.mul( 0.25 ) ), coinRim.mul( 0.92 ).add( microBump.mul( 0.18 ) ), isLeaf ),
-			vMeta.y.mul( 0.45 ).add( 0.35 ),
+			mix( tightRim.mul( 0.72 ), tightRim.mul( 0.92 ), isLeaf ),
+			vMeta.y.mul( 0.35 ).add( 0.15 ),
 			isWater
 		).clamp( 0, 1 );
 		const labelTint = mix( shared.trueColor, shared.accentColor, vMeta.y.mul( 0.65 ) );
 
-		featMat.colorNode = semShade( nWorld, viewDir, edgeBoost, float( 0.75 ), labelTint );
-		featMat.opacityNode = shared.weight.mul( mix( float( 1.0 ), float( 0.78 ), isWater ) );
+		featMat.colorNode = semShade( nWorld, viewDir, edgeBoost, cavity, membraneTex, labelTint, false );
+		featMat.opacityNode = shared.weight.mul( mix( float( 1.0 ), float( 0.84 ), isWater ) );
 
 	}
 
@@ -2234,15 +2542,15 @@ function createNanoscaleLayer() {
 	featMesh.raycast = () => {};
 	group.add( featMesh );
 
-	// --- 4C. Sub-20 nm fine detail: photosystem membrane complexes, water-cluster glints, step adatoms ---
-	const FINE_COUNT = 360;
-	const fineBuf = instancedFrom( new THREE.IcosahedronGeometry( 1, 1 ), FINE_COUNT );
-	const fineMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: true, depthWrite: false } );
+	// --- 4C. Fine membrane protein particles, step-edge adatoms, buzzing water hydration clusters ---
+	const FINE_COUNT = 520;
+	const fineBuf = instancedFrom( new THREE.IcosahedronGeometry( 1, 2 ), FINE_COUNT );
+	const fineMat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthTest: true, depthWrite: true } );
 	{
 
 		const iPos = attribute( 'iPos', 'vec4' ); // x, y, z, scale
 		const iShape = attribute( 'iShape', 'vec4' ); // yaw, phase, speed, tile
-		const iCol = attribute( 'iCol', 'vec4' ); // brightness, ionFlag, 0, 0
+		const iCol = attribute( 'iCol', 'vec4' ); // edgeBoost, ionFlag, aspectY, 0
 
 		const isWater = shared.mode.y;
 		const tile = iShape.w.max( 0.25 );
@@ -2250,33 +2558,35 @@ function createNanoscaleLayer() {
 		const ph = iShape.y.mul( TAU );
 		const buzz = vec3(
 			sin( t.mul( iShape.z ).add( ph ) ),
-			cos( t.mul( iShape.z.mul( 1.37 ) ).add( ph.mul( 1.9 ) ) ).mul( 0.5 ),
+			cos( t.mul( iShape.z.mul( 1.37 ) ).add( ph.mul( 1.9 ) ) ).mul( 0.45 ),
 			cos( t.mul( iShape.z.mul( 0.83 ) ).add( ph.mul( 2.7 ) ) )
-		).mul( iPos.w.mul( 1.45 ) ).mul( isWater );
+		).mul( iPos.w.mul( 1.3 ) ).mul( isWater );
 
 		const relXZ = wrapCentered( iPos.xz.add( buzz.xz ).sub( shared.pan ), tile );
 		const edgeR = max( abs( relXZ.x ), abs( relXZ.y ) ).div( tile.mul( 0.5 ) );
-		const tileFade = smoothstep( 0.78, 0.98, edgeR ).oneMinus();
+		const tileFade = smoothstep( 0.8, 0.98, edgeR ).oneMinus();
 
 		const sc = iPos.w.mul( tileFade );
-		const rotated = rotateYXZ( positionGeometry, iShape.x, float( 0 ), float( 0 ) );
-		const yOut = rotated.y.mul( sc ).add( iPos.y ).add( buzz.y ).mul( shared.flatten.oneMinus() ).sub( shared.flatten.mul( 0.06 ) );
+		const shaped = vec3( positionGeometry.x, positionGeometry.y.mul( iCol.z.max( 0.45 ) ), positionGeometry.z );
+		const rotated = rotateYXZ( shaped, iShape.x, float( 0 ), float( 0 ) );
+		const yOut = rotated.y.mul( sc ).add( iPos.y ).add( buzz.y ).mul( shared.flatten.oneMinus() ).sub( shared.flatten.mul( 0.05 ) );
 		fineMat.positionNode = vec3( relXZ.x.add( rotated.x.mul( sc ) ), yOut, relXZ.y.add( rotated.z.mul( sc ) ) );
 
-		const vNorm = varying( safeNorm( modelWorldMatrix.mul( vec4( rotateYXZ( normalGeometry, iShape.x, float( 0 ), float( 0 ) ), 0 ) ).xyz ) );
+		const nLocal = safeNorm( rotateYXZ( normalGeometry.div( vec3( 1, iCol.z.max( 0.45 ), 1 ) ), iShape.x, float( 0 ), float( 0 ) ) );
+		const vNorm = varying( safeNorm( modelWorldMatrix.mul( vec4( nLocal, 0 ) ).xyz ) );
 		const vMeta = varying( iCol.xy );
 
 		const nWorld = safeNorm( vNorm );
 		const viewDir = safeNorm( cameraPosition.sub( positionWorld ) );
 		const labelTint = mix( shared.trueColor, shared.accentColor, vMeta.y.mul( 0.7 ) );
-		fineMat.colorNode = semShade( nWorld, viewDir, vMeta.x, float( 0.85 ), labelTint );
-		fineMat.opacityNode = shared.weight.mul( mix( float( 0.9 ), float( 0.72 ), isWater ) );
+		fineMat.colorNode = semShade( nWorld, viewDir, vMeta.x, float( 0.72 ), float( 0.4 ), labelTint, false );
+		fineMat.opacityNode = shared.weight.mul( mix( float( 1.0 ), float( 0.78 ), isWater ) );
 
 	}
 
 	const fineMesh = new THREE.Mesh( fineBuf.geometry, fineMat );
 	fineMesh.name = 'Nanoscale fine detail';
-	fineMesh.renderOrder = - 9;
+	fineMesh.renderOrder = - 8;
 	fineMesh.frustumCulled = false;
 	fineMesh.raycast = () => {};
 	group.add( fineMesh );
@@ -2292,50 +2602,224 @@ function createNanoscaleLayer() {
 		const rand = seeded( profile.seed ^ 0x27d4eb2d );
 		const fPos = featBuf.pos, fShape = featBuf.shape, fCol = featBuf.col;
 
+		// Track top-disc anchors so leaf membrane particles can sit right on the thylakoids.
+		const stackAnchors = [];
+
 		if ( profile.isLeaf ) {
 
-			// Tilted coin stacks of chloroplast thylakoid membranes (grana), angled so
-			// the stacked coin rims stand out crisply even when viewed from straight above.
+			// Three camera-safe tiers of chloroplast grana (stacks of coin-like thylakoid discs):
+			// - Coarse stacks (tile 16, r >= 2.25, y <= 1.15) frame the outer s = -6.5 (316 nm) view.
+			// - Medium stacks (tile 16, r in [1.05, 1.9], y <= 0.48) bridge the s = -6.5 midground.
+			// - Fine stacks (tile 2.4, y <= 0.15) fill s = -7.5 (31.6 nm) well below camY = 0.22.
 			let idx = 0;
-			const stacks = 34;
-			for ( let s = 0; s < stacks && idx < FEAT_COUNT; s ++ ) {
 
-				const fineStack = s >= 24;
-				const tile = fineStack ? 4.0 : 16.0;
-				const coins = fineStack ? 10 : 14;
-				// Place stack 0 right next to (0, 0) so its stacked coins sweep across centre frame.
-				const cx = s === 0 ? 0.55 : s === 24 ? - 0.18 : ( rand() - 0.5 ) * tile;
-				const cz = s === 0 ? 0.32 : s === 24 ? - 0.12 : ( rand() - 0.5 ) * tile;
-				const radius = fineStack ? 0.36 + rand() * 0.24 : 1.15 + rand() * 0.85;
-				const tiltX = ( 0.45 + rand() * 0.48 ) * ( rand() < 0.5 ? 1 : - 1 );
-				const tiltZ = ( 0.3 + rand() * 0.4 ) * ( rand() < 0.5 ? 1 : - 1 );
+			// Coarse tier: 24 stacks x 10 coins, strictly clear of the s = -7.5 centre zone.
+			const coarseCount = 24;
+			for ( let s = 0; s < coarseCount && idx < FEAT_COUNT; s ++ ) {
+
+				const tile = 16.0;
+				const coins = 10;
+				let cx, cz;
+				if ( s < 8 ) {
+
+					const a = ( s / 8 ) * TAU + 0.32 + ( rand() - 0.5 ) * 0.2;
+					const dist = 2.45 + ( s % 2 ) * 0.65 + rand() * 0.55;
+					cx = Math.cos( a ) * dist;
+					cz = Math.sin( a ) * dist - 0.45;
+
+				} else {
+
+					cx = ( rand() - 0.5 ) * tile;
+					cz = ( rand() - 0.5 ) * tile;
+
+				}
+
+				if ( Math.hypot( cx, cz ) < 2.25 || Math.hypot( cx, cz - 0.18 ) < 2.25 ) {
+
+					const a = rand() * TAU;
+					const r = 2.4 + rand() * 4.8;
+					cx = Math.cos( a ) * r;
+					cz = Math.sin( a ) * r;
+
+				}
+
+				const radius = 0.44 + rand() * 0.28;
+				const tiltX = ( 0.24 + rand() * 0.22 ) * ( rand() < 0.5 ? 1 : - 1 );
+				const tiltZ = ( 0.14 + rand() * 0.18 ) * ( rand() < 0.5 ? 1 : - 1 );
 				const yaw = rand() * TAU;
-				// Exact rotated +Y axis from rotateYXZ so coins stack flush along their shared normal.
+
+				// Exact rotated basis from rotateYXZ so coins stack flush along their shared axis.
 				const cy = Math.cos( yaw ), syaw = Math.sin( yaw );
 				const cp = Math.cos( tiltX ), sp = Math.sin( tiltX );
 				const cr = Math.cos( tiltZ ), sr = Math.sin( tiltZ );
-				const step = radius * 0.29;
-				const sx = ( - sr * cy + cr * sp * syaw ) * step;
-				const sy = ( cr * cp ) * step;
-				const sz = ( cr * sp * cy + sr * syaw ) * step;
+				const axX = - sr * cy + cr * sp * syaw;
+				const axY = cr * cp;
+				const axZ = cr * sp * cy + sr * syaw;
+				const step = radius * 0.24;
 
 				for ( let c = 0; c < coins && idx < FEAT_COUNT; c ++, idx ++ ) {
 
 					const k = c - coins * 0.35;
-					fPos[ idx * 4 ] = cx + sx * k;
-					fPos[ idx * 4 + 1 ] = Math.max( 0.02, 0.08 + sy * c );
-					fPos[ idx * 4 + 2 ] = cz + sz * k;
-					fPos[ idx * 4 + 3 ] = radius * ( 0.94 + rand() * 0.1 );
+					const px = cx + axX * step * k;
+					const py = 0.04 + axY * step * c;
+					const pz = cz + axZ * step * k;
+					const r = radius * ( 0.94 + rand() * 0.1 );
+
+					fPos[ idx * 4 ] = px;
+					fPos[ idx * 4 + 1 ] = py;
+					fPos[ idx * 4 + 2 ] = pz;
+					fPos[ idx * 4 + 3 ] = r;
 
 					fShape[ idx * 4 ] = yaw;
 					fShape[ idx * 4 + 1 ] = tiltX;
 					fShape[ idx * 4 + 2 ] = tiltZ;
 					fShape[ idx * 4 + 3 ] = tile;
 
-					fCol[ idx * 4 ] = 0.16;
+					fCol[ idx * 4 ] = 0.18;
 					fCol[ idx * 4 + 1 ] = rand();
 					fCol[ idx * 4 + 2 ] = 0;
-					fCol[ idx * 4 + 3 ] = fineStack ? 1 : 0;
+					fCol[ idx * 4 + 3 ] = 0;
+
+					if ( c === coins - 1 ) {
+
+						stackAnchors.push( { x: px, y: py, z: pz, r, axX, axY, axZ, tile, fine: false } );
+
+					}
+
+				}
+
+			}
+
+			// Medium midground ring: 10 stacks x 8 coins at r in [1.05, 1.95] for s = -6.5 richness.
+			const midCount = 10;
+			for ( let s = 0; s < midCount && idx < FEAT_COUNT; s ++ ) {
+
+				const tile = 16.0;
+				const coins = 8;
+				const a = ( s / midCount ) * TAU + 0.18 + ( rand() - 0.5 ) * 0.22;
+				const dist = 1.15 + rand() * 0.72;
+				let cx = Math.cos( a ) * dist;
+				let cz = Math.sin( a ) * dist - 0.25;
+				if ( Math.hypot( cx, cz - 0.18 ) < 1.02 ) {
+
+					cx = Math.cos( a ) * 1.28;
+					cz = Math.sin( a ) * 1.28 - 0.35;
+
+				}
+
+				const radius = 0.24 + rand() * 0.12;
+				const tiltX = ( 0.24 + rand() * 0.22 ) * ( rand() < 0.5 ? 1 : - 1 );
+				const tiltZ = ( 0.14 + rand() * 0.18 ) * ( rand() < 0.5 ? 1 : - 1 );
+				const yaw = rand() * TAU;
+
+				const cy = Math.cos( yaw ), syaw = Math.sin( yaw );
+				const cp = Math.cos( tiltX ), sp = Math.sin( tiltX );
+				const cr = Math.cos( tiltZ ), sr = Math.sin( tiltZ );
+				const axX = - sr * cy + cr * sp * syaw;
+				const axY = cr * cp;
+				const axZ = cr * sp * cy + sr * syaw;
+				const step = radius * 0.23;
+
+				for ( let c = 0; c < coins && idx < FEAT_COUNT; c ++, idx ++ ) {
+
+					const k = c - coins * 0.35;
+					const px = cx + axX * step * k;
+					const py = 0.025 + axY * step * c;
+					const pz = cz + axZ * step * k;
+					const r = radius * ( 0.94 + rand() * 0.1 );
+
+					fPos[ idx * 4 ] = px;
+					fPos[ idx * 4 + 1 ] = py;
+					fPos[ idx * 4 + 2 ] = pz;
+					fPos[ idx * 4 + 3 ] = r;
+
+					fShape[ idx * 4 ] = yaw;
+					fShape[ idx * 4 + 1 ] = tiltX;
+					fShape[ idx * 4 + 2 ] = tiltZ;
+					fShape[ idx * 4 + 3 ] = tile;
+
+					fCol[ idx * 4 ] = 0.18;
+					fCol[ idx * 4 + 1 ] = rand();
+					fCol[ idx * 4 + 2 ] = 0;
+					fCol[ idx * 4 + 3 ] = 0;
+
+					if ( c === coins - 1 ) {
+
+						stackAnchors.push( { x: px, y: py, z: pz, r, axX, axY, axZ, tile, fine: false } );
+
+					}
+
+				}
+
+			}
+
+			// Fine tier: 36 compact grana stacks inside tile = 2.4 framing s = -7.5 (31.6 nm).
+			const heroFine = [
+				{ x: - 0.21, z: - 0.19, r: 0.105, coins: 8, tx: 0.38, tz: 0.22, yaw: 0.4 },
+				{ x: 0.22, z: - 0.16, r: 0.112, coins: 8, tx: 0.34, tz: - 0.24, yaw: 2.1 },
+				{ x: - 0.03, z: - 0.36, r: 0.102, coins: 7, tx: 0.42, tz: 0.14, yaw: 1.1 },
+				{ x: 0.18, z: 0.07, r: 0.082, coins: 6, tx: - 0.3, tz: 0.2, yaw: 3.8 },
+				{ x: - 0.24, z: 0.06, r: 0.086, coins: 6, tx: 0.32, tz: - 0.18, yaw: 5.0 },
+				{ x: 0.02, z: - 0.11, r: 0.064, coins: 5, tx: 0.35, tz: 0.16, yaw: 0.9 }
+			];
+			const fineCount = 36;
+			for ( let s = 0; s < fineCount && idx < FEAT_COUNT; s ++ ) {
+
+				const tile = 2.4;
+				const preset = s < heroFine.length ? heroFine[ s ] : null;
+				let cx = preset ? preset.x : ( rand() - 0.5 ) * tile;
+				let cz = preset ? preset.z : ( rand() - 0.5 ) * tile;
+				if ( ! preset && Math.hypot( cx, cz + 0.12 ) < 0.38 ) {
+
+					const a = rand() * TAU;
+					const r = 0.42 + rand() * 0.65;
+					cx = Math.cos( a ) * r;
+					cz = Math.sin( a ) * r - 0.1;
+
+				}
+
+				const radius = preset ? preset.r : 0.068 + rand() * 0.048;
+				const coins = preset ? preset.coins : 7;
+				const tiltX = preset ? preset.tx : ( 0.26 + rand() * 0.22 ) * ( rand() < 0.5 ? 1 : - 1 );
+				const tiltZ = preset ? preset.tz : ( 0.14 + rand() * 0.18 ) * ( rand() < 0.5 ? 1 : - 1 );
+				const yaw = preset ? preset.yaw : rand() * TAU;
+
+				const cy = Math.cos( yaw ), syaw = Math.sin( yaw );
+				const cp = Math.cos( tiltX ), sp = Math.sin( tiltX );
+				const cr = Math.cos( tiltZ ), sr = Math.sin( tiltZ );
+				const axX = - sr * cy + cr * sp * syaw;
+				const axY = cr * cp;
+				const axZ = cr * sp * cy + sr * syaw;
+				const step = radius * 0.22;
+
+				for ( let c = 0; c < coins && idx < FEAT_COUNT; c ++, idx ++ ) {
+
+					const k = c - coins * 0.35;
+					const px = cx + axX * step * k;
+					const py = 0.012 + axY * step * c;
+					const pz = cz + axZ * step * k;
+					const r = radius * ( 0.94 + rand() * 0.1 );
+
+					fPos[ idx * 4 ] = px;
+					fPos[ idx * 4 + 1 ] = py;
+					fPos[ idx * 4 + 2 ] = pz;
+					fPos[ idx * 4 + 3 ] = r;
+
+					fShape[ idx * 4 ] = yaw;
+					fShape[ idx * 4 + 1 ] = tiltX;
+					fShape[ idx * 4 + 2 ] = tiltZ;
+					fShape[ idx * 4 + 3 ] = tile;
+
+					fCol[ idx * 4 ] = 0.18;
+					fCol[ idx * 4 + 1 ] = rand();
+					fCol[ idx * 4 + 2 ] = 0;
+					fCol[ idx * 4 + 3 ] = 1;
+
+					if ( c === coins - 1 ) {
+
+						stackAnchors.push( { x: px, y: py, z: pz, r, axX, axY, axZ, tile, fine: true, hero: s < heroFine.length } );
+
+					}
 
 				}
 
@@ -2348,13 +2832,22 @@ function createNanoscaleLayer() {
 			// Ceaselessly jostling 3D bulk of liquid water clusters + hydrated salt ions.
 			for ( let i = 0; i < FEAT_COUNT; i ++ ) {
 
-				const fineTier = i >= 220;
-				const tile = fineTier ? 2.0 : 16.0;
-				const x = ( rand() - 0.5 ) * tile;
-				const z = ( rand() - 0.5 ) * tile;
-				const y = ( rand() - 0.35 ) * ( fineTier ? 0.55 : 2.1 );
+				const fineTier = i >= 280;
+				const tile = fineTier ? 2.0 : 14.0;
+				let x = ( rand() - 0.5 ) * tile;
+				let z = ( rand() - 0.5 ) * tile;
+				if ( ! fineTier && Math.hypot( x, z ) < 1.2 ) {
+
+					const a = rand() * TAU;
+					const r = 1.25 + rand() * 5.0;
+					x = Math.cos( a ) * r;
+					z = Math.sin( a ) * r;
+
+				}
+
+				const y = fineTier ? ( rand() - 0.55 ) * 0.18 : ( rand() - 0.45 ) * 0.85;
 				const ion = profile.salt > 0.05 && rand() < 0.14 * profile.salt ? 1 : 0;
-				const scale = ( fineTier ? 0.045 + rand() * 0.085 : 0.28 + rand() * 0.58 ) * ( ion ? 1.35 : 1.0 );
+				const scale = ( fineTier ? 0.026 + rand() * 0.044 : 0.18 + rand() * 0.28 ) * ( ion ? 1.3 : 1.0 );
 
 				fPos[ i * 4 ] = x;
 				fPos[ i * 4 + 1 ] = y;
@@ -2377,38 +2870,130 @@ function createNanoscaleLayer() {
 
 		} else {
 
-			// Stepped nanoscale crystal terraces, growth pyramids & cleaved nanosteps.
+			// Stepped nanoscale crystal terraces, growth pyramids & cleaved nanosteps across
+			// three camera-safe tiers (coarse outside r >= 2.2, midground ring, fine for s = -7.5).
 			let idx = 0;
-			const mounds = 68;
-			for ( let m = 0; m < mounds && idx < FEAT_COUNT; m ++ ) {
+			const coarseMounds = 36;
+			for ( let m = 0; m < coarseMounds && idx < FEAT_COUNT; m ++ ) {
 
-				const fineMound = m >= 38;
-				const tile = fineMound ? 2.0 : 16.0;
-				const layers = fineMound ? 6 : 8;
-				const cx = m === 0 ? 0.35 : m === 38 ? - 0.08 : ( rand() - 0.5 ) * tile;
-				const cz = m === 0 ? 0.22 : m === 38 ? 0.06 : ( rand() - 0.5 ) * tile;
-				const baseR = fineMound ? 0.16 + rand() * 0.34 : 0.72 + rand() * 1.9;
+				const tile = 16.0;
+				const layers = 6;
+				let cx, cz;
+				if ( m < 8 ) {
+
+					const a = ( m / 8 ) * TAU + 0.25 + ( rand() - 0.5 ) * 0.2;
+					const dist = 2.4 + rand() * 1.1;
+					cx = Math.cos( a ) * dist;
+					cz = Math.sin( a ) * dist - 0.4;
+
+				} else {
+
+					cx = ( rand() - 0.5 ) * tile;
+					cz = ( rand() - 0.5 ) * tile;
+
+				}
+
+				if ( Math.hypot( cx, cz ) < 2.2 || Math.hypot( cx, cz - 0.18 ) < 2.2 ) {
+
+					const a = rand() * TAU;
+					const r = 2.35 + rand() * 5.0;
+					cx = Math.cos( a ) * r;
+					cz = Math.sin( a ) * r;
+
+				}
+
+				const baseR = 0.54 + rand() * 0.85;
 				const orient = profile.spec.symmetry > 0 ? Math.floor( rand() * profile.spec.symmetry ) * ( TAU / profile.spec.symmetry ) : rand() * TAU;
 
 				for ( let l = 0; l < layers && idx < FEAT_COUNT; l ++, idx ++ ) {
 
-					const shrink = 1 - ( l / layers ) * 0.78;
+					const shrink = 1 - ( l / layers ) * 0.76;
 					const r = baseR * shrink;
-					const h = baseR * ( 0.07 + 0.04 * ( 1 - profile.spec.cleavage ) );
-					fPos[ idx * 4 ] = cx + ( rand() - 0.5 ) * baseR * 0.12 * l;
+					const h = baseR * ( 0.055 + 0.03 * ( 1 - profile.spec.cleavage ) );
+					fPos[ idx * 4 ] = cx + ( rand() - 0.5 ) * baseR * 0.1 * l;
 					fPos[ idx * 4 + 1 ] = 0.02 + l * h * 0.95;
-					fPos[ idx * 4 + 2 ] = cz + ( rand() - 0.5 ) * baseR * 0.12 * l;
+					fPos[ idx * 4 + 2 ] = cz + ( rand() - 0.5 ) * baseR * 0.1 * l;
 					fPos[ idx * 4 + 3 ] = r;
 
 					fShape[ idx * 4 ] = orient;
-					fShape[ idx * 4 + 1 ] = ( rand() - 0.5 ) * 0.06 * ( 1 - profile.spec.cleavage );
-					fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.06 * ( 1 - profile.spec.cleavage );
+					fShape[ idx * 4 + 1 ] = ( rand() - 0.5 ) * 0.05 * ( 1 - profile.spec.cleavage );
+					fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.05 * ( 1 - profile.spec.cleavage );
 					fShape[ idx * 4 + 3 ] = tile;
 
-					fCol[ idx * 4 ] = 0.14 + ( 1 - profile.spec.cleavage ) * 0.14;
+					fCol[ idx * 4 ] = 0.14 + ( 1 - profile.spec.cleavage ) * 0.1;
 					fCol[ idx * 4 + 1 ] = rand();
 					fCol[ idx * 4 + 2 ] = 0;
-					fCol[ idx * 4 + 3 ] = fineMound ? 1 : 0;
+					fCol[ idx * 4 + 3 ] = 0;
+
+				}
+
+			}
+
+			const midMounds = 12;
+			for ( let m = 0; m < midMounds && idx < FEAT_COUNT; m ++ ) {
+
+				const tile = 16.0;
+				const layers = 6;
+				const a = ( m / midMounds ) * TAU + 0.2 + ( rand() - 0.5 ) * 0.2;
+				const dist = 1.15 + rand() * 0.7;
+				const cx = Math.cos( a ) * dist;
+				const cz = Math.sin( a ) * dist - 0.25;
+				const baseR = 0.28 + rand() * 0.18;
+				const orient = profile.spec.symmetry > 0 ? Math.floor( rand() * profile.spec.symmetry ) * ( TAU / profile.spec.symmetry ) : rand() * TAU;
+
+				for ( let l = 0; l < layers && idx < FEAT_COUNT; l ++, idx ++ ) {
+
+					const shrink = 1 - ( l / layers ) * 0.76;
+					const r = baseR * shrink;
+					const h = baseR * ( 0.06 + 0.03 * ( 1 - profile.spec.cleavage ) );
+					fPos[ idx * 4 ] = cx + ( rand() - 0.5 ) * baseR * 0.1 * l;
+					fPos[ idx * 4 + 1 ] = 0.015 + l * h * 0.92;
+					fPos[ idx * 4 + 2 ] = cz + ( rand() - 0.5 ) * baseR * 0.1 * l;
+					fPos[ idx * 4 + 3 ] = r;
+
+					fShape[ idx * 4 ] = orient;
+					fShape[ idx * 4 + 1 ] = ( rand() - 0.5 ) * 0.04 * ( 1 - profile.spec.cleavage );
+					fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.04 * ( 1 - profile.spec.cleavage );
+					fShape[ idx * 4 + 3 ] = tile;
+
+					fCol[ idx * 4 ] = 0.14 + ( 1 - profile.spec.cleavage ) * 0.1;
+					fCol[ idx * 4 + 1 ] = rand();
+					fCol[ idx * 4 + 2 ] = 0;
+					fCol[ idx * 4 + 3 ] = 0;
+
+				}
+
+			}
+
+			const fineMounds = 48;
+			for ( let m = 0; m < fineMounds && idx < FEAT_COUNT; m ++ ) {
+
+				const tile = 2.4;
+				const layers = 6;
+				const cx = m === 0 ? - 0.18 : m === 1 ? 0.2 : m === 2 ? - 0.02 : ( rand() - 0.5 ) * tile;
+				const cz = m === 0 ? - 0.16 : m === 1 ? - 0.14 : m === 2 ? - 0.34 : ( rand() - 0.5 ) * tile;
+				const baseR = 0.1 + rand() * 0.14;
+				const orient = profile.spec.symmetry > 0 ? Math.floor( rand() * profile.spec.symmetry ) * ( TAU / profile.spec.symmetry ) : rand() * TAU;
+
+				for ( let l = 0; l < layers && idx < FEAT_COUNT; l ++, idx ++ ) {
+
+					const shrink = 1 - ( l / layers ) * 0.76;
+					const r = baseR * shrink;
+					const h = baseR * ( 0.065 + 0.03 * ( 1 - profile.spec.cleavage ) );
+					fPos[ idx * 4 ] = cx + ( rand() - 0.5 ) * baseR * 0.1 * l;
+					fPos[ idx * 4 + 1 ] = 0.008 + l * h * 0.9;
+					fPos[ idx * 4 + 2 ] = cz + ( rand() - 0.5 ) * baseR * 0.1 * l;
+					fPos[ idx * 4 + 3 ] = r;
+
+					fShape[ idx * 4 ] = orient;
+					fShape[ idx * 4 + 1 ] = ( rand() - 0.5 ) * 0.04 * ( 1 - profile.spec.cleavage );
+					fShape[ idx * 4 + 2 ] = ( rand() - 0.5 ) * 0.04 * ( 1 - profile.spec.cleavage );
+					fShape[ idx * 4 + 3 ] = tile;
+
+					fCol[ idx * 4 ] = 0.14 + ( 1 - profile.spec.cleavage ) * 0.1;
+					fCol[ idx * 4 + 1 ] = rand();
+					fCol[ idx * 4 + 2 ] = 0;
+					fCol[ idx * 4 + 3 ] = 1;
 
 				}
 
@@ -2422,17 +3007,87 @@ function createNanoscaleLayer() {
 		featBuf.shapeAttr.needsUpdate = true;
 		featBuf.colAttr.needsUpdate = true;
 
-		// Populate fine sub-20 nm details: photosystem complexes on leaf membranes,
-		// ultra-fine jostling water clusters & ions, or crystal step-edge adatoms.
+		// Populate crisp fine sub-20 nm details:
+		// - Leaf: photosystem & ATP-synthase membrane protein complexes studded directly onto
+		//   thylakoid disc surfaces and stroma lamellae (never large floating balls near the lens).
+		// - Water: rapid thermally buzzing hydration micro-clusters.
+		// - Minerals: step-edge adatoms and nanocrystallites perched cleanly on terrace surfaces.
 		const nPos = fineBuf.pos, nShape = fineBuf.shape, nCol = fineBuf.col;
+		const heroAnchors = stackAnchors.filter( a => a.hero );
 		for ( let i = 0; i < FINE_COUNT; i ++ ) {
 
-			const tight = i >= 180;
-			const tile = tight ? 0.5 : 2.0;
-			const x = ( rand() - 0.5 ) * tile;
-			const z = ( rand() - 0.5 ) * tile;
-			const scale = tight ? 0.008 + rand() * 0.018 : 0.025 + rand() * 0.055;
-			const y = profile.isWater ? ( rand() - 0.4 ) * ( tight ? 0.22 : 0.65 ) : 0.02 + rand() * ( tight ? 0.06 : 0.18 );
+			let x, y, z, scale, tile, aspectY = 0.72;
+
+			if ( profile.isLeaf && stackAnchors.length > 0 && i < 320 ) {
+
+				// Concentrate crisp membrane protein complexes on the hero fine grana discs for s = -7.5
+				// and distribute the rest across every coarse, medium and fine granum stack.
+				const anchor = heroAnchors.length > 0 && i < 84
+					? heroAnchors[ i % heroAnchors.length ]
+					: stackAnchors[ i % stackAnchors.length ];
+				const radial = Math.sqrt( rand() ) * anchor.r * 0.84;
+				const theta = rand() * TAU;
+				// Build an orthonormal tangent pair perpendicular to the tilted disc axis.
+				let tx = - anchor.axZ, ty = 0, tz = anchor.axX;
+				const tLen = Math.hypot( tx, tz );
+				if ( tLen > 1e-4 ) {
+
+					tx /= tLen;
+					tz /= tLen;
+
+				} else {
+
+					tx = 1;
+					tz = 0;
+
+				}
+
+				const bx = anchor.axY * tz - anchor.axZ * ty;
+				const by = anchor.axZ * tx - anchor.axX * tz;
+				const bz = anchor.axX * ty - anchor.axY * tx;
+				const u = Math.cos( theta ) * radial;
+				const v = Math.sin( theta ) * radial;
+				const lift = anchor.r * 0.18;
+
+				x = anchor.x + tx * u + bx * v + anchor.axX * lift;
+				y = Math.max( 0.008, anchor.y + ty * u + by * v + anchor.axY * lift );
+				z = anchor.z + tz * u + bz * v + anchor.axZ * lift;
+				scale = anchor.fine ? 0.006 + rand() * 0.009 : 0.02 + rand() * 0.032;
+				tile = anchor.tile;
+				aspectY = 0.65;
+
+			} else if ( profile.isLeaf ) {
+
+				// Membrane particles studded across the stroma lamellae ribbons at s = -6.5 and s = -7.5.
+				const tight = i >= 410;
+				tile = tight ? 1.4 : 8.0;
+				x = ( rand() - 0.5 ) * tile;
+				z = ( rand() - 0.5 ) * tile;
+				scale = tight ? 0.006 + rand() * 0.01 : 0.022 + rand() * 0.036;
+				y = 0.006 + scale * 0.45;
+				aspectY = 0.62;
+
+			} else if ( profile.isWater ) {
+
+				const tight = i >= 260;
+				tile = tight ? 1.2 : 6.0;
+				x = ( rand() - 0.5 ) * tile;
+				z = ( rand() - 0.5 ) * tile;
+				scale = tight ? 0.008 + rand() * 0.014 : 0.022 + rand() * 0.038;
+				y = ( rand() - 0.5 ) * ( tight ? 0.1 : 0.35 );
+				aspectY = 0.92;
+
+			} else {
+
+				const tight = i >= 260;
+				tile = tight ? 1.4 : 8.0;
+				x = ( rand() - 0.5 ) * tile;
+				z = ( rand() - 0.5 ) * tile;
+				scale = tight ? 0.006 + rand() * 0.012 : 0.02 + rand() * 0.038;
+				y = 0.006 + rand() * ( tight ? 0.02 : 0.06 );
+				aspectY = 0.58;
+
+			}
 
 			nPos[ i * 4 ] = x;
 			nPos[ i * 4 + 1 ] = y;
@@ -2445,9 +3100,9 @@ function createNanoscaleLayer() {
 			nShape[ i * 4 + 3 ] = tile;
 
 			const ion = profile.isWater && profile.salt > 0.05 && rand() < 0.15 * profile.salt ? 1 : 0;
-			nCol[ i * 4 ] = 0.45 + rand() * 0.5;
+			nCol[ i * 4 ] = 0.3 + rand() * 0.4;
 			nCol[ i * 4 + 1 ] = ion;
-			nCol[ i * 4 + 2 ] = 0;
+			nCol[ i * 4 + 2 ] = aspectY;
 			nCol[ i * 4 + 3 ] = 0;
 
 		}
@@ -2476,7 +3131,7 @@ function createNanoscaleLayer() {
 		setSite,
 		update( frame ) {
 
-			applyFrameUniforms( shared, frame, bounds.top, bounds.bottom );
+			applyFrameUniforms( shared, frame, bounds.top, bounds.bottom, 0.15 );
 
 		},
 		pick() {

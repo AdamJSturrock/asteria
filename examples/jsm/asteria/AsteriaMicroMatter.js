@@ -23,11 +23,11 @@ const PLANCK_LOG = Math.log10( 1.616255e-35 );
 const TAU = Math.PI * 2;
 const MAX_ATOMS = 4096;
 const MAX_BONDS = 12288;
-const MAX_NEIGHBOURS = 32;
+const MAX_NEIGHBOURS = 48;
 const MAX_NUCLEONS = 320;
 const SPECKLE_COUNT = 1400;
-const SEA_PAIR_COUNT = 48;
-const QUARK_SPARK_COUNT = 24;
+const SEA_PAIR_COUNT = 40;
+const QUARK_SPARK_COUNT = 44;
 const PLANCK_PEARL_COUNT = 160;
 
 const DEFAULT_SPANS = {
@@ -48,9 +48,9 @@ const NEUTRON_RGB = [ 0.37, 0.50, 0.68 ];
 
 // Canonical QCD colour charges chosen so red + green + blue sums to neutral white.
 const QCD_COLOURS = [
-	new THREE.Color().setRGB( 1.0, 0.20, 0.16 ),
-	new THREE.Color().setRGB( 0.18, 0.94, 0.34 ),
-	new THREE.Color().setRGB( 0.20, 0.48, 1.0 )
+	new THREE.Color().setRGB( 1.0, 0.14, 0.10 ),
+	new THREE.Color().setRGB( 0.12, 1.0, 0.28 ),
+	new THREE.Color().setRGB( 0.16, 0.46, 1.0 )
 ];
 
 // Shared scratch objects so update() and pick() never allocate per frame.
@@ -199,52 +199,49 @@ function thermalOffset( phase, time, amp ) {
 }
 
 // Turn shells( Z ) into radial and angular subshell weights for the volumetric
-// orbital raymarcher. Never rings: spherical s, dumbbell p lobes, clover d.
+// orbital raymarcher. Never rings: spherical s, dumbbell p lobes, clover d,
+// separated by true radial nodes so concentric shells read clearly inside.
 function describeOrbitals( Z ) {
 
 	const counts = shells( Z ) || [ 2, 6 ];
 	const nShells = Math.max( 1, counts.length );
 	const outer = counts[ nShells - 1 ] || 1;
-	const outerS = Math.min( outer, 2 );
+	const outerPCount = Math.min( Math.max( 0, outer - 2 ), 6 );
 
-	// Prefer the outermost occupied p and d subshells.
-	let pCount = 0, pShell = 0;
-	let dCount = 0, dShell = 0;
-	for ( let i = 0; i < nShells; i ++ ) {
+	// Inspect the inner subshell right beneath the valence shell (2p for Mg/Si,
+	// 3d for transition metals like Fe, 3p for Ca).
+	let midPCount = 0;
+	let midDCount = 0;
+	if ( nShells >= 3 ) {
 
-		const e = counts[ i ];
-		const p = Math.min( Math.max( 0, e - 2 ), 6 );
-		const d = Math.min( Math.max( 0, e - 8 ), 10 );
-		if ( p > 0 ) {
-
-			pCount = p;
-			pShell = i + 1;
-
-		}
-
-		if ( d > 0 ) {
-
-			dCount = d;
-			dShell = i + 1;
-
-		}
+		const pen = counts[ nShells - 2 ] || 0;
+		midPCount = Math.min( Math.max( 0, pen - 2 ), 6 );
+		midDCount = Math.min( Math.max( 0, pen - 8 ), 10 );
 
 	}
 
-	const rAtom = Math.max( 0.35, ( atomRadius( Z ) || 70 ) * 0.01 );
-	const r1s = Math.max( 0.04, Math.min( 0.35 * rAtom, 0.53 / Math.max( 1, Math.pow( Z, 0.72 ) ) ) );
-	const pAtOuter = pShell === nShells;
-	const rP = pAtOuter ? 0.76 : 0.48;
-	const rD = dShell >= nShells - 1 ? 0.64 : 0.42;
+	// Map empirical atomRadius (25..260 pm) onto an orbital scale (0.086..0.16 Å)
+	// so the whole atom with neighbours reads cleanly near s = -9.8 while its
+	// radial nodes and inner lobes fill the frame cleanly at s = -10.3.
+	const pm = atomRadius( Z ) || 70;
+	const rAtom = THREE.MathUtils.clamp( 0.080 + pm * 0.00033, 0.086, 0.160 );
 
-	// Partially filled p shells show strong directional dumbbell asymmetry;
-	// filled shells still display distinct orthogonal lobe symmetry.
-	const pAsym = pCount === 1 ? 0.95 : pCount === 2 ? 0.65 : pCount <= 5 ? 0.42 : 0.16;
-	const wS = ( outerS / 2 ) * ( dCount > 0 ? 0.55 : pAtOuter ? 0.62 : 1.05 );
-	const wP = pCount > 0 ? ( pAtOuter ? 0.65 + 0.55 * ( pCount / 6 ) : 0.32 ) : 0;
-	const wD = dCount > 0 ? 0.55 + 0.75 * ( dCount / 10 ) : 0;
+	// Outer shell is spherical s for alkali / alkaline earth / transition metals
+	// (Mg 3s2, Fe 4s2), or sculpted p lobes when valence p electrons are present.
+	const outerP = outerPCount > 0 ? 0.45 + 0.55 * ( outerPCount / 6 ) : 0;
+	const midD = midDCount > 0 ? 0.55 + 0.45 * ( midDCount / 10 ) : 0;
+	const midP = midD > 0 ? 0.18 : ( midPCount > 0 ? 0.50 + 0.50 * ( midPCount / 6 ) : 0 );
 
-	return { rAtom, r1s, rP, rD, pAsym, wS, wP, wD, nShells };
+	// Partially filled p subshells favour one primary bonded dumbbell axis; filled
+	// 2p6 still keeps mild coordination polarization and strong octahedral lobes.
+	const activeP = outerPCount > 0 ? outerPCount : midPCount;
+	const pAsym = activeP === 1 ? 0.90 : activeP === 2 ? 0.65 : activeP <= 5 ? 0.45 : 0.22;
+
+	const wOuter = nShells >= 2 ? 1.0 : 0.0;
+	const wMid = nShells >= 3 ? 1.0 : 0.0;
+	const wCore = 1.0;
+
+	return { rAtom, wOuter, wMid, wCore, nShells, outerP, midP, midD, pAsym };
 
 }
 
@@ -253,7 +250,9 @@ function describeOrbitals( Z ) {
 // ---------------------------------------------------------------------------
 
 // Analytical 3D quantum probability density |psi(r, theta, phi)|^2 for one atom.
-// Renders concentric s-shell nodes, orthogonal p dumbbell lobes and 3d clovers.
+// Renders distinct concentric radial shells separated by dark radial nodes
+// (e.g. magnesium's 3s outer shell over its 2p lobes and bright 1s core), plus
+// a delicate central nuclear speck on a dark background.
 const atomVolume = wgslFn( `
 fn atomVolume(
 	hit: vec3f,
@@ -264,11 +263,13 @@ fn atomVolume(
 	shellB: vec4f,
 	axis: vec3f,
 	baseCol: vec3f,
-	colourState: vec4f
+	nucCol: vec3f,
+	colourState: vec4f,
+	viewState: vec4f
 ) -> vec3f {
 
 	let boundR = params.x;
-	let atomR = max( params.y, 0.2 );
+	let atomR = max( params.y, 0.05 );
 	let tClock = params.z;
 	let weight = params.w;
 	if ( weight <= 0.0005 ) { return vec3f( 0.0 ); }
@@ -287,34 +288,51 @@ fn atomVolume(
 	let tFar = min( distToBack, - b + sq );
 	if ( tFar <= tNear ) { return vec3f( 0.0 ); }
 
-	// Align orbital lobes with the atom's nearest bond axis.
+	// Align orbital frame with the nearest bond, tilted slightly off-axis so
+	// orthogonal p and clover d lobes open cleanly toward the camera in 3D.
 	let e3 = axis / max( length( axis ), 1e-5 );
-	let refVec = select( vec3f( 0.0, 1.0, 0.0 ), vec3f( 1.0, 0.0, 0.0 ), abs( e3.y ) > 0.92 );
+	let refVec = select(
+		normalize( vec3f( 0.26, 0.88, 0.40 ) ),
+		normalize( vec3f( 0.88, 0.26, 0.40 ) ),
+		abs( e3.y ) > 0.85
+	);
 	let e1 = normalize( cross( refVec, e3 ) );
 	let e2 = cross( e3, e1 );
 
-	let wS = shellA.x;
-	let wP = shellA.y;
-	let wD = shellA.z;
+	let wOuter = shellA.x;
+	let wMid = shellA.y;
+	let wCore = shellA.z;
 	let nShells = max( shellA.w, 1.0 );
 
-	let r1s = max( shellB.x, 0.03 );
-	let rP = max( shellB.y, 0.2 );
-	let rD = max( shellB.z, 0.2 );
+	let outerP = shellB.x;
+	let midP = shellB.y;
+	let midD = shellB.z;
 	let pAsym = shellB.w;
 
 	let grey = colourState.x;
 	let labels = colourState.y;
 	let bulkLuma = colourState.z;
-	let deepBoost = colourState.w;
+	let speckVis = colourState.w;
+	let invScale = max( viewState.x, 1e-6 );
 
-	let steps = 28;
+	// Desaturate raw CPK colours into a soft, luminous orbital palette that
+	// never clips into flat highlighter paint.
+	let rawLuma = dot( baseCol, vec3f( 0.2126, 0.7152, 0.0722 ) );
+	let rawSoft = mix( vec3f( rawLuma * 0.72 + 0.16 ), baseCol, 0.48 );
+	let peakC = max( rawSoft.x, max( rawSoft.y, rawSoft.z ) );
+	let softTint = rawSoft * ( 0.92 / max( peakC, 0.35 ) );
+	let outerTint = mix( vec3f( 0.30, 0.48, 0.58 ), softTint, 0.68 );
+	let midTint = mix( softTint, vec3f( 0.86, 0.96, 0.96 ), 0.26 );
+	let coreTint = mix( softTint, vec3f( 0.95, 0.98, 1.0 ), 0.56 );
+
+	let dEye = length( ro );
+	let steps = 40;
 	let span = tFar - tNear;
 	let dt = span / f32( steps );
 	let jitter = fract( sin( dot( rd, vec3f( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 );
 
 	var acc = vec3f( 0.0 );
-	for ( var i: i32 = 0; i < 28; i = i + 1 ) {
+	for ( var i: i32 = 0; i < 40; i = i + 1 ) {
 
 		let t = tNear + ( f32( i ) + jitter ) * dt;
 		let q = ro + rd * t;
@@ -328,46 +346,73 @@ fn atomVolume(
 		let uy2 = uy * uy;
 		let uz2 = uz * uz;
 
+		// Polynomial p-lobe and d-clover angular densities (zero pow() floor).
+		let ax = ux2 * ux2 * ( 0.45 + 0.55 * ux2 );
+		let ay = uy2 * uy2 * ( 0.45 + 0.55 * uy2 );
+		let az = uz2 * uz2 * ( 0.45 + 0.55 * uz2 );
+		let pLobes = az * ( 1.0 + 0.65 * pAsym )
+			+ ax * ( 1.0 - 0.22 * pAsym )
+			+ ay * ( 1.0 - 0.32 * pAsym );
+
+		let cloverBase = 4.0 * ( ux2 * uy2 + uy2 * uz2 + uz2 * ux2 );
+		let dz2Term = 3.0 * uz2 - 1.0;
+		let dLobes = cloverBase * cloverBase * 0.95 + dz2Term * dz2Term * 0.22;
+
 		let rn = r / atomR;
-		let edge = 1.0 - smoothstep( boundR * 0.68, boundR, r );
+		let edge = 1.0 - smoothstep( boundR * 0.72, boundR, r );
 
-		// Concentric spherical s-shell probability rings (quantum-microscope look).
-		let wave = sin( rn * nShells * 3.14159265 );
-		let rings = 0.24 + 0.76 * wave * wave;
-		let dS = rings * exp( - rn * 1.95 ) * wS;
+		// When zooming deep inside the atom (below s = -10.5), gently fade shells
+		// left behind the camera so outer layers never flatten the interior view.
+		let behindFade = exp( - max( 0.0, r - dEye * 1.06 ) / max( dEye * 0.52, 0.015 ) );
+		let nearCam = smoothstep( 0.0, max( dEye * 0.14, 0.005 ), t );
+		let vis = edge * behindFade * nearCam;
 
-		// Sculpted 3D p-orbital dumbbells along the bonded axes.
-		let rp = rn / rP;
-		let pRad = rp * rp * exp( - 2.15 * rp ) * 3.0;
-		let pLobe = pow( max( uz2, 0.0001 ), 1.45 ) * ( 1.0 + 0.85 * pAsym )
-			+ pow( max( ux2, 0.0001 ), 1.45 ) * ( 1.0 - 0.35 * pAsym )
-			+ pow( max( uy2, 0.0001 ), 1.45 ) * ( 1.0 - 0.55 * pAsym );
-		let dP = pRad * pLobe * wP;
-
-		// Four-leaf clover d orbitals plus equatorial dz^2 torus.
-		let rdNorm = rn / rD;
-		let dRad = rdNorm * rdNorm * rdNorm * exp( - 2.85 * rdNorm ) * 5.4;
-		let clover = 4.0 * ( ux2 * uy2 + uy2 * uz2 + uz2 * ux2 );
-		let dz2 = 0.25 * pow( 3.0 * uz2 - 1.0, 2.0 );
-		let dD = dRad * ( clover * 0.86 + dz2 * 0.44 ) * wD;
+		// Subtle tangential limb emphasis lets concentric radial nodes read as
+		// clear darker gaps between glowing probability shells.
+		let cosInc = abs( dot( dir, rd ) );
+		let limb = 1.0 - 0.58 * cosInc * cosInc;
+		let limbOuter = 1.0 - 0.72 * cosInc * cosInc;
 
 		// Gentle living quantum phase shimmer.
-		let shimmer = 0.90 + 0.10 * sin( rn * 8.5 - tClock * 1.2 + ux * 3.1 + uy * 2.4 );
-		let dens = ( dS + dP + dD ) * shimmer * edge;
+		let shimmer = 0.92 + 0.08 * sin( rn * 10.0 - tClock * 1.15 + ux * 3.2 + uy * 2.5 );
 
-		let coreMix = clamp( dens * 0.26, 0.0, 0.65 );
-		let shellCol = mix( baseCol, vec3f( 0.94, 0.97, 1.0 ), coreMix );
-		acc = acc + shellCol * dens * ( dt / atomR ) * 0.62;
+		// 1. Outer valence shell (3s for Mg, 2s/2p for C/N/O, 4s for Fe).
+		let rOuter = select( 0.90, 0.80, nShells < 2.5 );
+		let uOut = ( rn - rOuter ) / 0.078;
+		let uTail = ( rn - ( rOuter + 0.11 ) ) / 0.21;
+		let gOuter = exp( - uOut * uOut ) + 0.10 * exp( - uTail * uTail );
+		let outerAng = mix( 0.88 + 0.12 * cos( uz * 3.14159265 ), 0.16 + 1.35 * pLobes, outerP );
+		let dOuter = gOuter * outerAng * limbOuter * wOuter * 0.48;
+
+		// 2. Inner subshell (Mg 2p lobes, Fe 3d clover) separated by radial nodes.
+		let uMid = ( rn - 0.50 ) / 0.076;
+		let gMid = exp( - uMid * uMid );
+		let midAng = 0.08 + pLobes * midP * 1.55 + dLobes * midD * 1.65;
+		let dMid = gMid * midAng * ( 0.45 + 0.55 * limb ) * wMid * 1.05;
+
+		// 3. Bright inner 1s core brightening toward the nucleus.
+		let isSingle = nShells < 1.5;
+		let uCore = ( rn - 0.175 ) / 0.052;
+		let gCoreMulti = exp( - uCore * uCore ) * 1.95 + exp( - ( rn / 0.085 ) * ( rn / 0.085 ) ) * 0.85;
+		let gCoreSingle = exp( - rn * 2.5 ) * 1.65;
+		let dCore = select( gCoreMulti, gCoreSingle, isSingle ) * wCore;
+
+		let sampleCol = ( outerTint * dOuter + midTint * dMid + coreTint * dCore ) * shimmer * vis;
+		acc = acc + sampleCol * ( dt / atomR ) * 0.56;
 
 	}
 
-	// Analytical inner 1s probability peak so zooming deep inside stays silky smooth.
+	// Faint bright nuclear speck at the exact centre, scaling smoothly into
+	// the electron-cloud layer's nucleus below.
 	let tClosest = clamp( - dot( ro, rd ), tNear, tFar );
 	let rClose = length( ro + rd * tClosest );
-	let d1s = exp( - rClose / r1s ) * ( 0.48 + 0.42 * deepBoost ) * ( 1.0 - smoothstep( boundR * 0.68, boundR, rClose ) );
-	acc = acc + mix( baseCol, vec3f( 0.94, 0.97, 1.0 ), 0.58 ) * d1s;
+	let rView = rClose / invScale;
+	let pin = exp( - ( rView * rView ) / ( 0.0044 * 0.0044 ) ) * 1.15;
+	let halo = exp( - ( rView * rView ) / ( 0.0155 * 0.0155 ) ) * 0.24;
+	let speckTint = mix( nucCol, vec3f( 1.0, 0.97, 0.94 ), 0.72 );
+	acc = acc + ( speckTint * pin + mix( softTint, speckTint, 0.55 ) * halo ) * speckVis;
 
-	let compressed = acc / ( vec3f( 1.0 ) + acc * 0.48 );
+	let compressed = acc / ( vec3f( 1.0 ) + acc * 0.44 );
 	let luma = dot( compressed, vec3f( 0.2126, 0.7152, 0.0722 ) );
 	let mono = vec3f( max( luma, luma * bulkLuma * 1.35 ) );
 	let mixed = mix( mono, compressed, labels );
@@ -377,8 +422,9 @@ fn atomVolume(
 }
 ` );
 
-// Lumpy writhing gluon action-density field (lattice QCD look) plus dynamic
-// Y-junction colour-flux tubes joining the three valence quarks.
+// Lumpy writhing gluon action-density field (lattice QCD look) plus sharp
+// Y-junction colour-flux tubes joining the three valence quarks on a dark
+// background.
 const nucleonVolume = wgslFn( `
 fn nucleonVolume(
 	hit: vec3f,
@@ -397,7 +443,7 @@ fn nucleonVolume(
 	let center = centerBound.xyz;
 	let boundR = centerBound.w;
 	let tClock = state.x;
-	let bagBlend = state.y;
+	let focus = state.y;
 	let labels = state.z;
 	let weight = state.w;
 	if ( weight <= 0.0005 ) { return vec3f( 0.0 ); }
@@ -417,74 +463,110 @@ fn nucleonVolume(
 	if ( tFar <= tNear ) { return vec3f( 0.0 ); }
 
 	let junction = ( q0 + q1 + q2 ) * 0.3333333;
-	let ab0 = q0 - junction;
-	let ab1 = q1 - junction;
-	let ab2 = q2 - junction;
-	let invLen0 = 1.0 / max( dot( ab0, ab0 ), 1e-4 );
-	let invLen1 = 1.0 / max( dot( ab1, ab1 ), 1e-4 );
-	let invLen2 = 1.0 / max( dot( ab2, ab2 ), 1e-4 );
+	let v0 = q0 - junction;
+	let v1 = q1 - junction;
+	let v2 = q2 - junction;
+	let w0 = ro - junction;
 
-	let steps = 28;
+	// Analytical ray-to-segment distance for each arm of the Y-shaped flux tube
+	// so the three colour-flux tubes read crisp and flicker-free from any angle.
+	let b0 = dot( rd, v0 );
+	let c0Len = dot( v0, v0 );
+	let d0 = dot( rd, w0 );
+	let e0 = dot( v0, w0 );
+	let s0 = clamp( ( e0 - b0 * d0 ) / max( c0Len - b0 * b0, 1e-6 ), 0.0, 1.0 );
+	let t0 = clamp( s0 * b0 - d0, tNear, tFar );
+	let diff0 = ( ro + rd * t0 ) - ( junction + v0 * s0 );
+	let dist0sq = dot( diff0, diff0 );
+
+	let b1 = dot( rd, v1 );
+	let c1Len = dot( v1, v1 );
+	let e1 = dot( v1, w0 );
+	let s1 = clamp( ( e1 - b1 * d0 ) / max( c1Len - b1 * b1, 1e-6 ), 0.0, 1.0 );
+	let t1 = clamp( s1 * b1 - d0, tNear, tFar );
+	let diff1 = ( ro + rd * t1 ) - ( junction + v1 * s1 );
+	let dist1sq = dot( diff1, diff1 );
+
+	let b2 = dot( rd, v2 );
+	let c2Len = dot( v2, v2 );
+	let e2 = dot( v2, w0 );
+	let s2 = clamp( ( e2 - b2 * d0 ) / max( c2Len - b2 * b2, 1e-6 ), 0.0, 1.0 );
+	let t2 = clamp( s2 * b2 - d0, tNear, tFar );
+	let diff2 = ( ro + rd * t2 ) - ( junction + v2 * s2 );
+	let dist2sq = dot( diff2, diff2 );
+
+	let whiteKnot = vec3f( 0.92, 0.94, 0.98 );
+	let rip0 = 0.84 + 0.16 * sin( s0 * 14.0 - tClock * 4.2 );
+	let rip1 = 0.84 + 0.16 * sin( s1 * 14.0 - tClock * 4.2 + 2.094 );
+	let rip2 = 0.84 + 0.16 * sin( s2 * 14.0 - tClock * 4.2 + 4.189 );
+
+	let arm0 = ( exp( - dist0sq / ( 0.0115 * 0.0115 ) ) * 0.72 + exp( - dist0sq / ( 0.026 * 0.026 ) ) * 0.26 ) * rip0;
+	let arm1 = ( exp( - dist1sq / ( 0.0115 * 0.0115 ) ) * 0.72 + exp( - dist1sq / ( 0.026 * 0.026 ) ) * 0.26 ) * rip1;
+	let arm2 = ( exp( - dist2sq / ( 0.0115 * 0.0115 ) ) * 0.72 + exp( - dist2sq / ( 0.026 * 0.026 ) ) * 0.26 ) * rip2;
+
+	let colArm0 = mix( whiteKnot, c0, smoothstep( 0.0, 0.52, s0 ) );
+	let colArm1 = mix( whiteKnot, c1, smoothstep( 0.0, 0.52, s1 ) );
+	let colArm2 = mix( whiteKnot, c2, smoothstep( 0.0, 0.52, s2 ) );
+
+	let tubeDim = 1.0 - 0.65 * focus;
+	var acc = ( colArm0 * arm0 + colArm1 * arm1 + colArm2 * arm2 ) * tubeDim;
+
+	// Subtle glowing colour-singlet knot where the three Y-arms converge.
+	let tJ = clamp( - dot( w0, rd ), tNear, tFar );
+	let dj = ( ro + rd * tJ ) - junction;
+	let knot = exp( - dot( dj, dj ) / ( 0.018 * 0.018 ) ) * 0.35 * tubeDim;
+	acc = acc + whiteKnot * knot;
+
+	// Volumetric domain-warped gluon action-density lumps (sparse, high-contrast
+	// blobs with dark empty space between them).
+	let steps = 40;
 	let span = tFar - tNear;
 	let dt = span / f32( steps );
 	let jitter = fract( sin( dot( rd, vec3f( 27.131, 91.773, 53.419 ) ) ) * 43758.5453 );
+	let lumpFade = 1.0 - 0.72 * focus;
 
-	var acc = vec3f( 0.0 );
-	for ( var i: i32 = 0; i < 28; i = i + 1 ) {
+	for ( var i: i32 = 0; i < 40; i = i + 1 ) {
 
 		let t = tNear + ( f32( i ) + jitter ) * dt;
 		let q = ro + rd * t;
 		let r = length( q );
-		let edge = 1.0 - smoothstep( boundR * 0.66, boundR, r );
-		let bag = exp( - ( r * r ) / 6.8 ) * edge;
+		let bag = 1.0 - smoothstep( 0.14, 0.285, r );
+		if ( bag <= 0.001 ) { continue; }
 
-		// Writhing domain-warped topological lumps of gluon action density.
-		let w1 = vec3f(
-			sin( q.y * 1.45 + tClock * 1.05 ) + cos( q.z * 1.32 - tClock * 0.78 ),
-			sin( q.z * 1.50 - tClock * 0.92 ) + cos( q.x * 1.38 + tClock * 0.71 ),
-			sin( q.x * 1.42 + tClock * 0.84 ) + cos( q.y * 1.28 - tClock * 0.96 )
+		let qs = q * 19.0;
+		let warp = vec3f(
+			sin( qs.y * 0.95 + tClock * 1.15 ) + cos( qs.z * 0.88 - tClock * 0.85 ),
+			sin( qs.z * 0.98 - tClock * 1.02 ) + cos( qs.x * 0.91 + tClock * 0.79 ),
+			sin( qs.x * 0.93 + tClock * 0.91 ) + cos( qs.y * 0.86 - tClock * 1.08 )
 		);
-		let p1 = q * 1.52 + w1 * 0.44;
+		let p1 = qs * 0.92 + warp * 0.58;
 		let g1 = dot( sin( p1 ), cos( p1.yzx ) );
-		let p2 = p1 * 1.72 - w1 * 0.32 + vec3f( tClock * 0.48, - tClock * 0.39, tClock * 0.33 );
+		let p2 = p1 * 1.65 - warp * 0.38 + vec3f( tClock * 0.55, - tClock * 0.44, tClock * 0.39 );
 		let g2 = dot( sin( p2 ), cos( p2.zxy ) );
-		let field = g1 * 0.68 + g2 * 0.36;
+		let field = g1 * 0.72 + g2 * 0.34;
 
-		let lumpPos = pow( max( field - 0.16, 0.0001 ), 2.2 ) * bag;
-		let lumpNeg = pow( max( - field - 0.20, 0.0001 ), 2.2 ) * bag;
+		let lp = smoothstep( 0.46, 1.22, field );
+		let ln = smoothstep( 0.54, 1.26, - field );
+		let lumpPos = lp * lp * bag;
+		let lumpNeg = ln * ln * bag;
 
-		// Warped Y-junction colour-flux tubes binding the three valence quarks.
-		let qw = q + w1 * 0.15;
-		let ap = qw - junction;
-		let h0 = clamp( dot( ap, ab0 ) * invLen0, 0.0, 1.0 );
-		let h1 = clamp( dot( ap, ab1 ) * invLen1, 0.0, 1.0 );
-		let h2 = clamp( dot( ap, ab2 ) * invLen2, 0.0, 1.0 );
-		let d0 = ap - ab0 * h0;
-		let d1 = ap - ab1 * h1;
-		let d2 = ap - ab2 * h2;
-		let tube0 = exp( - dot( d0, d0 ) * 3.6 );
-		let tube1 = exp( - dot( d1, d1 ) * 3.6 );
-		let tube2 = exp( - dot( d2, d2 ) * 3.6 );
-
-		// Blend live quark colours across the tubes and lumps so the centre sums to white.
+		// Weight gluon lump colour by proximity to the three live valence quarks.
 		let dq0 = q - q0;
 		let dq1 = q - q1;
 		let dq2 = q - q2;
-		let w0 = 1.0 / ( dot( dq0, dq0 ) + 0.55 ) + tube0 * 2.4;
-		let w1c = 1.0 / ( dot( dq1, dq1 ) + 0.55 ) + tube1 * 2.4;
-		let w2c = 1.0 / ( dot( dq2, dq2 ) + 0.55 ) + tube2 * 2.4;
-		let localQcd = ( c0 * w0 + c1 * w1c + c2 * w2c ) / max( w0 + w1c + w2c, 1e-4 );
-		let antiQcd = vec3f( 1.0 ) - localQcd * 0.62;
+		let k0 = 1.0 / ( dot( dq0, dq0 ) + 0.009 );
+		let k1 = 1.0 / ( dot( dq1, dq1 ) + 0.009 );
+		let k2 = 1.0 / ( dot( dq2, dq2 ) + 0.009 );
+		let localQcd = ( c0 * k0 + c1 * k1 + c2 * k2 ) / max( k0 + k1 + k2, 1e-4 );
+		let antiQcd = vec3f( 1.0 ) - localQcd * 0.78;
+		let tintedPos = mix( localQcd, bagTint, 0.08 );
 
-		// Faint outer nucleon skin matching the parent proton/neutron sphere on entry.
-		let shellBand = exp( - pow( ( r - 2.55 ) * 1.45, 2.0 ) ) * bagBlend * 0.36;
-		let flux = ( tube0 + tube1 + tube2 ) * 0.44 * edge;
-		let col = localQcd * ( lumpPos * 0.92 + flux ) + antiQcd * ( lumpNeg * 0.48 ) + bagTint * shellBand;
-		acc = acc + col * dt * 0.23;
+		let col = tintedPos * ( lumpPos * 4.4 ) + antiQcd * ( lumpNeg * 2.4 );
+		acc = acc + col * dt * lumpFade;
 
 	}
 
-	let compressed = acc / ( vec3f( 1.0 ) + acc * 0.58 );
+	let compressed = acc / ( vec3f( 1.0 ) + acc * 0.42 );
 	let luma = dot( compressed, vec3f( 0.2126, 0.7152, 0.0722 ) );
 	let finalCol = mix( vec3f( luma ), compressed, labels );
 	return finalCol * weight;
@@ -492,9 +574,10 @@ fn nucleonVolume(
 }
 ` );
 
-// A quark as an unresolved point of colour charge in its polarized field.
-// Past ~1e-19 m, measured drops to 0: fine field detail and vivid colour
-// dissolve honestly into dim monochrome uncertainty.
+// A quark as a crisp point of colour charge in its swirling polarized field on
+// a dark background. By 1e-19 m, measured drops to 0: the sharp point and vivid
+// colour dissolve honestly into dim near-monochrome uncertainty that hands over
+// to quantum foam.
 const quarkVolume = wgslFn( `
 fn quarkVolume(
 	hit: vec3f,
@@ -506,7 +589,7 @@ fn quarkVolume(
 
 	let center = centerScale.xyz;
 	let invScale = max( centerScale.w, 1e-12 );
-	let boundR = 1.65 * invScale;
+	let boundR = 0.35 * invScale;
 	let tClock = state.x;
 	let measured = state.y;
 	let labels = state.z;
@@ -527,56 +610,78 @@ fn quarkVolume(
 	let tFar = min( distToBack, - b + sq );
 	if ( tFar <= tNear ) { return vec3f( 0.0 ); }
 
-	let steps = 24;
+	let dimMono = vec3f( 0.44, 0.49, 0.58 );
+	let colourAmt = measured * measured * labels;
+	let activeCol = mix( dimMono, qCol, colourAmt );
+	let antiRaw = vec3f( 1.0 ) - qCol * 0.82;
+	let antiCol = mix( dimMono * 0.88, antiRaw, colourAmt );
+	let uncert = 1.0 - measured;
+
+	let steps = 36;
 	let span = tFar - tNear;
 	let dt = span / f32( steps );
 	let dtView = dt / invScale;
 	let jitter = fract( sin( dot( rd, vec3f( 41.123, 19.781, 73.913 ) ) ) * 43758.5453 );
 
-	let dimMono = vec3f( 0.42, 0.46, 0.54 );
-	let activeCol = mix( dimMono, qCol, measured * labels );
-	let antiCol = mix( dimMono, vec3f( 1.0 ) - qCol * 0.72, measured * labels );
-
 	var acc = vec3f( 0.0 );
-	for ( var i: i32 = 0; i < 24; i = i + 1 ) {
+	for ( var i: i32 = 0; i < 36; i = i + 1 ) {
 
 		let t = tNear + ( f32( i ) + jitter ) * dt;
 		// Work in view-width units so the point quark never falsely expands.
 		let p = ( ro + rd * t ) / invScale;
 		let r = length( p );
-		let edge = 1.0 - smoothstep( 1.05, 1.62, r );
+		let edge = 1.0 - smoothstep( 0.19, 0.335, r );
+		if ( edge <= 0.001 ) { continue; }
 
-		// Swirling polarized colour-charge wisps that dissolve past 1e-19 m.
-		let swirl = vec3f(
-			sin( p.y * 4.4 + tClock * 1.15 ) + cos( p.z * 3.9 - tClock * 0.9 ),
-			sin( p.z * 4.6 - tClock * 1.05 ) + cos( p.x * 4.1 + tClock * 0.85 ),
-			sin( p.x * 4.2 + tClock * 0.95 ) + cos( p.y * 3.8 - tClock * 1.1 )
+		// Helical swirl of the polarized chromoelectric field around the charge.
+		let swirlAngle = tClock * 0.72 + 0.34 / ( r + 0.085 );
+		let ca = cos( swirlAngle );
+		let sa = sin( swirlAngle );
+		let ps = vec3f( p.x * ca - p.z * sa, p.y, p.x * sa + p.z * ca );
+
+		let warp = vec3f(
+			sin( ps.y * 18.0 + tClock * 1.1 ) + cos( ps.z * 16.5 - tClock * 0.9 ),
+			sin( ps.z * 19.0 - tClock * 1.0 ) + cos( ps.x * 17.5 + tClock * 0.85 ),
+			sin( ps.x * 17.0 + tClock * 0.95 ) + cos( ps.y * 16.0 - tClock * 1.05 )
 		);
-		let pw = p * 5.2 + swirl * 0.55;
-		let g = dot( sin( pw ), cos( pw.yzx ) );
-		let filaments = pow( max( abs( g ) - 0.15, 0.0001 ), 2.0 ) * measured;
+		let pw = ps * 18.5 + warp * 0.62;
+		let g1 = dot( sin( pw ), cos( pw.yzx ) );
+		let g2 = dot( sin( pw * 1.7 - warp * 0.38 ), cos( pw.zxy * 1.7 ) );
+		let field = g1 * 0.72 + g2 * 0.32;
 
-		// Soft featureless haze remains past the measurement limit.
-		let radialField = exp( - r * mix( 2.2, 3.6, measured ) ) * ( 0.16 + 0.54 * measured );
-		let halo = ( radialField + filaments * exp( - r * 2.4 ) * 0.52 ) * edge;
+		// High-contrast sparse swirling filaments when measured; dark space between.
+		let fPos = smoothstep( 0.44, 1.18, field );
+		let fAnti = smoothstep( 0.56, 1.24, - field );
+		let filPos = fPos * fPos * exp( - r * 5.2 ) * measured;
+		let filAnti = fAnti * fAnti * smoothstep( 0.03, 0.11, r ) * exp( - r * 5.6 ) * measured;
+		let innerCoreField = exp( - r * 14.5 ) * 0.42 * measured;
 
-		let screenBand = smoothstep( 0.16, 0.62, r ) * ( 1.0 - smoothstep( 0.62, 1.35, r ) );
-		let col = mix( activeCol, antiCol, screenBand * 0.35 * measured ) * halo;
-		acc = acc + col * dtView * 0.45;
+		// Past 1e-19 m: fine detail drains into dim near-monochrome uncertainty
+		// ripples matching the quantum foam below.
+		let pu = p * 9.5 + vec3f(
+			sin( p.y * 5.0 + tClock * 0.35 ),
+			cos( p.z * 5.0 - tClock * 0.30 ),
+			sin( p.x * 5.0 + tClock * 0.28 )
+		) * 0.45;
+		let uWave = dot( sin( pu ), cos( pu.yzx ) );
+		let uVeil = ( 0.26 + 0.74 * exp( - abs( uWave ) * 4.4 ) ) * exp( - r * 5.8 ) * uncert * 0.48;
+
+		let measuredCol = activeCol * ( filPos * 2.8 + innerCoreField ) + antiCol * ( filAnti * 1.7 );
+		let uncertCol = dimMono * uVeil;
+		acc = acc + ( measuredCol + uncertCol ) * edge * dtView * 1.65;
 
 	}
 
-	// Exact ray-closest point-like core so it never aliases or falsely expands,
-	// softening honestly into dim haze once past ~1e-19 m.
+	// Exact ray-closest pinpoint colour charge: crisp and saturated when
+	// measured, dissolving cleanly away by s = -19.
 	let tClosest = clamp( - dot( ro, rd ), tNear, tFar );
 	let pClose = ( ro + rd * tClosest ) / invScale;
 	let rClose2 = dot( pClose, pClose );
-	let sharpness = mix( 9.0, 420.0, measured * measured );
-	let corePin = exp( - rClose2 * sharpness ) * mix( 0.22, 1.85, measured );
-	let coreAura = exp( - rClose2 * mix( 3.2, 28.0, measured ) ) * mix( 0.14, 0.44, measured );
-	acc = acc + mix( activeCol, vec3f( 0.96, 0.97, 1.0 ), 0.65 * measured ) * corePin + activeCol * coreAura;
+	let pinCore = exp( - rClose2 * 16000.0 ) * 1.45 * measured;
+	let pinHalo = exp( - rClose2 * 1200.0 ) * 0.72 * measured;
+	acc = acc + mix( activeCol, vec3f( 1.0, 0.98, 0.96 ), 0.34 ) * pinCore + activeCol * pinHalo;
 
-	let compressed = acc / ( vec3f( 1.0 ) + acc * 0.55 );
+	let compressed = acc / ( vec3f( 1.0 ) + acc * 0.42 );
 	return compressed * weight;
 
 }
@@ -740,6 +845,7 @@ function createMoleculeLayer( shared ) {
 
 	const uTime = uniform( 0 );
 	const uWeight = uniform( 0 );
+	const uCloseFade = uniform( new THREE.Vector3( 1, 1, 1 ) ); // coreFade, bondFade, haloFade
 	const uThermal = uniform( 0 );
 	const uHot = uniform( 0 );
 	const uLabels = uniform( 1 );
@@ -816,7 +922,7 @@ function createMoleculeLayer( shared ) {
 			.add( vec3( 0.30, 0.10, 0.02 ).mul( uHot ).mul( nz.mul( 0.5 ).add( 0.5 ) ) );
 
 		coreMat.colorNode = finalCol.mul( vShade );
-		coreMat.opacityNode = disc.mul( vEdge ).mul( uWeight );
+		coreMat.opacityNode = disc.mul( vEdge ).mul( uWeight ).mul( uCloseFade.x );
 
 	}
 
@@ -849,7 +955,7 @@ function createMoleculeLayer( shared ) {
 		const soft = exp( r2.mul( - 3.3 ) ).mul( smoothstep( 0.72, 1.0, r2 ).oneMinus() );
 		const mono = vec3( uBulkLuma.max( 0.24 ) );
 		const col = mix( mono, vTint, uLabels );
-		haloMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( soft ).mul( vFade ).mul( uWeight ).mul( 0.13 );
+		haloMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( soft ).mul( vFade ).mul( uWeight ).mul( uCloseFade.z ).mul( 0.13 );
 
 	}
 
@@ -898,7 +1004,7 @@ function createMoleculeLayer( shared ) {
 		const mono = vec3( uBulkLuma.mul( 0.55 ).add( 0.45 ) );
 		const labelCol = mix( vCol, vec3( 0.94, 0.97, 1.0 ), 0.56 );
 		const col = mix( mono, labelCol, uLabels );
-		bondMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( profile ).mul( endCap ).mul( vFade ).mul( uWeight ).mul( 0.72 );
+		bondMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( profile ).mul( endCap ).mul( vFade ).mul( uWeight ).mul( uCloseFade.y ).mul( 0.72 );
 
 	}
 
@@ -1113,6 +1219,13 @@ function createMoleculeLayer( shared ) {
 			uGrey.value = col.grey ?? 0;
 			uScale.value = scale;
 
+			// Dissolve solid billiard-ball cores cleanly as the volumetric atom
+			// cloud takes over below s = -9.35, leaving s = -9 untouched.
+			const coreFade = THREE.MathUtils.smoothstep( frame.s, - 9.80, - 9.32 );
+			const bondFade = THREE.MathUtils.smoothstep( frame.s, - 9.88, - 9.38 );
+			const haloFade = THREE.MathUtils.smoothstep( frame.s, - 9.95, - 9.42 );
+			uCloseFade.value.set( coreFade, bondFade, haloFade );
+
 			cameraInLocal( frame.camera, group, scale, _tmpVec, uBillboard.value, uViewForward.value );
 			if ( frame.camera ) uCamWorld.value.copy( frame.camera.position );
 			else uCamWorld.value.set( 0, 1, 0 );
@@ -1210,14 +1323,16 @@ function createAtomLayer( shared ) {
 
 	const uEye = uniform( new THREE.Vector3( 0, 2, 0 ) );
 	const uCenter = uniform( new THREE.Vector3( 0, 0, 0 ) );
-	const uParams = uniform( new THREE.Vector4( 2.4, 0.8, 0, 1 ) ); // boundR, atomR, time, weight
-	const uShellA = uniform( new THREE.Vector4( 0.6, 0.9, 0.0, 2.0 ) );
-	const uShellB = uniform( new THREE.Vector4( 0.12, 0.76, 0.64, 0.42 ) );
+	const uParams = uniform( new THREE.Vector4( 0.22, 0.13, 0, 1 ) ); // boundR, atomR, time, weight
+	const uShellA = uniform( new THREE.Vector4( 1.0, 1.0, 1.0, 3.0 ) ); // wOuter, wMid, wCore, nShells
+	const uShellB = uniform( new THREE.Vector4( 0.0, 1.0, 0.0, 0.22 ) ); // outerP, midP, midD, pAsym
 	const uAxis = uniform( new THREE.Vector3( 0.4, 0.8, 0.44 ).normalize() );
 	const uAtomColor = uniform( new THREE.Color( '#ff0d0d' ) );
-	const uColourState = uniform( new THREE.Vector4( 0, 1, 0.45, 0 ) ); // grey, labels, bulkLuma, deepBoost
+	const uNucColor = uniform( new THREE.Color( '#b8565b' ) );
+	const uColourState = uniform( new THREE.Vector4( 0, 1, 0.45, 0.8 ) ); // grey, labels, bulkLuma, speckVis
+	const uViewState = uniform( new THREE.Vector4( 1, 0, 0, 0 ) ); // invScale, unused...
 	const uBillboard = uniform( new THREE.Matrix3() );
-	const uNbrFade = uniform( 0.25 );
+	const uNbrFade = uniform( 0.35 );
 	const uWeight = uniform( 0 );
 	const uLabels = uniform( 1 );
 	const uGrey = uniform( 0 );
@@ -1238,7 +1353,9 @@ function createAtomLayer( shared ) {
 			uShellB,
 			uAxis,
 			uAtomColor,
-			uColourState
+			uNucColor,
+			uColourState,
+			uViewState
 		);
 
 	}
@@ -1269,18 +1386,29 @@ function createAtomLayer( shared ) {
 		const centre = aNbrPos.xyz.add( uCenter );
 		nbrMat.positionNode = centre.add( uBillboard.mul( positionGeometry ).mul( aNbrPos.w ) );
 
+		// Fade out neighbours that drift right up against the camera lens.
+		const camDist = centre.sub( uEye ).length().div( uViewState.x.max( 1e-6 ) );
+		const nearClip = smoothstep( float( 0.35 ), float( 0.95 ), camDist );
+
 		const vCol = varying( aNbrCol.rgb );
 		const vPhase = varying( aNbrCol.w );
+		const vNear = varying( nearClip );
 
 		const q = uv();
 		const r2 = q.dot( q );
+		const r = sqrt( r2.max( 1e-6 ) );
 		const edge = smoothstep( 0.72, 1.0, r2 ).oneMinus();
-		const lobe = cos( q.x.mul( 3.2 ).add( vPhase ) ).mul( cos( q.y.mul( 3.2 ).sub( vPhase ) ) ).mul( 0.16 ).add( 0.88 );
-		const cloud = exp( r2.mul( - 2.6 ) ).mul( 0.56 ).add( exp( r2.mul( - 10.5 ) ).mul( 0.34 ) ).mul( lobe ).mul( edge );
-		const luma = vCol.dot( vec3( 0.2126, 0.7152, 0.0722 ) ).max( 0.25 );
-		const mono = vec3( luma );
-		const tinted = mix( mono, vCol, uLabels );
-		nbrMat.colorNode = mix( tinted, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( cloud ).mul( uNbrFade ).mul( uWeight );
+		const lobe = cos( q.x.mul( 3.2 ).add( vPhase ) ).mul( cos( q.y.mul( 3.2 ).sub( vPhase ) ) ).mul( 0.14 ).add( 0.90 );
+		const outerRing = exp( r.sub( 0.58 ).mul( r.sub( 0.58 ) ).mul( - 36.0 ) ).mul( 0.40 );
+		const coreCloud = exp( r2.mul( - 14.0 ) ).mul( 0.62 ).add( exp( r2.mul( - 4.0 ) ).mul( 0.22 ) );
+		const cloud = coreCloud.add( outerRing ).mul( lobe ).mul( edge );
+
+		// Desaturate neighbour clouds to match the central atom's soft glow.
+		const luma = vCol.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
+		const softCol = mix( vec3( luma.mul( 0.72 ).add( 0.16 ) ), vCol, 0.52 );
+		const mono = vec3( luma.max( 0.25 ) );
+		const tinted = mix( mono, softCol, uLabels );
+		nbrMat.colorNode = mix( tinted, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( cloud ).mul( vNear ).mul( uNbrFade ).mul( uWeight );
 
 	}
 
@@ -1313,11 +1441,18 @@ function createAtomLayer( shared ) {
 
 		const orb = describeOrbitals( currentZ );
 		currentAtomR = orb.rAtom;
-		uParams.value.x = Math.max( 1.4, orb.rAtom * 2.75 );
+		uParams.value.x = orb.rAtom * 1.65;
 		uParams.value.y = orb.rAtom;
-		uShellA.value.set( orb.wS, orb.wP, orb.wD, orb.nShells );
-		uShellB.value.set( orb.r1s, orb.rP, orb.rD, orb.pAsym );
+		uShellA.value.set( orb.wOuter, orb.wMid, orb.wCore, orb.nShells );
+		uShellB.value.set( orb.outerP, orb.midP, orb.midD, orb.pAsym );
 		uAtomColor.value.set( cpk( currentZ ) || '#a0c8ff' );
+
+		const pFrac = currentZ / Math.max( currentZ, currentA );
+		uNucColor.value.setRGB(
+			PROTON_RGB[ 0 ] * pFrac + NEUTRON_RGB[ 0 ] * ( 1 - pFrac ),
+			PROTON_RGB[ 1 ] * pFrac + NEUTRON_RGB[ 1 ] * ( 1 - pFrac ),
+			PROTON_RGB[ 2 ] * pFrac + NEUTRON_RGB[ 2 ] * ( 1 - pFrac )
+		);
 
 		// Gather up to MAX_NEIGHBOURS closest real atoms from the site's lattice.
 		nbrCount = 0;
@@ -1337,7 +1472,7 @@ function createAtomLayer( shared ) {
 				const dy = lat.positions[ i * 4 + 1 ] - cy;
 				const dz = wrap( lat.positions[ i * 4 + 2 ] - cz, sz );
 				const d2 = dx * dx + dy * dy + dz * dz;
-				if ( d2 < 0.25 || d2 > 56.25 ) continue;
+				if ( d2 < 0.25 || d2 > 64.0 ) continue;
 
 				if ( nbrCount < MAX_NEIGHBOURS ) {
 
@@ -1387,7 +1522,7 @@ function createAtomLayer( shared ) {
 
 				const idx = candIdx[ k ];
 				const nZ = lat.numbers[ idx ] || 8;
-				const nR = Math.max( 0.65, ( atomRadius( nZ ) || 70 ) * 0.017 );
+				const nR = THREE.MathUtils.clamp( 0.22 + ( ( atomRadius( nZ ) || 70 ) - 40 ) * 0.0022, 0.22, 0.48 );
 				const o = k * 4;
 				nbrPosData[ o ] = candPos[ k * 3 ];
 				nbrPosData[ o + 1 ] = candPos[ k * 3 + 1 ];
@@ -1450,6 +1585,7 @@ function createAtomLayer( shared ) {
 			}
 
 			const scale = 10 ** ( unitLog - frame.s );
+			const invScale = 10 ** ( frame.s - unitLog );
 			const col = readColour( frame );
 			const w = frame.weight ?? 1;
 
@@ -1465,8 +1601,11 @@ function createAtomLayer( shared ) {
 			uGrey.value = col.grey ?? 0;
 			uColourState.value.x = col.grey ?? 0;
 			uColourState.value.y = col.labels ?? 1;
-			uColourState.value.w = 1 - THREE.MathUtils.smoothstep( frame.s, - 11.4, - 10.0 );
-			uNbrFade.value = 0.24 * THREE.MathUtils.smoothstep( frame.s, - 11.0, - 9.8 );
+			uColourState.value.w = 0.55 + 0.55 * ( 1 - THREE.MathUtils.smoothstep( frame.s, - 10.6, - 9.6 ) );
+			uViewState.value.x = invScale;
+			// Show neighbouring lattice clouds around s = -9.8, then fade them cleanly
+			// before s = -10.3 so they never smudge the inside of the central atom.
+			uNbrFade.value = 0.48 * THREE.MathUtils.smoothstep( frame.s, - 10.18, - 9.62 );
 
 			cameraInLocal( frame.camera, group, scale, uEye.value, uBillboard.value, null );
 
@@ -1491,7 +1630,7 @@ function createAtomLayer( shared ) {
 				const ax = i === 0 ? cx : cx + nbrPosData[ ( i - 1 ) * 4 ];
 				const ay = i === 0 ? cy : cy + nbrPosData[ ( i - 1 ) * 4 + 1 ];
 				const az = i === 0 ? cz : cz + nbrPosData[ ( i - 1 ) * 4 + 2 ];
-				const r = i === 0 ? currentAtomR * 1.15 : nbrPosData[ ( i - 1 ) * 4 + 3 ] * 0.65;
+				const r = i === 0 ? currentAtomR * 1.45 : nbrPosData[ ( i - 1 ) * 4 + 3 ] * 0.72;
 				const Z = i === 0 ? currentZ : nbrZList[ i - 1 ];
 
 				const vx = ax - ox, vy = ay - oy, vz = az - oz;
@@ -1803,6 +1942,7 @@ function createNucleusLayer( shared ) {
 
 	const uTime = uniform( 0 );
 	const uWeight = uniform( 0 );
+	const uNucHandover = uniform( new THREE.Vector2( 1, 1 ) ); // sphereFade, glowFade
 	const uLabels = uniform( 1 );
 	const uGrey = uniform( 0 );
 	const uPan = uniform( new THREE.Vector3( 0, 0, 0 ) );
@@ -1826,7 +1966,7 @@ function createNucleusLayer( shared ) {
 		const glow = exp( r2.mul( - 3.1 ) ).mul( smoothstep( 0.72, 1.0, r2 ).oneMinus() );
 		const pulse = sin( uTime.mul( 1.6 ) ).mul( 0.08 ).add( 0.92 );
 		const luma = uAuraColor.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
-		auraMat.colorNode = mix( vec3( luma ), uAuraColor, uLabels ).mul( glow ).mul( pulse ).mul( uWeight ).mul( 0.42 );
+		auraMat.colorNode = mix( vec3( luma ), uAuraColor, uLabels ).mul( glow ).mul( pulse ).mul( uWeight ).mul( uNucHandover.y ).mul( 0.42 );
 
 	}
 
@@ -1862,7 +2002,7 @@ function createNucleusLayer( shared ) {
 		const nCol = vec3( 0.48, 0.64, 0.86 );
 		const col = mix( nCol, pCol, vProton );
 		const luma = col.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
-		bindMat.colorNode = mix( vec3( luma ), col, uLabels ).mul( glow ).mul( uWeight ).mul( 0.14 );
+		bindMat.colorNode = mix( vec3( luma ), col, uLabels ).mul( glow ).mul( uWeight ).mul( uNucHandover.y ).mul( 0.14 );
 
 	}
 
@@ -1919,7 +2059,7 @@ function createNucleusLayer( shared ) {
 		const mono = vec3( luma );
 		const tinted = mix( mono, body, uLabels );
 		sphereMat.colorNode = mix( tinted, mono, uGrey.mul( uLabels.oneMinus() ) );
-		sphereMat.opacityNode = uWeight;
+		sphereMat.opacityNode = uWeight.mul( uNucHandover.x );
 
 	}
 
@@ -2042,6 +2182,12 @@ function createNucleusLayer( shared ) {
 			uLabels.value = col.labels ?? 1;
 			uGrey.value = col.grey ?? 0;
 
+			// Dissolve nuclear binding glow and neighbouring spheres cleanly before
+			// nucleon scale so they never cast a pink wash over the quarks; leaves s = -14.3 untouched.
+			const sphereFade = THREE.MathUtils.smoothstep( frame.s, - 15.22, - 14.72 );
+			const glowFade = THREE.MathUtils.smoothstep( frame.s, - 15.12, - 14.62 );
+			uNucHandover.value.set( sphereFade, glowFade );
+
 			const limit = clusterRadius + 1.8;
 			const px = THREE.MathUtils.clamp( frame.pan?.x ?? 0, - limit, limit );
 			const pz = THREE.MathUtils.clamp( frame.pan?.z ?? 0, - limit, limit );
@@ -2124,27 +2270,29 @@ function createNucleusLayer( shared ) {
 
 function createNucleonLayer( shared ) {
 
-	const unitLog = - 15.5; // 1 local unit = 0.316 fm (nucleon radius 0.85 fm = 2.69)
+	const unitLog = - 15.5; // 1 local unit = 0.316 fm (view width = 1.0 at s = -15.5)
 	const group = new THREE.Group();
 	group.name = 'Nucleon layer';
 
-	const BOUND_R = 4.25;
-	const uEye = uniform( new THREE.Vector3( 0, 5, 0 ) );
+	// Keep the bounding sphere inside the camera distance (0.4415 at s = -15.5)
+	// so the nucleon reads cleanly on a dark background with zero screen wash.
+	const BOUND_R = 0.34;
+	const uEye = uniform( new THREE.Vector3( 0, 0.5, 0 ) );
 	const uCenterBound = uniform( new THREE.Vector4( 0, 0, 0, BOUND_R ) );
-	const uQ0 = uniform( new THREE.Vector3( 1.2, 0.3, 0 ) );
-	const uQ1 = uniform( new THREE.Vector3( - 0.6, - 0.4, 1.0 ) );
-	const uQ2 = uniform( new THREE.Vector3( - 0.6, 0.1, - 1.0 ) );
+	const uQ0 = uniform( new THREE.Vector3( 0.15, 0.02, 0 ) );
+	const uQ1 = uniform( new THREE.Vector3( - 0.08, - 0.03, 0.13 ) );
+	const uQ2 = uniform( new THREE.Vector3( - 0.07, 0.01, - 0.13 ) );
 	const uC0 = uniform( QCD_COLOURS[ 0 ].clone() );
 	const uC1 = uniform( QCD_COLOURS[ 1 ].clone() );
 	const uC2 = uniform( QCD_COLOURS[ 2 ].clone() );
 	const uBagTint = uniform( new THREE.Color().setRGB( ...PROTON_RGB ) );
-	const uState = uniform( new THREE.Vector4( 0, 0, 1, 1 ) ); // time, bagBlend, labels, weight
+	const uState = uniform( new THREE.Vector4( 0, 0, 1, 1 ) ); // time, focus, labels, weight
 	const uBillboard = uniform( new THREE.Matrix3() );
-	const uPulsePos = uniform( new THREE.Vector4( 0, 0, 0, 0.4 ) ); // xyz, radius
+	const uPulsePos = uniform( new THREE.Vector4( 0, 0, 0, 0.025 ) ); // xyz, radius
 	const uPulseCol = uniform( new THREE.Color( 1, 1, 1 ) );
 	const uPulseStrength = uniform( 0 );
 
-	// 1. Lumpy, writhing gluon action-density volume and colour-flux tubes.
+	// 1. Lumpy, writhing gluon action-density volume and Y-shaped colour-flux tubes.
 	const volGeo = new THREE.SphereGeometry( 1, 24, 16 );
 	const volMat = additive( new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide } ), false );
 	{
@@ -2181,8 +2329,8 @@ function createNucleonLayer( shared ) {
 	const rand = seeded( 0x19a7c35d );
 	for ( let i = 0; i < SEA_PAIR_COUNT; i ++ ) {
 
-		// Uniform inside the nucleon bag (r < 2.25 local units).
-		const u = Math.cbrt( rand() ) * 2.25;
+		// Uniform inside the nucleon gluon cloud (r < 0.22 local units).
+		const u = Math.cbrt( rand() ) * 0.22;
 		const z = rand() * 2 - 1;
 		const phi = rand() * TAU;
 		const rxy = Math.sqrt( Math.max( 0, 1 - z * z ) );
@@ -2196,7 +2344,7 @@ function createNucleonLayer( shared ) {
 		const dx = sr * Math.cos( sp ), dy = sz, dz = sr * Math.sin( sp );
 
 		const phase = rand();
-		const rate = 0.45 + rand() * 0.85;
+		const rate = 0.50 + rand() * 0.90;
 		const qcd = QCD_COLOURS[ i % 3 ];
 
 		// Quark (+1) in colour charge, antiquark (-1) in complementary anti-colour.
@@ -2237,18 +2385,18 @@ function createNucleonLayer( shared ) {
 
 		const life = fract( aBase.w.add( uState.x.mul( aCol.w ) ) );
 		const arc = sin( life.mul( Math.PI ) );
-		const sep = arc.mul( 0.42 ).mul( aDir.w );
+		const sep = arc.mul( 0.026 ).mul( aDir.w );
 		const centre = aBase.xyz.add( aDir.xyz.mul( sep ) ).add( uCenterBound.xyz );
-		const size = arc.mul( 0.14 ).add( 0.05 );
+		const size = arc.mul( 0.011 ).add( 0.0045 );
 		seaMat.positionNode = centre.add( uBillboard.mul( positionGeometry ).mul( size ) );
 
 		const vCol = varying( aCol.rgb );
-		const vPop = varying( arc.mul( arc ).mul( arc ) );
+		const vPop = varying( arc.mul( arc ).mul( arc ).mul( float( 1 ).sub( uState.y.mul( 0.8 ) ) ) );
 
 		const r2 = uv().dot( uv() );
-		const spark = exp( r2.mul( - 6.5 ) ).mul( smoothstep( 0.72, 1.0, r2 ).oneMinus() );
+		const spark = exp( r2.mul( - 13.0 ) ).mul( smoothstep( 0.72, 1.0, r2 ).oneMinus() );
 		const luma = vCol.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
-		seaMat.colorNode = mix( vec3( luma ), vCol, uState.z ).mul( spark ).mul( vPop ).mul( uState.w ).mul( 0.52 );
+		seaMat.colorNode = mix( vec3( luma ), vCol, uState.z ).mul( spark ).mul( vPop ).mul( uState.w ).mul( 0.72 );
 
 	}
 
@@ -2258,7 +2406,7 @@ function createNucleonLayer( shared ) {
 	seaMesh.renderOrder = 51;
 	group.add( seaMesh );
 
-	// 3. Three valence quarks with live cycling QCD colour charge.
+	// 3. Three valence quarks as small, crisp bright points in live R, G, B.
 	const valPosData = new Float32Array( 3 * 4 );
 	const valColData = new Float32Array( 3 * 4 );
 	const valPosAttr = new THREE.InstancedBufferAttribute( valPosData, 4 ).setUsage( THREE.DynamicDrawUsage );
@@ -2281,9 +2429,9 @@ function createNucleonLayer( shared ) {
 
 		const r2 = uv().dot( uv() );
 		const edge = smoothstep( 0.76, 1.0, r2 ).oneMinus();
-		const core = exp( r2.mul( - 18.0 ) ).mul( 1.25 );
-		const halo = exp( r2.mul( - 3.4 ) ).mul( 0.62 );
-		const glow = mix( vCol, vec3( 1.0, 0.98, 0.96 ), float( 0.65 ) ).mul( core ).add( vCol.mul( halo ) );
+		const core = exp( r2.mul( - 38.0 ) ).mul( 1.55 );
+		const halo = exp( r2.mul( - 10.0 ) ).mul( 0.82 ).add( exp( r2.mul( - 3.4 ) ).mul( 0.16 ) );
+		const glow = mix( vCol, vec3( 1.0, 0.98, 0.96 ), float( 0.36 ) ).mul( core ).add( vCol.mul( halo ) );
 		const luma = glow.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
 		valMat.colorNode = mix( vec3( luma ), glow, uState.z ).mul( vBoost ).mul( edge ).mul( uState.w );
 
@@ -2295,14 +2443,14 @@ function createNucleonLayer( shared ) {
 	valMesh.renderOrder = 52;
 	group.add( valMesh );
 
-	// 4. Gluon exchange pulse zipping between swapping quarks as colour cycles.
+	// 4. Gluon exchange pulse zipping along the Y-arms as colour charges swap.
 	const pulseGeo = pointTriangle();
 	const pulseMat = additive( new THREE.MeshBasicNodeMaterial(), false );
 	{
 
 		pulseMat.positionNode = uPulsePos.xyz.add( uBillboard.mul( positionGeometry ).mul( uPulsePos.w ) );
 		const r2 = uv().dot( uv() );
-		const glow = exp( r2.mul( - 5.2 ) ).mul( smoothstep( 0.74, 1.0, r2 ).oneMinus() );
+		const glow = exp( r2.mul( - 9.0 ) ).mul( smoothstep( 0.74, 1.0, r2 ).oneMinus() );
 		const luma = uPulseCol.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
 		pulseMat.colorNode = mix( vec3( luma ), uPulseCol, uState.z ).mul( glow ).mul( uPulseStrength ).mul( uState.w );
 
@@ -2374,31 +2522,37 @@ function createNucleonLayer( shared ) {
 			const scale = 10 ** ( unitLog - frame.s );
 			const col = readColour( frame );
 			const t = frame.time ?? 0;
-			const w = frame.weight ?? 1;
 
-			// Three confined valence quarks orbiting in balanced dynamical equilibrium.
+			// Clean handover envelopes so nucleon does not bleed onto the s = -14.3
+			// nucleus view above or onto the s = -17 quark view below.
+			const nucEnter = 1 - THREE.MathUtils.smoothstep( frame.s, - 14.92, - 14.38 );
+			const nucExit = THREE.MathUtils.smoothstep( frame.s, - 16.92, - 16.42 );
+			const w = ( frame.weight ?? 1 ) * nucEnter * nucExit;
+
+			// Three confined valence quarks orbiting in balanced dynamical equilibrium
+			// inside the viewport at s = -15.5 so all three and the Y-tube read clearly.
 			const isProton = kind === 'proton';
 			const speedBias = isProton ? 1.0 : 0.88;
-			const a0 = t * 1.15 * speedBias;
-			const a1 = a0 + TAU / 3 + 0.25 * Math.sin( t * 0.73 );
-			const a2 = a0 + 2 * TAU / 3 - 0.22 * Math.cos( t * 0.67 );
-			const r0 = 1.24 + 0.22 * Math.sin( t * 1.41 );
-			const r1 = 1.18 + 0.24 * Math.cos( t * 1.19 );
-			const r2 = 1.28 + 0.20 * Math.sin( t * 1.63 + 1.1 );
+			const a0 = t * 0.92 * speedBias + 0.32;
+			const a1 = a0 + TAU / 3 + 0.14 * Math.sin( t * 0.73 );
+			const a2 = a0 + 2 * TAU / 3 - 0.14 * Math.cos( t * 0.67 );
+			const r0 = 0.158 + 0.016 * Math.sin( t * 1.41 );
+			const r1 = 0.154 + 0.018 * Math.cos( t * 1.19 );
+			const r2 = 0.162 + 0.015 * Math.sin( t * 1.63 + 1.1 );
 
-			curPos[ 0 ].set( Math.cos( a0 ) * r0, 0.48 * Math.sin( t * 1.32 ), Math.sin( a0 ) * r0 );
-			curPos[ 1 ].set( Math.cos( a1 ) * r1, 0.52 * Math.cos( t * 1.08 + 0.7 ), Math.sin( a1 ) * r1 );
+			curPos[ 0 ].set( Math.cos( a0 ) * r0, 0.044 * Math.sin( t * 1.18 ), Math.sin( a0 ) * r0 );
+			curPos[ 1 ].set( Math.cos( a1 ) * r1, 0.048 * Math.cos( t * 0.96 + 0.7 ), Math.sin( a1 ) * r1 );
 			curPos[ 2 ].set( Math.cos( a2 ) * r2, - curPos[ 0 ].y - curPos[ 1 ].y, Math.sin( a2 ) * r2 );
 
-			// Smoothly cycle QCD colour charges as gluons swap colour between pairs,
-			// preserving R + G + B = white at every instant.
-			const period = 2.4;
+			// Hold pure R, G, B colour charges for most of each cycle, then briskly
+			// exchange a pair via a travelling gluon pulse while preserving R+G+B = white.
+			const period = 2.8;
 			const cycleIdx = Math.floor( t / period );
 			const frac = ( t / period ) - cycleIdx;
 			const pNow = permTable[ ( ( cycleIdx % 6 ) + 6 ) % 6 ];
 			const swapStep = ( ( cycleIdx % 3 ) + 3 ) % 3;
 			const [ sa, sb ] = swapPairs[ swapStep ];
-			const swapT = THREE.MathUtils.smoothstep( frac, 0.24, 0.76 );
+			const swapT = THREE.MathUtils.smoothstep( frac, 0.68, 0.96 );
 
 			for ( let i = 0; i < 3; i ++ ) curColors[ i ].copy( QCD_COLOURS[ pNow[ i ] ] );
 			const colA = QCD_COLOURS[ pNow[ sa ] ];
@@ -2411,10 +2565,10 @@ function createNucleonLayer( shared ) {
 			uC2.value.copy( curColors[ 2 ] );
 			shared.quarkColor.copy( curColors[ 0 ] );
 
-			// As the camera zooms toward quark scale, smoothly lock quark 0 to the
-			// origin so the transition into the quark layer is dead-centre.
-			const focus = 1 - THREE.MathUtils.smoothstep( frame.s, - 16.4, - 15.45 );
-			const panLimit = 3.2;
+			// Keep the whole nucleon centred at s = -15.5, then smoothly lock quark 0
+			// to the origin below s = -15.85 for the handover to the quark layer.
+			const focus = 1 - THREE.MathUtils.smoothstep( frame.s, - 16.60, - 15.85 );
+			const panLimit = 0.45;
 			const px = THREE.MathUtils.clamp( frame.pan?.x ?? 0, - panLimit, panLimit ) * ( 1 - focus );
 			const pz = THREE.MathUtils.clamp( frame.pan?.z ?? 0, - panLimit, panLimit ) * ( 1 - focus );
 			const cx = - curPos[ 0 ].x * focus - px;
@@ -2426,7 +2580,7 @@ function createNucleonLayer( shared ) {
 			uQ1.value.copy( curPos[ 1 ] );
 			uQ2.value.copy( curPos[ 2 ] );
 
-			// Update the 3 valence quark billboards.
+			// Update the 3 compact valence quark point billboards.
 			for ( let i = 0; i < 3; i ++ ) {
 
 				const q = valence?.[ i ];
@@ -2435,33 +2589,46 @@ function createNucleonLayer( shared ) {
 				valPosData[ o ] = curPos[ i ].x + cx;
 				valPosData[ o + 1 ] = curPos[ i ].y + cy;
 				valPosData[ o + 2 ] = curPos[ i ].z + cz;
-				// Keep the target quark compact as you dive in so it meets the point quark cleanly.
-				valPosData[ o + 3 ] = ( isUp ? 0.54 : 0.46 ) * ( i === 0 ? 1 - 0.52 * focus : 1 );
+				valPosData[ o + 3 ] = ( isUp ? 0.038 : 0.033 ) * ( i === 0 ? 1 - 0.45 * focus : 1 );
 
 				valColData[ o ] = curColors[ i ].r;
 				valColData[ o + 1 ] = curColors[ i ].g;
 				valColData[ o + 2 ] = curColors[ i ].b;
-				valColData[ o + 3 ] = isUp ? 0.88 : 0.74;
+				valColData[ o + 3 ] = isUp ? 1.0 : 0.88;
 
 			}
 
 			valPosAttr.needsUpdate = true;
 			valColAttr.needsUpdate = true;
 
-			// Travelling gluon pulse during active colour exchange.
+			// Travelling gluon pulse zipping through the Y-junction during active exchange.
 			const pulseArc = Math.sin( swapT * Math.PI );
+			const jx = ( curPos[ 0 ].x + curPos[ 1 ].x + curPos[ 2 ].x ) / 3;
+			const jy = ( curPos[ 0 ].y + curPos[ 1 ].y + curPos[ 2 ].y ) / 3;
+			const jz = ( curPos[ 0 ].z + curPos[ 1 ].z + curPos[ 2 ].z ) / 3;
 			const pa = curPos[ sa ], pb = curPos[ sb ];
-			uPulsePos.value.set(
-				THREE.MathUtils.lerp( pa.x, pb.x, swapT ) + cx,
-				THREE.MathUtils.lerp( pa.y, pb.y, swapT ) + cy + 0.16 * pulseArc,
-				THREE.MathUtils.lerp( pa.z, pb.z, swapT ) + cz,
-				0.32 + 0.22 * pulseArc
-			);
-			uPulseCol.value.copy( colA ).lerp( colB, 0.5 ).multiplyScalar( 1.25 );
-			uPulseStrength.value = pulseArc * pulseArc * 0.75 * ( 1 - focus * 0.7 );
+			let pxPulse, pyPulse, pzPulse;
+			if ( swapT < 0.5 ) {
 
-			const bagBlend = THREE.MathUtils.smoothstep( frame.s, - 15.35, - 14.45 );
-			uState.value.set( t, bagBlend, col.labels ?? 1, w );
+				const u = swapT * 2;
+				pxPulse = THREE.MathUtils.lerp( pa.x, jx, u );
+				pyPulse = THREE.MathUtils.lerp( pa.y, jy, u );
+				pzPulse = THREE.MathUtils.lerp( pa.z, jz, u );
+
+			} else {
+
+				const u = ( swapT - 0.5 ) * 2;
+				pxPulse = THREE.MathUtils.lerp( jx, pb.x, u );
+				pyPulse = THREE.MathUtils.lerp( jy, pb.y, u );
+				pzPulse = THREE.MathUtils.lerp( jz, pb.z, u );
+
+			}
+
+			uPulsePos.value.set( pxPulse + cx, pyPulse + cy, pzPulse + cz, 0.022 + 0.014 * pulseArc );
+			uPulseCol.value.copy( colA ).lerp( colB, 0.5 ).multiplyScalar( 1.35 );
+			uPulseStrength.value = pulseArc * pulseArc * 0.9 * ( 1 - focus * 0.75 );
+
+			uState.value.set( t, focus, col.labels ?? 1, w );
 			cameraInLocal( frame.camera, group, scale, uEye.value, uBillboard.value, null );
 
 		},
@@ -2504,12 +2671,13 @@ function createQuarkLayer( shared ) {
 	const uState = uniform( new THREE.Vector4( 0, 1, 1, 1 ) ); // time, measured, labels, weight
 	const uBillboard = uniform( new THREE.Matrix3() );
 
-	// 1. Point quark and its swirling colour-charge field; loses detail past 1e-19 m.
+	// 1. Point quark and its swirling colour-charge field on a dark background;
+	// dissolves into dim near-monochrome uncertainty by s = -19.
 	const volGeo = new THREE.SphereGeometry( 1, 24, 16 );
 	const volMat = additive( new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide } ), false );
 	{
 
-		const localPos = positionGeometry.mul( uCenterScale.w.mul( 1.65 ) ).add( uCenterScale.xyz );
+		const localPos = positionGeometry.mul( uCenterScale.w.mul( 0.35 ) ).add( uCenterScale.xyz );
 		volMat.positionNode = localPos;
 		volMat.colorNode = quarkVolume(
 			varying( localPos ),
@@ -2527,48 +2695,78 @@ function createQuarkLayer( shared ) {
 	volMesh.renderOrder = 60;
 	group.add( volMesh );
 
-	// 2. Polarized virtual screening dipoles that dissolve past 1e-19 m.
-	const sparkBase = new Float32Array( QUARK_SPARK_COUNT * 4 );
-	const sparkMeta = new Float32Array( QUARK_SPARK_COUNT * 4 );
+	// 2. Virtual quark-antiquark screening pairs popping around the point quark,
+	// dissolving cleanly before s = -19.
+	const pairCount = Math.floor( QUARK_SPARK_COUNT / 2 );
+	const sparkCount = pairCount * 2;
+	const sparkBase = new Float32Array( sparkCount * 4 );
+	const sparkDir = new Float32Array( sparkCount * 4 );
+	const sparkMeta = new Float32Array( sparkCount * 4 );
 	const rand = seeded( 0x5c3e812b );
-	for ( let i = 0; i < QUARK_SPARK_COUNT; i ++ ) {
+	for ( let i = 0; i < pairCount; i ++ ) {
 
-		const r = 0.14 + Math.pow( rand(), 0.7 ) * 0.72;
+		const r = 0.055 + Math.pow( rand(), 0.72 ) * 0.175;
 		const z = rand() * 2 - 1;
 		const phi = rand() * TAU;
 		const rxy = Math.sqrt( Math.max( 0, 1 - z * z ) );
-		const o = i * 4;
-		sparkBase[ o ] = r * rxy * Math.cos( phi );
-		sparkBase[ o + 1 ] = r * z;
-		sparkBase[ o + 2 ] = r * rxy * Math.sin( phi );
-		sparkBase[ o + 3 ] = rand();
+		const bx = r * rxy * Math.cos( phi );
+		const by = r * z;
+		const bz = r * rxy * Math.sin( phi );
 
-		sparkMeta[ o ] = 0.45 + rand() * 0.9; // rate
-		sparkMeta[ o + 1 ] = 0.024 + rand() * 0.036; // radius in view widths
-		sparkMeta[ o + 2 ] = i % 2 === 0 ? 1 : 0; // colour vs anti-colour
-		sparkMeta[ o + 3 ] = 0.4 + rand() * 0.6; // orbit speed
+		const sz = rand() * 2 - 1;
+		const sp = rand() * TAU;
+		const sr = Math.sqrt( Math.max( 0, 1 - sz * sz ) );
+		const dx = sr * Math.cos( sp ), dy = sz, dz = sr * Math.sin( sp );
+
+		const phase = rand();
+		const rate = 0.55 + rand() * 0.95;
+		const size = 0.0065 + rand() * 0.0065;
+		const orbit = 0.35 + rand() * 0.55;
+
+		for ( let side = 0; side < 2; side ++ ) {
+
+			const o = ( i * 2 + side ) * 4;
+			sparkBase[ o ] = bx;
+			sparkBase[ o + 1 ] = by;
+			sparkBase[ o + 2 ] = bz;
+			sparkBase[ o + 3 ] = phase;
+
+			sparkDir[ o ] = dx;
+			sparkDir[ o + 1 ] = dy;
+			sparkDir[ o + 2 ] = dz;
+			sparkDir[ o + 3 ] = side === 0 ? 1 : - 1;
+
+			sparkMeta[ o ] = rate;
+			sparkMeta[ o + 1 ] = size; // radius in view widths
+			sparkMeta[ o + 2 ] = side === 0 ? 1 : 0; // colour vs complementary anti-colour
+			sparkMeta[ o + 3 ] = orbit;
+
+		}
 
 	}
 
 	const sparkGeo = instancedFrom( pointTriangle() );
 	sparkGeo.setAttribute( 'aSparkBase', new THREE.InstancedBufferAttribute( sparkBase, 4 ) );
+	sparkGeo.setAttribute( 'aSparkDir', new THREE.InstancedBufferAttribute( sparkDir, 4 ) );
 	sparkGeo.setAttribute( 'aSparkMeta', new THREE.InstancedBufferAttribute( sparkMeta, 4 ) );
-	sparkGeo.instanceCount = QUARK_SPARK_COUNT;
+	sparkGeo.instanceCount = sparkCount;
 
 	const sparkMat = additive( new THREE.MeshBasicNodeMaterial(), false );
 	{
 
 		const aBase = attribute( 'aSparkBase', 'vec4' );
+		const aDir = attribute( 'aSparkDir', 'vec4' );
 		const aMeta = attribute( 'aSparkMeta', 'vec4' );
 
 		const life = fract( aBase.w.add( uState.x.mul( aMeta.x ) ) );
 		const arc = sin( life.mul( Math.PI ) );
 		const angle = uState.x.mul( aMeta.w );
 		const c = cos( angle ), s = sin( angle );
+		const posView = aBase.xyz.add( aDir.xyz.mul( arc.mul( 0.022 ).mul( aDir.w ) ) );
 		const rotPos = vec3(
-			aBase.x.mul( c ).sub( aBase.z.mul( s ) ),
-			aBase.y,
-			aBase.x.mul( s ).add( aBase.z.mul( c ) )
+			posView.x.mul( c ).sub( posView.z.mul( s ) ),
+			posView.y,
+			posView.x.mul( s ).add( posView.z.mul( c ) )
 		);
 		const centre = rotPos.mul( uCenterScale.w ).add( uCenterScale.xyz );
 		const size = aMeta.y.mul( arc.mul( 0.65 ).add( 0.35 ) ).mul( uCenterScale.w );
@@ -2578,13 +2776,13 @@ function createQuarkLayer( shared ) {
 		const vKind = varying( aMeta.z );
 
 		const r2 = uv().dot( uv() );
-		const dotGlow = exp( r2.mul( - 6.0 ) ).mul( smoothstep( 0.72, 1.0, r2 ).oneMinus() );
-		const anti = vec3( 1, 1, 1 ).sub( uQuarkColor.mul( 0.75 ) );
+		const dotGlow = exp( r2.mul( - 13.0 ) ).mul( smoothstep( 0.72, 1.0, r2 ).oneMinus() );
+		const anti = vec3( 1, 1, 1 ).sub( uQuarkColor.mul( 0.82 ) );
 		const col = mix( anti, uQuarkColor, vKind );
 		const luma = col.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
 		const measured = uState.y;
 		sparkMat.colorNode = mix( vec3( luma ), col, uState.z.mul( measured ) )
-			.mul( dotGlow ).mul( vPop ).mul( measured ).mul( uState.w ).mul( 0.45 );
+			.mul( dotGlow ).mul( vPop ).mul( measured ).mul( measured ).mul( uState.w ).mul( 0.82 );
 
 	}
 
@@ -2614,13 +2812,14 @@ function createQuarkLayer( shared ) {
 			const col = readColour( frame );
 			const t = frame.time ?? 0;
 
-			// Gently continue colour-charge drift when viewing quark directly.
+			// Hold pure QCD primary colours with crisp swaps when viewing the quark directly.
 			if ( frame.s < - 16.9 ) {
 
-				const phase = ( t * 0.28 ) % 3;
+				const phase = ( ( t * 0.24 ) % 3 + 3 ) % 3;
 				const i0 = Math.floor( phase );
 				const i1 = ( i0 + 1 ) % 3;
-				uQuarkColor.value.copy( QCD_COLOURS[ i0 ] ).lerp( QCD_COLOURS[ i1 ], phase - i0 );
+				const blend = THREE.MathUtils.smoothstep( phase - i0, 0.74, 0.96 );
+				uQuarkColor.value.copy( QCD_COLOURS[ i0 ] ).lerp( QCD_COLOURS[ i1 ], blend );
 
 			} else {
 
@@ -2628,8 +2827,9 @@ function createQuarkLayer( shared ) {
 
 			}
 
-			// Past ~1e-19 m nothing has been measured: smoothly drain detail.
-			const measured = THREE.MathUtils.smoothstep( frame.s, - 19.65, - 18.35 );
+			// Past ~1e-19 m nothing has been measured: drain colour, point core and
+			// virtual pairs into dim near-monochrome uncertainty by s = -19.
+			const measured = THREE.MathUtils.smoothstep( frame.s, - 19.12, - 17.65 );
 			const limit = invScale * 0.45;
 			const px = THREE.MathUtils.clamp( frame.pan?.x ?? 0, - limit, limit );
 			const pz = THREE.MathUtils.clamp( frame.pan?.z ?? 0, - limit, limit );

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, normalLocal, positionGeometry, positionLocal, sin, smoothstep, transformNormalToView, uniform, vec3 } from 'three/tsl';
 import { loadPlant, plantsOf, unpackPlant } from './AsteriaPlants.js';
+import { createForest } from './AsteriaForest.js';
 import {
 	CANOPY_BUDGET, CANOPY_BURY, CANOPY_CAPACITY, CANOPY_FADE, CANOPY_MOVE, CANOPY_REACH, CANOPY_RISE,
 	NEAR_REACH, NEAR_SINK, TREE_STEP, cellKey, crownNormals, crownProxy, hash, prune, spiral
@@ -145,7 +146,7 @@ function meadow( flowers, foliage ) {
 // Cache only CPU data across landings. Each world owns its GPU resources.
 const projections = [];
 
-export function createFlora( { scene, planet, radius, seed, terrain } ) {
+export function createFlora( { scene, planet, radius, seed, terrain, camera } ) {
 
 	if ( planet.surface !== 'earth' && planet.surface !== 'ocean' ) return { update() {}, dispose() {} };
 
@@ -226,8 +227,10 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		const root = attribute( 'root', 'vec3' );
 		const anchor = root.sub( vec3( 0, CANOPY_BURY, 0 ) );
 		const range = root.sub( observer ).length();
-		const growth = smoothstep( CANOPY_RISE[ 0 ], CANOPY_RISE[ 1 ], range )
+		const fading = smoothstep( CANOPY_RISE[ 0 ], CANOPY_RISE[ 1 ], range )
 			.mul( smoothstep( CANOPY_FADE[ 0 ], CANOPY_FADE[ 1 ], range ).oneMinus() );
+		// The distant forest takes each crown over within the same fade.
+		const growth = forest ? forest.canopy( root, range, fading ) : fading;
 		const bend = gust( positionGeometry.y.max( 0 ), 0.009 );
 		const swayed = positionLocal.add( vec3( bend, 0, bend.mul( 0.42 ) ) );
 		const material = new THREE.MeshLambertNodeMaterial( { map, side: THREE.DoubleSide, alphaTest: 0.32 } );
@@ -250,6 +253,7 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		group.add( mesh );
 		canopy.push( mesh );
 
+		forest?.addKind( kinds.length, { parts, proxy, map, geometry } );
 		kinds.push( { near, crown: mesh } );
 
 	}
@@ -257,6 +261,8 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 	// Earth keeps its own four trees. Other worlds load the plants that suit
 	// their climate while the ship is still on its way down.
 	const own = planet.foliage ? plantsOf( planet ).trees : null;
+	// The same woods from the canopy's edge to the horizon (AsteriaForest.js).
+	const forest = createForest( { scene, camera, planet, radius, seed, terrain, kinds: own ? own.length : 4, shares: own ? [ 0.4, 0.66, 0.84, 0.93, 1 ] : null } );
 	const queue = [];
 	let disposed = false;
 	if ( own ) {
@@ -516,6 +522,7 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 		}
 
+		forest?.update( x, z, altitude );
 		// The canopy's own distance fade retires it smoothly with altitude.
 		group.visible = altitude < CANOPY_FADE[ 1 ];
 		if ( ! group.visible ) return;
@@ -576,10 +583,11 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		}
 
 		sites.clear();
+		forest?.dispose();
 
 	}
 
-	return { update, dispose };
+	return { update, dispose, forest };
 
 }
 

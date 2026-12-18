@@ -454,6 +454,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		}
 
+		flora?.forest?.frame( renderer, solid ? cover : 0 );
 		renderer.render( scene, camera );
 
 	}
@@ -475,6 +476,10 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	return { align, background, observe, inverseNorth, sun, sunColour: key.color, sunlight: key.color, syncSun, spin: body.spin, orbitGain, brightness: body.brightness ?? 1, get skylight() {
 
 		return skylight;
+
+	}, get forest() {
+
+		return flora?.forest ?? null;
 
 	}, radius, orbit, planet, solid, wet, natural, geography: options.geography, scene, camera, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
 
@@ -2772,7 +2777,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	}, get site() {
 
 		// For regression tests and captures. The pilot may be moved through it.
-		return world ? { position, velocity, terrain: world.terrain, sun: world.sun, sea: world.sea, aim( heading, tilt ) {
+		return world ? { position, velocity, terrain: world.terrain, forest: world.forest, sun: world.sun, sea: world.sea, aim( heading, tilt ) {
 
 			yaw = heading;
 			pitch = tilt;

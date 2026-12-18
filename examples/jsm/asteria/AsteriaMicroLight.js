@@ -70,28 +70,28 @@ const MATERIAL_SPECS = {
 // (negative = etch pit, positive = raised block or globule), share of cells used, flat top;
 // metric: square, rhomb, hexagon, triangle weights (the rest is round); hills: hill amplitude and
 // frequency, ripple amplitude and frequency; plates: plate tilt, plate edge, groove, slip steps;
-// extra: second step set angle, pit skew, lattice angle, step waviness; shape: dome profile.
+// extra: second step set angle, pit skew, lattice angle, step waviness; shape: dome profile, monolayer step height.
 const RELIEF = {
 	// Frosted, conchoidally fractured grain: curved ripples, hillocks and triangular etch pits.
-	quartz: { steps: [ 0, 0.5, 0, 0 ], cells: [ - 0.55, - 0.45, 0.32, 0 ], metric: [ 0, 0, 0, 1 ], hills: [ 0.32, 0.42, 0.3, 2.4 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0.2, 0.35, 1 ], shape: [ 0, 0, 0, 0 ] },
+	quartz: { steps: [ 0.06, 0.4, 0.6, 0 ], cells: [ - 0.6, - 0.5, 0.26, 0 ], metric: [ 0, 0, 0, 1 ], hills: [ 0.32, 0.42, 0.3, 2.4 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0.2, 0.35, 1 ], shape: [ 0, 0.2, 0, 0 ] },
 	// Rhombohedral cleavage: two step sets 75 degrees apart and lopsided rhombic etch pits.
-	calcite: { steps: [ 0.17, 0.55, 0, 0.75 ], cells: [ - 0.75, - 0.55, 0.45, 0 ], metric: [ 0, 1, 0, 0 ], hills: [ 0.06, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 1.309, 0.5, 0.22, 0.22 ], shape: [ 0, 0, 0, 0 ] },
+	calcite: { steps: [ 0.17, 0.55, 0, 0.75 ], cells: [ - 0.75, - 0.55, 0.45, 0 ], metric: [ 0, 1, 0, 0 ], hills: [ 0.06, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 1.309, 0.5, 0.22, 0.22 ], shape: [ 0, 0.22, 0, 0 ] },
 	// Cubic salt: square blocks with flat tops on right-angled steps, square hopper pits between.
-	halite: { steps: [ 0.1, 0.45, 0, 1 ], cells: [ 0.6, - 0.5, 0.34, 1 ], metric: [ 1, 0, 0, 0 ], hills: [ 0.04, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 1.5708, 0, 0, 0.12 ], shape: [ 0, 0, 0, 0 ] },
+	halite: { steps: [ 0.1, 0.45, 0, 1 ], cells: [ 0.6, - 0.5, 0.34, 1 ], metric: [ 1, 0, 0, 0 ], hills: [ 0.04, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 1.5708, 0, 0, 0.12 ], shape: [ 0, 0.2, 0, 0 ] },
 	// Feldspar: a staircase of flat cleavage steps, with a second near-right-angle set.
-	feldspar: { steps: [ 0.26, 0.7, 0.15, 0.35 ], cells: [ - 0.3, - 0.3, 0.16, 0.6 ], metric: [ 0.6, 0, 0, 0 ], hills: [ 0.05, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 1.5, 0.2, 0.1, 0.3 ], shape: [ 0, 0, 0, 0 ] },
+	feldspar: { steps: [ 0.3, 0.7, 0.15, 0.45 ], cells: [ - 0.3, - 0.25, 0.12, 0.6 ], metric: [ 0.6, 0, 0, 0 ], hills: [ 0.05, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 1.5, 0.2, 0.1, 0.07 ], shape: [ 0, 0.22, 0, 0 ] },
 	// Olivine: no cleavage; uneven conchoidal fracture with lens-shaped etch pits.
-	olivine: { steps: [ 0.05, 0.4, 0.5, 0 ], cells: [ - 0.45, - 0.35, 0.3, 0 ], metric: [ 0, 0.35, 0, 0 ], hills: [ 0.3, 0.33, 0.28, 2.8 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0.35, 0.8, 1.2 ], shape: [ 0, 0, 0, 0 ] },
+	olivine: { steps: [ 0.05, 0.4, 0.5, 0 ], cells: [ - 0.45, - 0.35, 0.3, 0 ], metric: [ 0, 0.35, 0, 0 ], hills: [ 0.3, 0.33, 0.28, 2.8 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0.35, 0.8, 1.2 ], shape: [ 0, 0.12, 0, 0 ] },
 	// Sulfur: rounded growth hillocks studded with small globules.
-	sulfur: { steps: [ 0.06, 0.35, 0.9, 0 ], cells: [ 0.5, 0.55, 0.36, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.5, 0.26, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 0.8 ], shape: [ 1, 0, 0, 0 ] },
+	sulfur: { steps: [ 0.06, 0.35, 0.9, 0 ], cells: [ 0.5, 0.55, 0.36, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.5, 0.26, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 0.8 ], shape: [ 1, 0.1, 0, 0 ] },
 	// Ice: smooth with hexagonal sublimation pits.
-	ice: { steps: [ 0.08, 0.45, 0, 0 ], cells: [ - 0.6, - 0.45, 0.36, 0 ], metric: [ 0, 0, 1, 0 ], hills: [ 0.12, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 0.3 ], shape: [ 0, 0, 0, 0 ] },
+	ice: { steps: [ 0.08, 0.45, 0, 0 ], cells: [ - 0.6, - 0.45, 0.36, 0 ], metric: [ 0, 0, 1, 0 ], hills: [ 0.12, 0.3, 0, 1 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 0.3 ], shape: [ 0, 0.2, 0, 0 ] },
 	// Hematite: overlapping tilted plates with small raised hexagonal platelets.
-	hematite: { steps: [ 0.05, 0.3, 0, 0 ], cells: [ 0.3, 0.32, 0.26, 1 ], metric: [ 0, 0, 1, 0 ], hills: [ 0.1, 0.3, 0, 1 ], plates: [ 0.38, 0.35, 0, 0 ], extra: [ 0, 0, 0.2, 0.4 ], shape: [ 0, 0, 0, 0 ] },
+	hematite: { steps: [ 0.05, 0.3, 0, 0 ], cells: [ 0.3, 0.32, 0.26, 1 ], metric: [ 0, 0, 1, 0 ], hills: [ 0.1, 0.3, 0, 1 ], plates: [ 0.55, 0.15, 0, 0 ], extra: [ 0, 0, 0.2, 0.4 ], shape: [ 0, 0.15, 0, 0 ] },
 	// Iron: grains with etched boundary grooves, slip steps and small oxide nodules.
-	iron: { steps: [ 0, 0.5, 0, 0 ], cells: [ 0, 0.6, 0.3, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.07, 0.3, 0, 1 ], plates: [ 0.08, 0.08, 0.7, 0.2 ], extra: [ 0, 0, 0, 0.3 ], shape: [ 1, 0, 0, 0 ] },
+	iron: { steps: [ 0, 0.5, 0, 0 ], cells: [ 0, 0.6, 0.3, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.07, 0.3, 0, 1 ], plates: [ 0.12, 0.04, 0.3, 0.3 ], extra: [ 0, 0, 0, 0.3 ], shape: [ 1, 0.1, 0, 0 ] },
 	// Graphite: flat sheets broken by wandering step edges, with soft wrinkles.
-	graphite: { steps: [ 0.2, 0.32, 0.4, 0 ], cells: [ 0, 0, 0, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.04, 0.3, 0.14, 1.4 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 2.6 ], shape: [ 0, 0, 0, 0 ] },
+	graphite: { steps: [ 0.2, 0.32, 0.4, 0 ], cells: [ 0, 0, 0, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.04, 0.3, 0.14, 1.4 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 2.6 ], shape: [ 0, 0.3, 0, 0 ] },
 	// Volcanic glass: smooth, with round vesicles and faint Wallner ripples.
 	'basalt-glass': { steps: [ 0, 0.5, 0, 0 ], cells: [ - 0.8, - 0.7, 0.34, 0 ], metric: [ 0, 0, 0, 0 ], hills: [ 0.14, 0.25, 0.12, 3 ], plates: [ 0, 0, 0, 0 ], extra: [ 0, 0, 0, 0 ], shape: [ 1, 0, 0, 0 ] }
 };
@@ -876,7 +876,11 @@ function createSurfaceLayer() {
 		leafBedCol = leafBedCol.mul( grassHatch.mul( 0.16 ).add( fineLoam.mul( 0.14 ) ).add( 0.96 ) );
 		// As the layer fades in over the ground scene it must show the meadow's own mean colour; the
 		// humus, moss and litter come in over the next decade instead of darkening the handover.
-		const meadow = shared.groundColor.mul( leafDapple.mul( 0.14 ).add( fineLoam.mul( 0.08 ) ).add( 1.0 ) );
+		// site.groundColour is the biome's reference colour; the ground scene renders a sunlit meadow
+		// about 3.6x, 2.2x, 1.7x brighter per channel (linear, measured on Earth's forest landing), so
+		// the meadow albedo carries that ratio in daylight and the crossfade keeps its brightness and hue.
+		const meadowLift = mix( vec3( 1.0 ), vec3( 3.6, 2.24, 1.7 ), shared.lightInfo.x );
+		const meadow = shared.groundColor.mul( meadowLift ).min( 0.9 ).mul( leafDapple.mul( 0.14 ).add( fineLoam.mul( 0.08 ) ).add( 1.0 ) );
 		leafBedCol = mix( meadow, leafBedCol, smoothstep( 0.02, 0.42, shared.reveal ) );
 
 		// 13. Seawater: open sea surface with multi-scale gravity & capillary waves and organic lacy foam streaks.
@@ -1166,7 +1170,8 @@ function createSurfaceLayer() {
 		// Grass starts in the meadow's mean colour, matching the ground scene it fades in over, and turns
 		// to each blade's own green over the next decade (reveal 0 is s = 0.5, 0.42 is about s = -0.5).
 		const meadowIn = smoothstep( 0.02, 0.42, shared.reveal ).mul( isLeaf ).add( isLeaf.oneMinus() );
-		const albedo = mix( shared.groundColor.mul( 1.1 ), vCol, meadowIn ).mul( tipBright ).mul( veinStripe );
+		const meadowBlade = shared.groundColor.mul( mix( vec3( 1.0 ), vec3( 3.6, 2.24, 1.7 ), shared.lightInfo.x ) ).min( 0.9 );
+		const albedo = mix( meadowBlade, vCol, meadowIn ).mul( tipBright ).mul( veinStripe );
 
 		// Thin living grass blades transmit sunlight through both sides in daylight,
 		// and fall back cleanly to night sky + soft white ship lamp at night.
@@ -1937,7 +1942,7 @@ function createGrainLayer() {
 		const hemDust = microPit.oneMinus().mul( 0.9 );
 
 		// Graphite: stacked hexagonal basal step lines & curved cleavage wrinkles.
-		const graphSteps = crystalSteps( hexDist( sp.xz ).mul( 3.2 ).add( fbm2( sp.xz.mul( 3.5 ), fSeed ).mul( 0.25 ) ), float( 6.0 ), float( 0.9 ) );
+		const graphSteps = crystalSteps( hexDist( sp.xz.sub( vec2( 1.7, - 1.2 ) ) ).mul( 3.2 ).add( fbm2( sp.xz.mul( 3.5 ), fSeed ).mul( 0.25 ) ), float( 6.0 ), float( 0.9 ) );
 		const graphWrinkle = smoothstep( 0.05, 0.008, abs( sin( sp.x.mul( 18.0 ).add( fbm2( sp.xz.mul( 4.0 ), fSeed ).mul( 3.2 ) ) ) ) );
 
 		// Sulfur: stepped resinous orthorhombic crystal ledges & warm amber growth striations.
@@ -3379,19 +3384,23 @@ function createNanoscaleLayer() {
 		// One octave of etch pits (amp < 0) or raised blocks and globules (amp > 0). Each cell has its own
 		// size; walls are pyramid facets, a flat top with steep sides (box), or a dome; the apex can be
 		// pushed off centre, which gives calcite's lopsided rhombic pits.
-		const cellRelief = ( q, period, amp, offset ) => {
+		const cellRelief = ( q, period, amp, offset, share ) => {
 
 			const c = cellLocal( q.div( period ).add( offset ) );
-			const on = smoothstep( ce.z.oneMinus(), ce.z.oneMinus().add( 0.05 ), c.id );
-			const r0 = mix( float( 0.09 ), float( 0.26 ), fract( c.id.mul( 7.13 ) ) );
+			const used = ce.z.mul( share );
+			const on = smoothstep( used.oneMinus(), used.oneMinus().add( 0.04 ), c.id );
+			const sizeRoll = fract( c.id.mul( 7.13 ) );
+			const r0 = mix( float( 0.07 ), float( 0.27 ), sizeRoll.mul( sizeRoll ) );
 			const m = cellMetric( c.delta );
 			const mSkew = cellMetric( c.delta.sub( vec2( ex.y, ex.y.mul( 0.45 ) ).mul( r0 ).mul( 0.5 ) ) );
 			const inside = smoothstep( r0, r0.mul( 0.96 ), m );
 			const pyramid = r0.sub( mSkew ).div( r0 ).clamp( 0, 1 ).mul( inside );
-			const box = smoothstep( r0, r0.mul( 0.9 ), m );
+			// Raised blocks get sloped sides a third of their radius wide: seen from above, a vertical
+			// wall is only a line, but a steep wall has area and catches the detector like a real cube.
+			const box = r0.sub( m ).div( r0.mul( 0.32 ) ).clamp( 0, 1 );
 			const dome = safeSqrt( float( 1 ).sub( m.div( r0 ).mul( m.div( r0 ) ) ) );
 			const profile = mix( mix( pyramid, box, ce.w ), dome, sh.x );
-			return profile.mul( r0 ).mul( period ).mul( amp ).mul( on ).mul( octave( r0.mul( period ).mul( 2.0 ) ) );
+			return profile.mul( r0 ).mul( period ).mul( amp ).mul( 1.7 ).mul( on ).mul( octave( r0.mul( period ).mul( 2.0 ) ) );
 
 		};
 
@@ -3425,9 +3434,11 @@ function createNanoscaleLayer() {
 				.mul( hi.z.div( rf ) ).mul( ripplePatch ).mul( octave( float( 6.283 ).div( rf ) ) );
 			// A specimen-scale swell, so the soft light-limit view still shows form.
 			const swell = mx_noise_float( vec3( q.mul( 0.07 ), seedZ.add( 9.0 ) ) ).mul( 2.0 );
-			const pits = cellRelief( q, float( 2.6 ), ce.x, vec2( 0.0, 0.0 ) )
-				.add( cellRelief( q, float( 0.34 ), ce.y, vec2( 3.7, 1.9 ) ) );
-			return steps.add( slip ).add( hill ).add( ripple ).add( swell ).add( pits );
+			const pits = cellRelief( q, float( 2.6 ), ce.x, vec2( 0.0, 0.0 ), float( 0.6 ) )
+				.add( cellRelief( q, float( 0.34 ), ce.y, vec2( 3.7, 1.9 ), float( 0.85 ) ) );
+			// Monolayer steps a few nanometres apart, which only the deepest electron view resolves.
+			const atomic = terraces( q, ex.z.add( st.z ).add( 0.4 ), float( 11.0 ), warp.mul( 2.5 ) ).mul( sh.y.div( 11.0 ) ).mul( octave( float( 0.18 ) ) );
+			return steps.add( slip ).add( hill ).add( ripple ).add( swell ).add( pits ).add( atomic );
 
 		} );
 
@@ -3459,15 +3470,19 @@ function createNanoscaleLayer() {
 		// Secondary-electron yield rises roughly as 1 / cos(tilt): flats dark, slopes brighter.
 		const tilt = float( 1 ).div( nRel.y.max( 0.22 ) ).sub( 1 ).clamp( 0, 3 );
 		const detector = max( nRel.dot( safeNorm( vec3( - 0.58, 0.68, 0.44 ) ) ), 0.0 );
+		// Walls facing the side-mounted detector come out bright and walls facing away stay dim, which
+		// is what makes an SEM picture read as solid relief rather than outlines.
+		const slopeLen = vec2( slopeX, slopeZ ).length().max( 0.0001 );
+		const facing = vec2( slopeX, slopeZ ).div( slopeLen ).dot( vec2( 0.8, - 0.6 ) ).mul( 0.5 ).add( 0.5 );
 		const grit = mx_noise_float( vec3( fp.mul( 16.0 ), seedZ.add( 1.7 ) ) ).mul( octave( float( 0.12 ) ) );
 
-		const seVal = float( 0.035 )
-			.add( detector.mul( 0.085 ) )
-			.add( tilt.mul( 0.16 ) )
-			.add( convex.mul( 0.62 ) )
-			.sub( concave.mul( 0.03 ) )
-			.add( plateEdge.mul( 0.42 ) )
-			.add( grooveLip.mul( 0.3 ) )
+		const seVal = float( 0.03 )
+			.add( detector.mul( 0.07 ) )
+			.add( tilt.mul( mix( float( 0.1 ), float( 0.6 ), facing ) ) )
+			.add( convex.mul( 0.34 ) )
+			.sub( concave.mul( 0.04 ) )
+			.add( plateEdge.mul( 0.16 ) )
+			.add( grooveLip.mul( 0.1 ) )
 			.sub( grooveFloor.mul( 0.03 ) )
 			.add( grit.mul( 0.018 ) )
 			.clamp( 0.012, 0.92 );
@@ -4362,7 +4377,9 @@ function createNanoscaleLayer() {
 		fineBuf.posAttr.needsUpdate = true;
 		fineBuf.shapeAttr.needsUpdate = true;
 		fineBuf.colAttr.needsUpdate = true;
-		fineBuf.geometry.instanceCount = FINE_COUNT;
+		// The same scattered beads on every mineral read as one template; the mineral floors carry
+		// their own relief now, so only leaf, water and iron (oxide nodules) keep fine particles.
+		fineBuf.geometry.instanceCount = ( profile.isLeaf || profile.isWater ) ? FINE_COUNT : profile.isIron ? 220 : 0;
 
 	}
 

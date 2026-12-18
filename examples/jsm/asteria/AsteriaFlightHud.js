@@ -12,8 +12,7 @@ const REPLACED_IDS = [ 'flight-status', 'flight-world', 'flight-radius', 'flight
 // Overscan lets the cached relief scroll smoothly under the ship until the next
 // sliced rebake completes, avoiding visible seams or frame spikes.
 const MAP_TEX_SIZE = 128;
-const MAP_OVERSCAN = 1.35;
-const MAP_REBAKE_SHARE = 0.22;
+const MAP_OVERSCAN = 1.8;
 const MAP_SLICE_ROWS = 8;
 const TRAIL_MAX_AGE = 12;
 const THRUST_SEGMENTS = 18;
@@ -192,6 +191,154 @@ export function worldToNorthUp( dx, dz, northYaw ) {
 
 }
 
+function wrapAngle( radians ) {
+
+	const wrapped = ( ( radians + Math.PI ) % TAU + TAU ) % TAU - Math.PI;
+	return wrapped;
+
+}
+
+// Transform placing a cached north-up relief canvas into the ship's current
+// north-up frame. Translate first (shift is already in state.northYaw), then
+// rotate by anchor.northYaw - state.northYaw because canvas +Y points south.
+export function reliefDrawTransform( state, anchor, mapRadius, discRadius, overscan = MAP_OVERSCAN ) {
+
+	const shift = worldToNorthUp( state.x - anchor.x, state.z - anchor.z, state.northYaw );
+	const safeRadius = mapRadius > 0 ? mapRadius : 1;
+	const anchorRadius = anchor.radius > 0 ? anchor.radius : safeRadius;
+	return {
+		offsetX: - ( shift.east / safeRadius ) * discRadius,
+		offsetY: ( shift.north / safeRadius ) * discRadius,
+		rotation: wrapAngle( anchor.northYaw - state.northYaw ),
+		drawRadius: discRadius * overscan * ( anchorRadius / safeRadius )
+	};
+
+}
+
+// Travel fraction of mapRadius before starting a sliced relief rebake. Grows
+// with speed so high-speed low-altitude flight does not bake continuously, while
+// reserving enough overscan runway for the 16-frame slice sweep to finish.
+export function mapRebakeShare( speed, mapRadius, overscan = MAP_OVERSCAN ) {
+
+	const margin = Math.max( 0.15, overscan - 1 );
+	const safeRadius = Math.max( 1, Number( mapRadius ) || 1500 );
+	const rate = Math.max( 0, Number( speed ) || 0 ) / safeRadius;
+	const desired = 0.42 + 0.18 * smoothstep( rate, 0.08, 0.55 );
+	const safeCap = Math.max( 0.28, margin - rate * 0.35 );
+	return clamp( desired, 0.28, Math.min( margin - 0.12, safeCap ) );
+
+}
+
+// Lead the centre of a rebake slightly along travel direction when moving fast,
+// keeping the ship near the centre once the sliced bake completes.
+export function mapBakeLead( speed, mapRadius, overscan = MAP_OVERSCAN ) {
+
+	const margin = Math.max( 0, overscan - 1 );
+	const safeRadius = Math.max( 0, Number( mapRadius ) || 0 );
+	const v = Math.max( 0, Number( speed ) || 0 );
+	return Math.min( safeRadius * Math.min( 0.25, margin * 0.35 ), v * 0.25 );
+
+}
+
+// Distance left of #scale-ruler's right anchor needed so the altitude tape sits
+// at least 12 px clear of both #scale-ruler and its .sr-readout pill.
+// Boxes from webgpu_lights_galaxy.html:
+//   >720 px: #scale-ruler right:10px width:44px (pad+border 7px), .sr-readout right:calc(100% + 12px) -> 49px from anchor.
+//   <=720 px: #scale-ruler right:6px width:38px (pad+border 7px), .sr-readout right:calc(100% + 8px) -> 39px from anchor.
+export function rulerClearance( readoutWidth, viewportWidth ) {
+
+	const narrow = viewportWidth <= 720;
+	const anchorToReadoutRight = narrow ? 39 : 49;
+	const baseClear = narrow ? 128 : 152;
+	const width = Math.max( 0, Number( readoutWidth ) || 0 );
+	if ( width <= 0 ) return baseClear;
+	const needed = Math.ceil( anchorToReadoutRight + width + 14 );
+	if ( needed <= baseClear ) return baseClear;
+	return Math.ceil( needed / 16 ) * 16;
+
+}
+
+export function computeHudLayout( { viewportWidth, viewportHeight, readoutWidth = 0, controlsRect = null, isTouch = false } ) {
+
+	const vw = Math.max( 1, Number( viewportWidth ) || 1 );
+	const vh = Math.max( 1, Number( viewportHeight ) || 1 );
+	const narrow = vw <= 720;
+	const short = vh <= 480;
+	const compact = narrow || vh <= 560;
+	const rulerAnchor = narrow ? 6 : 10;
+	const rulerClear = rulerClearance( readoutWidth, vw );
+	const altRight = rulerAnchor + rulerClear;
+
+	const statusLeft = compact ? 14 : 24;
+	const statusWidth = compact ? 210 : 236;
+	const statusRight = statusLeft + statusWidth;
+
+	let statusMinBottom = 0;
+	const hasControls = Boolean( controlsRect && controlsRect.width > 0 && controlsRect.height > 0 );
+	if ( hasControls && controlsRect.left < statusRight + 12 ) {
+
+		statusMinBottom = Math.max( 0, Math.ceil( vh - controlsRect.top + 12 ) );
+
+	}
+
+	const showHints = ! isTouch && vw > 940 && ! short;
+	const hintsLeft = statusRight + 14;
+	let hintsBottom = 20;
+	let hintsRight = altRight;
+	let hintsMaxWidth = Math.min( 680, Math.max( 0, Math.floor( vw - hintsLeft - hintsRight ) ) );
+	let hintsLifted = false;
+
+	if ( showHints ) {
+
+		if ( hasControls ) {
+
+			const inlineAvail = controlsRect.left - 14 - hintsLeft;
+			if ( inlineAvail >= 360 ) {
+
+				hintsBottom = 20;
+				hintsRight = Math.ceil( vw - controlsRect.left + 14 );
+				hintsMaxWidth = Math.min( 680, Math.floor( inlineAvail ) );
+
+			} else {
+
+				hintsLifted = true;
+				hintsBottom = Math.max( 20, Math.ceil( vh - controlsRect.top + 12 ) );
+				hintsRight = Math.max( 78, altRight );
+				hintsMaxWidth = Math.min( 680, Math.max( 0, Math.floor( vw - hintsLeft - hintsRight ) ) );
+
+			}
+
+		} else if ( vw <= 1380 ) {
+
+			hintsLifted = true;
+			hintsBottom = 124;
+			hintsRight = Math.max( 78, altRight );
+			hintsMaxWidth = Math.min( 680, Math.max( 0, Math.floor( vw - hintsLeft - hintsRight ) ) );
+
+		} else {
+
+			hintsBottom = 20;
+			hintsRight = Math.max( altRight, Math.min( 680, Math.round( vw * 0.48 ) ) + 80 );
+			hintsMaxWidth = Math.min( 680, Math.max( 0, Math.floor( vw - hintsLeft - hintsRight ) ) );
+
+		}
+
+	}
+
+	return {
+		rulerClear,
+		altRight,
+		statusMinBottom,
+		showHints,
+		hintsLifted,
+		hintsLeft,
+		hintsRight,
+		hintsBottom,
+		hintsMaxWidth
+	};
+
+}
+
 export function mapRadiusForAltitude( altitude, mode = 'flight', planetRadius = 6371000, currentRadius = 0 ) {
 
 	const cap = Math.max( 600, ( planetRadius || 6371000 ) * 0.14 );
@@ -363,7 +510,7 @@ export function keyHintsForMode( mode, flags = {} ) {
 	} else if ( mode === 'diving' ) {
 
 		push( [ { label: 'W', codes: [ 'KeyW' ] }, { label: 'S', codes: [ 'KeyS' ] } ], 'Thrust' );
-		push( [ { label: 'A', codes: [ 'KeyA' ] }, { label: 'D', codes: [ 'KeyD' ] } ], 'Turn' );
+		push( [ { label: 'A', codes: [ 'KeyA' ] }, { label: 'D', codes: [ 'KeyD' ] } ], 'Strafe' );
 		push( arrows, 'Steer' );
 		push( [ { label: 'Space', codes: [ 'Space' ] }, { label: 'X', codes: [ 'KeyX' ] } ], 'Climb / descend' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Boost' );
@@ -375,7 +522,7 @@ export function keyHintsForMode( mode, flags = {} ) {
 	} else if ( mode === 'space' ) {
 
 		push( [ { label: 'W', codes: [ 'KeyW' ] }, { label: 'S', codes: [ 'KeyS' ] } ], 'Thrust' );
-		push( [ { label: 'A', codes: [ 'KeyA' ] }, { label: 'D', codes: [ 'KeyD' ] } ], 'Turn' );
+		push( [ { label: 'A', codes: [ 'KeyA' ] }, { label: 'D', codes: [ 'KeyD' ] } ], 'Strafe' );
 		push( arrows, 'Steer' );
 		push( [ { label: 'Space', codes: [ 'Space' ] }, { label: 'X', codes: [ 'KeyX' ] } ], 'Climb / descend' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Boost' );
@@ -392,7 +539,7 @@ export function keyHintsForMode( mode, flags = {} ) {
 
 		// Default: flight near a planet.
 		push( [ { label: 'W', codes: [ 'KeyW' ] }, { label: 'S', codes: [ 'KeyS' ] } ], 'Thrust' );
-		push( [ { label: 'A', codes: [ 'KeyA' ] }, { label: 'D', codes: [ 'KeyD' ] } ], 'Turn' );
+		push( [ { label: 'A', codes: [ 'KeyA' ] }, { label: 'D', codes: [ 'KeyD' ] } ], 'Strafe' );
 		push( arrows, 'Steer' );
 		push( [ { label: 'Space', codes: [ 'Space' ] }, { label: 'X', codes: [ 'KeyX' ] } ], 'Climb / descend' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Boost' );
@@ -404,7 +551,7 @@ export function keyHintsForMode( mode, flags = {} ) {
 
 	}
 
-	push( [ { label: '?', codes: [ 'Question', 'Slash' ] } ], 'Help' );
+	push( [ { label: '?', codes: [ 'Question' ] } ], 'Help' );
 	return hints;
 
 }
@@ -496,11 +643,11 @@ const HUD_CSS = `
 	color: var( --hud-ink, #f1f5fb );
 }
 
-/* Right-edge altitude tape */
+/* Right-edge altitude tape, clear of #scale-ruler and its .sr-readout pill */
 .fhud-alt {
 	position: absolute;
 	top: 50%;
-	right: calc( max( 14px, env( safe-area-inset-right ) ) + 54px );
+	right: calc( max( 10px, env( safe-area-inset-right ) ) + var( --fhud-ruler-clear, 152px ) );
 	transform: translateY( -50% );
 	display: flex;
 	align-items: center;
@@ -599,15 +746,17 @@ const HUD_CSS = `
 
 /* Bottom-left world, status, speed and thrust block */
 .fhud-status-block {
+	--fhud-status-base: max( 20px, env( safe-area-inset-bottom ) );
+	--fhud-touch-lift: calc( max( 20px, env( safe-area-inset-bottom ) ) + 220px );
 	position: absolute;
 	left: max( 24px, env( safe-area-inset-left ) );
-	bottom: max( 20px, env( safe-area-inset-bottom ) );
+	bottom: max( var( --fhud-status-base ), var( --fhud-status-min-bottom, 0px ) );
 	width: 236px;
 	max-width: calc( 100vw - 48px );
 	transition: bottom 0.2s ease;
 }
 .fhud-status-block.touch-lifted {
-	bottom: calc( max( 20px, env( safe-area-inset-bottom ) ) + 220px );
+	bottom: max( var( --fhud-touch-lift ), var( --fhud-status-min-bottom, 0px ) );
 }
 .fhud-heat {
 	margin-bottom: 10px;
@@ -712,12 +861,12 @@ const HUD_CSS = `
 /* Bottom-centre key hints, bounded between bottom-left telemetry and bottom-right controls */
 .fhud-hints {
 	position: absolute;
-	left: 274px;
-	right: calc( min( 460px, 42vw ) + 30px );
-	bottom: max( 20px, env( safe-area-inset-bottom ) );
+	left: var( --fhud-hints-left, 274px );
+	right: var( --fhud-hints-right, calc( min( 680px, 48vw ) + 80px ) );
+	bottom: var( --fhud-hints-bottom, max( 20px, env( safe-area-inset-bottom ) ) );
 	margin-inline: auto;
 	width: fit-content;
-	max-width: min( 680px, calc( 100vw - 274px - min( 460px, 42vw ) - 30px ) );
+	max-width: var( --fhud-hints-max-width, min( 680px, calc( 100vw - 274px - min( 680px, 48vw ) - 80px ) ) );
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -803,19 +952,19 @@ const HUD_CSS = `
 	text-shadow: none;
 }
 
-/* Touch layout contract: hide key hints and lift bottom-left 220 px above touch pads */
+/* Touch layout contract: hide key hints and lift bottom-left above touch pads */
 :root[data-input="touch"] .fhud-hints {
 	display: none !important;
 }
 :root[data-input="touch"] .fhud-status-block {
-	bottom: calc( max( 20px, env( safe-area-inset-bottom ) ) + 220px );
+	bottom: max( var( --fhud-touch-lift ), var( --fhud-status-min-bottom, 0px ) );
 }
 @media ( pointer: coarse ) {
 	:root:not( [data-input="keyboard"] ):not( [data-input="gamepad"] ) .fhud-hints {
 		display: none !important;
 	}
 	:root:not( [data-input="keyboard"] ):not( [data-input="gamepad"] ) .fhud-status-block {
-		bottom: calc( max( 20px, env( safe-area-inset-bottom ) ) + 220px );
+		bottom: max( var( --fhud-touch-lift ), var( --fhud-status-min-bottom, 0px ) );
 	}
 }
 
@@ -829,9 +978,22 @@ const HUD_CSS = `
 		display: none;
 	}
 }
-@media ( max-width: 940px ) {
+@media ( max-width: 1380px ) {
+	.fhud-hints {
+		right: var( --fhud-hints-right, calc( max( 10px, env( safe-area-inset-right ) ) + var( --fhud-ruler-clear, 152px ) ) );
+		bottom: var( --fhud-hints-bottom, calc( max( 16px, env( safe-area-inset-bottom ) ) + 108px ) );
+		max-width: var( --fhud-hints-max-width, min( 680px, calc( 100vw - 274px - 162px ) ) );
+	}
+}
+@media ( max-width: 940px ), ( max-height: 480px ) {
 	.fhud-hints {
 		display: none;
+	}
+}
+@media ( max-width: 780px ) {
+	.fhud-status-block {
+		--fhud-status-base: calc( max( 14px, env( safe-area-inset-bottom ) ) + 66px );
+		--fhud-touch-lift: calc( max( 20px, env( safe-area-inset-bottom ) ) + 244px );
 	}
 }
 @media ( max-width: 720px ), ( max-height: 560px ) {
@@ -843,11 +1005,8 @@ const HUD_CSS = `
 		width: 132px;
 		height: 132px;
 	}
-	.fhud-alt {
-		right: calc( max( 6px, env( safe-area-inset-right ) ) + 44px );
-	}
 	.fhud-alt-tape {
-		height: 164px;
+		height: 156px;
 		width: 56px;
 	}
 	.fhud-alt-box {
@@ -859,7 +1018,6 @@ const HUD_CSS = `
 	}
 	.fhud-status-block {
 		left: max( 14px, env( safe-area-inset-left ) );
-		bottom: max( 14px, env( safe-area-inset-bottom ) );
 		width: 210px;
 	}
 	.fhud-world-name {
@@ -867,6 +1025,65 @@ const HUD_CSS = `
 	}
 	.fhud-speed-value {
 		font-size: 19px;
+	}
+}
+@media ( max-width: 720px ) {
+	.fhud-alt {
+		top: 38%;
+		right: calc( max( 6px, env( safe-area-inset-right ) ) + var( --fhud-ruler-clear, 128px ) );
+	}
+	.fhud-alt-tape {
+		height: 152px;
+		width: 52px;
+	}
+	.fhud-alt-box {
+		min-width: 66px;
+		padding: 5px 8px 6px;
+	}
+}
+@media ( max-height: 480px ) {
+	.fhud-map {
+		top: max( 10px, env( safe-area-inset-top ) );
+	}
+	.fhud-map-frame {
+		width: 100px;
+		height: 100px;
+	}
+	.fhud-alt {
+		top: 42%;
+	}
+	.fhud-alt-tape {
+		height: 120px;
+		width: 52px;
+	}
+	.fhud-status-block {
+		--fhud-status-base: max( 12px, env( safe-area-inset-bottom ) );
+		--fhud-touch-lift: calc( max( 10px, env( safe-area-inset-bottom ) ) + 142px );
+	}
+	.fhud-heat {
+		margin-bottom: 4px;
+		padding: 3px 8px 4px;
+	}
+	.fhud-world-name {
+		font-size: 18px;
+	}
+	.fhud-subline {
+		margin-top: 2px;
+		font-size: 11px;
+	}
+	.fhud-speed-row {
+		margin-top: 6px;
+	}
+	.fhud-speed-value {
+		font-size: 16px;
+	}
+	.fhud-thrust-bar {
+		margin-top: 4px;
+	}
+}
+@media ( max-width: 780px ) and ( max-height: 480px ) {
+	.fhud-status-block {
+		--fhud-status-base: calc( max( 10px, env( safe-area-inset-bottom ) ) + 64px );
 	}
 }
 
@@ -987,26 +1204,48 @@ export function createFlightHud( { root, pilot } ) {
 	// Local fallback key tracker so keycaps still light when pilot.held is absent
 	// or when mode action shortcuts (V, C, L, B, Z, N, G, ?) are pressed.
 	const localHeld = new Set();
+	let questionCode = null;
 	const writing = element => element?.isContentEditable || element?.closest?.( 'input,textarea,select,[role="textbox"],[role="slider"]' );
 
 	view.addEventListener( 'keydown', event => {
 
-		if ( event.ctrlKey || event.altKey || event.metaKey || writing( event.target ) || doc.querySelector( 'dialog[open]' ) ) return;
-		if ( event.key === '?' ) localHeld.add( 'Question' );
-		else if ( event.code && event.code !== 'Slash' ) localHeld.add( event.code );
+		if ( event.ctrlKey || event.altKey || event.metaKey || writing( event.target ) || doc.querySelector?.( 'dialog[open]' ) ) return;
+		if ( event.key === '?' ) {
+
+			localHeld.add( 'Question' );
+			questionCode = event.code || null;
+
+		} else if ( event.code && event.code !== 'Slash' ) {
+
+			localHeld.add( event.code );
+
+		}
 
 	}, { capture: true, signal: listeners.signal } );
 
 	view.addEventListener( 'keyup', event => {
 
-		if ( event.key === '?' || event.code === 'Slash' ) localHeld.delete( 'Question' );
+		if ( event.key === '?' || event.code === 'Slash' || ( questionCode && event.code === questionCode ) ) {
+
+			localHeld.delete( 'Question' );
+			questionCode = null;
+
+		}
+
 		if ( event.code ) localHeld.delete( event.code );
 
 	}, { capture: true, signal: listeners.signal } );
 
-	const clearHeld = () => localHeld.clear();
+	const clearHeld = () => {
+
+		localHeld.clear();
+		questionCode = null;
+
+	};
+
 	view.addEventListener( 'blur', clearHeld, { signal: listeners.signal } );
 	doc.addEventListener( 'visibilitychange', clearHeld, { signal: listeners.signal } );
+	doc.addEventListener( 'close', clearHeld, { capture: true, signal: listeners.signal } );
 
 	// Build DOM container inside root (#flight-hud).
 	const container = doc.createElement( 'div' );
@@ -1066,7 +1305,7 @@ export function createFlightHud( { root, pilot } ) {
 		mark.className = 'fhud-alt-tick-mark';
 		row.append( label, mark );
 		altTicksEl.appendChild( row );
-		tickPool.push( { row, label, mark } );
+		tickPool.push( { row, label, mark, hidden: null, transform: '', major: null, text: '', opacity: '' } );
 
 	}
 
@@ -1142,36 +1381,242 @@ export function createFlightHud( { root, pilot } ) {
 	container.append( mapSection, altSection, statusSection, hintsSection, waypointEl );
 	root.appendChild( container );
 
-	// Minimap canvas contexts and double-buffered sliced relief cache.
+	// Minimap canvas contexts, double-buffered sliced relief cache, and cached static bezel overlay.
 	const mapCtx = mapCanvas.getContext( '2d' );
 	let frontCanvas = doc.createElement( 'canvas' );
 	let backCanvas = doc.createElement( 'canvas' );
+	const overlayCanvas = doc.createElement( 'canvas' );
 	frontCanvas.width = frontCanvas.height = MAP_TEX_SIZE;
 	backCanvas.width = backCanvas.height = MAP_TEX_SIZE;
 	let frontCtx = frontCanvas.getContext( '2d' );
 	let backCtx = backCanvas.getContext( '2d' );
-	let backImage = backCtx.createImageData( MAP_TEX_SIZE, MAP_TEX_SIZE );
+	const overlayCtx = overlayCanvas.getContext( '2d' );
+	let backImage = backCtx?.createImageData( MAP_TEX_SIZE, MAP_TEX_SIZE ) || null;
 	let frontAnchor = null;
 	let bakeJob = null;
 	let currentMapRadius = 0;
 	let lastWorldKey = null;
+	let overlayCssSize = 0;
+	let overlayDpr = 0;
+	let overlayScaleText = '';
 	const trail = [];
 	const rgbScratch = [ 128, 128, 128 ];
+
+	// Event-driven geometry cache (ResizeObserver + resize) so update() never forces a layout reflow.
+	const defaultMapSize = ( w, h ) => h <= 440 ? 100 : ( w <= 720 || h <= 560 ) ? 132 : 180;
+	let viewportWidth = view?.innerWidth || 1280;
+	let viewportHeight = view?.innerHeight || 720;
+	let mapCssSize = defaultMapSize( viewportWidth, viewportHeight );
+	let readoutWidth = 0;
+	let controlsRect = null;
+	let controlsEl = doc.getElementById?.( 'flight-controls' ) || null;
+	let rulerReadoutEl = null;
+	let lastIsTouch = null;
+	let layoutFrame = 0;
+
+	let lastRulerClearProp = '';
+	let lastStatusMinBottomProp = '';
+	let lastHintsLeftProp = '';
+	let lastHintsRightProp = '';
+	let lastHintsBottomProp = '';
+	let lastHintsMaxWidthProp = '';
 
 	// Cached DOM state to skip redundant text/attribute writes.
 	let hintSignature = '';
 	let keycapNodes = [];
 	let lastLitSegments = - 1;
 	let lastBoost = false;
+	let lastAltHidden = null;
 	let lastAltLabel = '';
 	let lastAltValue = '';
+	let lastTapeReading = NaN;
+	let lastTapeUnderwater = null;
+	let lastMapHidden = null;
+	let lastThrustBarHidden = null;
+	let lastHeatHidden = true;
+	let lastHeatScale = '';
 	let lastWorldName = '';
 	let lastSubline = '';
 	let lastSpeedValue = '';
 	let lastThrustLabel = '';
 	let lastHeading = '';
 	let lastMapWorld = '';
+	let lastWaypointHidden = true;
+	let lastWaypointTransform = '';
+	let lastWaypointClamped = null;
+	let lastWaypointAngle = '';
 	let lastWaypointTag = '';
+
+	function applyLayout() {
+
+		const layout = computeHudLayout( {
+			viewportWidth,
+			viewportHeight,
+			readoutWidth,
+			controlsRect,
+			isTouch: Boolean( lastIsTouch )
+		} );
+
+		const rulerClearProp = layout.rulerClear + 'px';
+		if ( rulerClearProp !== lastRulerClearProp ) {
+
+			lastRulerClearProp = rulerClearProp;
+			altSection.style.setProperty( '--fhud-ruler-clear', rulerClearProp );
+
+		}
+
+		const statusMinBottomProp = layout.statusMinBottom + 'px';
+		if ( statusMinBottomProp !== lastStatusMinBottomProp ) {
+
+			lastStatusMinBottomProp = statusMinBottomProp;
+			statusSection.style.setProperty( '--fhud-status-min-bottom', statusMinBottomProp );
+
+		}
+
+		if ( layout.showHints ) {
+
+			const leftProp = layout.hintsLeft + 'px';
+			const rightProp = layout.hintsRight + 'px';
+			const bottomProp = layout.hintsBottom + 'px';
+			const maxWidthProp = layout.hintsMaxWidth + 'px';
+			if ( leftProp !== lastHintsLeftProp ) {
+
+				lastHintsLeftProp = leftProp;
+				hintsSection.style.setProperty( '--fhud-hints-left', leftProp );
+
+			}
+
+			if ( rightProp !== lastHintsRightProp ) {
+
+				lastHintsRightProp = rightProp;
+				hintsSection.style.setProperty( '--fhud-hints-right', rightProp );
+
+			}
+
+			if ( bottomProp !== lastHintsBottomProp ) {
+
+				lastHintsBottomProp = bottomProp;
+				hintsSection.style.setProperty( '--fhud-hints-bottom', bottomProp );
+
+			}
+
+			if ( maxWidthProp !== lastHintsMaxWidthProp ) {
+
+				lastHintsMaxWidthProp = maxWidthProp;
+				hintsSection.style.setProperty( '--fhud-hints-max-width', maxWidthProp );
+
+			}
+
+		}
+
+	}
+
+	function measureControlsAndApply() {
+
+		if ( ! container.hidden && controlsEl?.getBoundingClientRect ) {
+
+			const rect = controlsEl.getBoundingClientRect();
+			controlsRect = rect.width > 0 && rect.height > 0 ? rect : null;
+
+		}
+
+		applyLayout();
+
+	}
+
+	function scheduleLayoutSync() {
+
+		if ( layoutFrame ) return;
+		if ( typeof view?.requestAnimationFrame === 'function' ) {
+
+			layoutFrame = view.requestAnimationFrame( () => {
+
+				layoutFrame = 0;
+				measureControlsAndApply();
+
+			} );
+
+		} else {
+
+			measureControlsAndApply();
+
+		}
+
+	}
+
+	let resizeObserver = null;
+	if ( typeof view?.ResizeObserver === 'function' ) {
+
+		resizeObserver = new view.ResizeObserver( entries => {
+
+			let layoutChanged = false;
+			for ( const entry of entries ) {
+
+				const width = entry.borderBoxSize?.[ 0 ]?.inlineSize ?? entry.contentRect?.width ?? 0;
+				if ( entry.target === mapFrame ) {
+
+					if ( width > 0 ) mapCssSize = width;
+
+				} else if ( entry.target === rulerReadoutEl ) {
+
+					readoutWidth = width;
+					layoutChanged = true;
+
+				} else if ( entry.target === controlsEl ) {
+
+					if ( ! container.hidden && controlsEl.getBoundingClientRect ) {
+
+						const rect = controlsEl.getBoundingClientRect();
+						controlsRect = rect.width > 0 && rect.height > 0 ? rect : null;
+
+					} else {
+
+						controlsRect = null;
+
+					}
+
+					layoutChanged = true;
+
+				}
+
+			}
+
+			if ( layoutChanged ) applyLayout();
+
+		} );
+		resizeObserver.observe( mapFrame );
+		if ( controlsEl ) resizeObserver.observe( controlsEl );
+
+	}
+
+	function attachExternalObservers() {
+
+		if ( ! controlsEl ) {
+
+			controlsEl = doc.getElementById?.( 'flight-controls' ) || null;
+			if ( controlsEl ) resizeObserver?.observe( controlsEl );
+
+		}
+
+		if ( ! rulerReadoutEl ) {
+
+			rulerReadoutEl = doc.querySelector?.( '#scale-ruler .sr-readout' ) || null;
+			if ( rulerReadoutEl ) resizeObserver?.observe( rulerReadoutEl );
+
+		}
+
+	}
+
+	view.addEventListener( 'resize', () => {
+
+		viewportWidth = view.innerWidth || viewportWidth;
+		viewportHeight = view.innerHeight || viewportHeight;
+		if ( ! resizeObserver ) mapCssSize = defaultMapSize( viewportWidth, viewportHeight );
+		measureControlsAndApply();
+
+	}, { signal: listeners.signal } );
+
+	applyLayout();
 
 	function resetMapState() {
 
@@ -1179,6 +1624,9 @@ export function createFlightHud( { root, pilot } ) {
 		bakeJob = null;
 		currentMapRadius = 0;
 		trail.length = 0;
+		frontCtx?.clearRect( 0, 0, MAP_TEX_SIZE, MAP_TEX_SIZE );
+		backCtx?.clearRect( 0, 0, MAP_TEX_SIZE, MAP_TEX_SIZE );
+		backImage?.data?.fill( 0 );
 
 	}
 
@@ -1247,16 +1695,18 @@ export function createFlightHud( { root, pilot } ) {
 
 	function updateAltitudeTape( state ) {
 
-		if ( state.hideAltitudeTape ) {
+		const hide = Boolean( state.hideAltitudeTape );
+		if ( hide !== lastAltHidden ) {
 
-			altSection.hidden = true;
-			return;
+			lastAltHidden = hide;
+			altSection.hidden = hide;
 
 		}
 
-		altSection.hidden = false;
+		if ( hide ) return;
+
 		const underwater = state.depth > 0;
-		const reading = underwater ? state.depth : state.altitude;
+		const reading = Math.max( 0, Number( underwater ? state.depth : state.altitude ) || 0 );
 		const label = underwater ? 'Depth' : ( state.altitudeLabel || 'Altitude' );
 		if ( label !== lastAltLabel ) {
 
@@ -1264,6 +1714,10 @@ export function createFlightHud( { root, pilot } ) {
 			altLabelEl.textContent = label;
 
 		}
+
+		if ( reading === lastTapeReading && underwater === lastTapeUnderwater ) return;
+		lastTapeReading = reading;
+		lastTapeUnderwater = underwater;
 
 		const formatted = formatAltitude( reading );
 		if ( formatted !== lastAltValue ) {
@@ -1280,20 +1734,58 @@ export function createFlightHud( { root, pilot } ) {
 			const tick = ticks[ i ];
 			if ( ! tick ) {
 
-				slot.row.hidden = true;
+				if ( slot.hidden !== true ) {
+
+					slot.hidden = true;
+					slot.row.hidden = true;
+
+				}
+
 				continue;
 
 			}
 
-			slot.row.hidden = false;
+			if ( slot.hidden !== false ) {
+
+				slot.hidden = false;
+				slot.row.hidden = false;
+
+			}
+
 			// Underwater depth grows downward so the surface (0 m) stays above.
 			const yPx = ( underwater ? tick.offset : - tick.offset ) * TAPE_STEP_PX;
-			slot.row.style.transform = 'translateY(calc(-50% + ' + yPx.toFixed( 1 ) + 'px))';
-			slot.row.classList.toggle( 'major', tick.major );
+			const transform = 'translateY(calc(-50% + ' + yPx.toFixed( 1 ) + 'px))';
+			if ( transform !== slot.transform ) {
+
+				slot.transform = transform;
+				slot.row.style.transform = transform;
+
+			}
+
+			if ( tick.major !== slot.major ) {
+
+				slot.major = tick.major;
+				slot.row.classList.toggle( 'major', tick.major );
+
+			}
+
 			const showLabel = tick.major;
-			slot.label.textContent = showLabel ? tick.label : '';
+			const text = showLabel ? tick.label : '';
+			if ( text !== slot.text ) {
+
+				slot.text = text;
+				slot.label.textContent = text;
+
+			}
+
 			// Soften labels directly alongside the readout box so numbers stay clear.
-			slot.label.style.opacity = showLabel && Math.abs( yPx ) < 16 ? '0.28' : '1';
+			const opacity = showLabel && Math.abs( yPx ) < 16 ? '0.28' : '1';
+			if ( opacity !== slot.opacity ) {
+
+				slot.opacity = opacity;
+				slot.label.style.opacity = opacity;
+
+			}
 
 		}
 
@@ -1335,7 +1827,13 @@ export function createFlightHud( { root, pilot } ) {
 		}
 
 		const showBar = state.mode !== 'micro';
-		thrustBar.hidden = ! showBar;
+		if ( ! showBar !== lastThrustBarHidden ) {
+
+			lastThrustBarHidden = ! showBar;
+			thrustBar.hidden = ! showBar;
+
+		}
+
 		if ( ! showBar ) {
 
 			lastLitSegments = - 1;
@@ -1381,10 +1879,22 @@ export function createFlightHud( { root, pilot } ) {
 		}
 
 		const showHeat = ( state.heat || 0 ) >= 0.02;
-		heatBox.hidden = ! showHeat;
+		if ( ! showHeat !== lastHeatHidden ) {
+
+			lastHeatHidden = ! showHeat;
+			heatBox.hidden = ! showHeat;
+
+		}
+
 		if ( showHeat ) {
 
-			heatFill.style.transform = 'scaleX(' + clamp( state.heat, 0, 1 ).toFixed( 3 ) + ')';
+			const scale = 'scaleX(' + clamp( state.heat, 0, 1 ).toFixed( 3 ) + ')';
+			if ( scale !== lastHeatScale ) {
+
+				lastHeatScale = scale;
+				heatFill.style.transform = scale;
+
+			}
 
 		}
 
@@ -1393,9 +1903,33 @@ export function createFlightHud( { root, pilot } ) {
 	function startReliefBake( state, radius ) {
 
 		const { sampler } = state;
+		if ( ! frontAnchor ) {
+
+			frontCtx?.clearRect( 0, 0, MAP_TEX_SIZE, MAP_TEX_SIZE );
+			backImage?.data?.fill( 0 );
+
+		}
+
+		let bakeX = state.x;
+		let bakeZ = state.z;
+		if ( frontAnchor && frontAnchor.worldKey === state.worldKey ) {
+
+			const lead = mapBakeLead( state.speed, radius );
+			const dx = state.x - frontAnchor.x;
+			const dz = state.z - frontAnchor.z;
+			const dist = Math.hypot( dx, dz );
+			if ( lead > 0 && dist > 1e-3 ) {
+
+				bakeX += ( dx / dist ) * lead;
+				bakeZ += ( dz / dist ) * lead;
+
+			}
+
+		}
+
 		bakeJob = {
-			x: state.x,
-			z: state.z,
+			x: bakeX,
+			z: bakeZ,
 			northYaw: state.northYaw,
 			radius,
 			worldKey: state.worldKey,
@@ -1408,7 +1942,7 @@ export function createFlightHud( { root, pilot } ) {
 
 	function stepReliefBake( sampler ) {
 
-		if ( ! bakeJob || ! sampler ) return;
+		if ( ! bakeJob || ! sampler || ! backImage ) return;
 		const { x: cx, z: cz, northYaw, radius, prevRow } = bakeJob;
 		const overscanRadius = radius * MAP_OVERSCAN;
 		const cosN = Math.cos( northYaw );
@@ -1517,6 +2051,16 @@ export function createFlightHud( { root, pilot } ) {
 		// Smooth night shade from day (mu >= 0.08) through twilight (0) to night (-0.08).
 		const nightAlpha = mu => 0.54 * ( 1 - smoothstep( mu, - 0.09, 0.08 ) );
 
+		// Skip gradient work altogether in full daylight or uniform deep night.
+		if ( sunUp - deltaMu >= 0.22 ) return;
+		if ( sunUp + deltaMu <= - 0.22 ) {
+
+			ctx.fillStyle = 'rgba( 4, 10, 24, 0.54 )';
+			ctx.fillRect( - r, - r, 2 * r, 2 * r );
+			return;
+
+		}
+
 		if ( horiz < 1e-4 || deltaMu < 1e-4 ) {
 
 			const alpha = nightAlpha( sunUp );
@@ -1575,16 +2119,119 @@ export function createFlightHud( { root, pilot } ) {
 
 	}
 
-	function updateMinimap( state ) {
+	// Cache the static bezel layers (vignette, range ring, 36 compass ticks, North
+	// marker and scale label) in an offscreen canvas so updateMinimap draws them in
+	// one blit with zero per-frame gradient, text or shadowBlur work.
+	function rebuildOverlay( cssSize, dpr, scaleText ) {
 
-		if ( state.space || ! state.hasGround || state.mode === 'micro' || ! state.sampler ) {
+		if ( cssSize === overlayCssSize && dpr === overlayDpr && scaleText === overlayScaleText ) return;
+		overlayCssSize = cssSize;
+		overlayDpr = dpr;
+		overlayScaleText = scaleText;
 
-			mapSection.hidden = true;
-			return;
+		const targetPixels = Math.round( cssSize * dpr );
+		if ( overlayCanvas.width !== targetPixels || overlayCanvas.height !== targetPixels ) {
+
+			overlayCanvas.width = overlayCanvas.height = targetPixels;
 
 		}
 
-		mapSection.hidden = false;
+		const octx = overlayCtx;
+		if ( ! octx ) return;
+
+		const cx = cssSize * 0.5;
+		const cy = cssSize * 0.5;
+		const r = cx - 3;
+
+		octx.setTransform( dpr, 0, 0, dpr, 0, 0 );
+		octx.clearRect( 0, 0, cssSize, cssSize );
+		octx.save();
+		octx.translate( cx, cy );
+		octx.beginPath();
+		octx.arc( 0, 0, r, 0, TAU );
+		octx.clip();
+
+		// Soft edge vignette inside the glass bezel for tick legibility.
+		const vignette = octx.createRadialGradient( 0, 0, r * 0.62, 0, 0, r );
+		vignette.addColorStop( 0, 'rgba( 4, 10, 20, 0 )' );
+		vignette.addColorStop( 1, 'rgba( 4, 10, 20, 0.34 )' );
+		octx.fillStyle = vignette;
+		octx.fillRect( - r, - r, 2 * r, 2 * r );
+
+		// Subtle range ring at half radius.
+		octx.strokeStyle = 'rgba( 226, 242, 255, 0.18 )';
+		octx.lineWidth = 1;
+		octx.beginPath();
+		octx.arc( 0, 0, r * 0.5, 0, TAU );
+		octx.stroke();
+
+		// Compass perimeter ticks batched into two paths (minor/major and cardinal).
+		const outer = r - 1;
+		octx.strokeStyle = 'rgba( 206, 228, 248, 0.36 )';
+		octx.lineWidth = 1;
+		octx.beginPath();
+		for ( let i = 0; i < 36; i ++ ) {
+
+			if ( i % 9 === 0 ) continue;
+			const angle = i * TAU / 36;
+			const s = Math.sin( angle );
+			const c = - Math.cos( angle );
+			const inner = outer - ( i % 3 === 0 ? 4 : 2.5 );
+			octx.moveTo( s * outer, c * outer );
+			octx.lineTo( s * inner, c * inner );
+
+		}
+
+		octx.stroke();
+
+		octx.strokeStyle = 'rgba( 241, 245, 251, 0.82 )';
+		octx.lineWidth = 1.4;
+		octx.beginPath();
+		for ( let i = 0; i < 36; i += 9 ) {
+
+			const angle = i * TAU / 36;
+			const s = Math.sin( angle );
+			const c = - Math.cos( angle );
+			const inner = outer - 6;
+			octx.moveTo( s * outer, c * outer );
+			octx.lineTo( s * inner, c * inner );
+
+		}
+
+		octx.stroke();
+
+		// North marker and scale label with a stroked dark halo instead of shadowBlur.
+		octx.textAlign = 'center';
+		octx.textBaseline = 'middle';
+		octx.lineJoin = 'round';
+		octx.strokeStyle = 'rgba( 2, 6, 14, 0.88 )';
+		octx.lineWidth = 2.5;
+
+		octx.font = '600 11px system-ui, sans-serif';
+		octx.fillStyle = '#f1f5fb';
+		octx.strokeText( 'N', 0, - r + 15 );
+		octx.fillText( 'N', 0, - r + 15 );
+
+		octx.font = '500 11px ui-monospace, monospace';
+		octx.fillStyle = 'rgba( 236, 246, 255, 0.9 )';
+		octx.strokeText( scaleText, 0, r - 18 );
+		octx.fillText( scaleText, 0, r - 18 );
+
+		octx.restore();
+
+	}
+
+	function updateMinimap( state ) {
+
+		const hideMap = Boolean( state.space || ! state.hasGround || state.mode === 'micro' || ! state.sampler );
+		if ( hideMap !== lastMapHidden ) {
+
+			lastMapHidden = hideMap;
+			mapSection.hidden = hideMap;
+
+		}
+
+		if ( hideMap ) return;
 
 		if ( state.worldKey !== lastWorldKey ) {
 
@@ -1601,12 +2248,13 @@ export function createFlightHud( { root, pilot } ) {
 
 		// Trigger a sliced rebake only after significant travel, scale change, or terrain update.
 		const revision = state.sampler.revision ?? 0;
+		const rebakeDist = desiredRadius * mapRebakeShare( state.speed, desiredRadius );
 		const needsBake = ! frontAnchor ||
 			frontAnchor.worldKey !== state.worldKey ||
 			frontAnchor.revision !== revision ||
 			frontAnchor.radius !== desiredRadius ||
-			Math.hypot( state.x - frontAnchor.x, state.z - frontAnchor.z ) >= desiredRadius * MAP_REBAKE_SHARE ||
-			Math.abs( state.northYaw - frontAnchor.northYaw ) > 0.08;
+			Math.hypot( state.x - frontAnchor.x, state.z - frontAnchor.z ) >= rebakeDist ||
+			Math.abs( wrapAngle( state.northYaw - frontAnchor.northYaw ) ) > 0.08;
 
 		if ( needsBake && ! bakeJob ) {
 
@@ -1637,9 +2285,12 @@ export function createFlightHud( { root, pilot } ) {
 
 		}
 
-		// Sync canvas resolution with CSS size and DPR.
-		const cssSize = mapFrame.clientWidth || 180;
-		const dpr = Math.min( view.devicePixelRatio || 1, 2 );
+		const ctx = mapCtx;
+		if ( ! ctx ) return;
+
+		// Sync canvas resolution using cached ResizeObserver size (never reads layout per frame).
+		const cssSize = mapCssSize || 180;
+		const dpr = Math.min( view?.devicePixelRatio || 1, 2 );
 		const targetPixels = Math.round( cssSize * dpr );
 		if ( mapCanvas.width !== targetPixels || mapCanvas.height !== targetPixels ) {
 
@@ -1647,11 +2298,12 @@ export function createFlightHud( { root, pilot } ) {
 
 		}
 
-		const ctx = mapCtx;
 		const cx = cssSize * 0.5;
 		const cy = cssSize * 0.5;
 		const r = cx - 3;
 		const mapRadius = frontAnchor ? frontAnchor.radius : desiredRadius;
+
+		rebuildOverlay( cssSize, dpr, formatScaleKm( mapRadius ) );
 
 		ctx.setTransform( dpr, 0, 0, dpr, 0, 0 );
 		ctx.clearRect( 0, 0, cssSize, cssSize );
@@ -1668,26 +2320,14 @@ export function createFlightHud( { root, pilot } ) {
 		ctx.fillStyle = '#0a1626';
 		ctx.fillRect( - r, - r, 2 * r, 2 * r );
 
-		if ( frontAnchor ) {
+		const activeAnchor = frontAnchor || ( bakeJob && bakeJob.row > 0 ? bakeJob : null );
+		if ( activeAnchor ) {
 
-			const shift = worldToNorthUp( state.x - frontAnchor.x, state.z - frontAnchor.z, state.northYaw );
-			const drawRadius = r * MAP_OVERSCAN * ( frontAnchor.radius / mapRadius );
-			const offsetX = - ( shift.east / mapRadius ) * r;
-			const offsetY = ( shift.north / mapRadius ) * r;
+			const xform = reliefDrawTransform( state, activeAnchor, mapRadius, r );
 			ctx.save();
-			ctx.rotate( state.northYaw - frontAnchor.northYaw );
-			ctx.drawImage( frontCanvas, offsetX - drawRadius, offsetY - drawRadius, drawRadius * 2, drawRadius * 2 );
-			ctx.restore();
-
-		} else if ( bakeJob && bakeJob.row > 0 ) {
-
-			const shift = worldToNorthUp( state.x - bakeJob.x, state.z - bakeJob.z, state.northYaw );
-			const drawRadius = r * MAP_OVERSCAN;
-			const offsetX = - ( shift.east / mapRadius ) * r;
-			const offsetY = ( shift.north / mapRadius ) * r;
-			ctx.save();
-			ctx.rotate( state.northYaw - bakeJob.northYaw );
-			ctx.drawImage( frontCanvas, offsetX - drawRadius, offsetY - drawRadius, drawRadius * 2, drawRadius * 2 );
+			ctx.translate( xform.offsetX, xform.offsetY );
+			ctx.rotate( xform.rotation );
+			ctx.drawImage( frontCanvas, - xform.drawRadius, - xform.drawRadius, xform.drawRadius * 2, xform.drawRadius * 2 );
 			ctx.restore();
 
 		}
@@ -1695,64 +2335,59 @@ export function createFlightHud( { root, pilot } ) {
 		// Day/night shading and terminator line from sun direction.
 		drawTerminator( ctx, r, state, mapRadius );
 
-		// Soft edge vignette inside the glass bezel for tick legibility.
-		const vignette = ctx.createRadialGradient( 0, 0, r * 0.62, 0, 0, r );
-		vignette.addColorStop( 0, 'rgba( 4, 10, 20, 0 )' );
-		vignette.addColorStop( 1, 'rgba( 4, 10, 20, 0.34 )' );
-		ctx.fillStyle = vignette;
-		ctx.fillRect( - r, - r, 2 * r, 2 * r );
-
-		// Subtle range ring at half radius.
-		ctx.strokeStyle = 'rgba( 226, 242, 255, 0.18 )';
-		ctx.lineWidth = 1;
-		ctx.beginPath();
-		ctx.arc( 0, 0, r * 0.5, 0, TAU );
-		ctx.stroke();
-
-		// Fading 12 s flight trail.
+		// Fading 12 s flight trail drawn as a single stroked path.
 		if ( trail.length >= 1 ) {
 
+			let firstX = 0, firstY = 0;
 			ctx.lineCap = 'round';
 			ctx.lineJoin = 'round';
 			ctx.lineWidth = 2;
-			let prevX = null, prevY = null, prevT = 0;
+			ctx.beginPath();
 
-			for ( let i = 0; i <= trail.length; i ++ ) {
+			for ( let i = 0; i < trail.length; i ++ ) {
 
-				const isShip = i === trail.length;
-				let px = 0, py = 0, pt = state.time;
-				if ( ! isShip ) {
+				const sample = trail[ i ];
+				const rel = worldToNorthUp( sample.x - state.x, sample.z - state.z, state.northYaw );
+				const px = ( rel.east / mapRadius ) * r;
+				const py = - ( rel.north / mapRadius ) * r;
+				if ( i === 0 ) {
 
-					const sample = trail[ i ];
-					const rel = worldToNorthUp( sample.x - state.x, sample.z - state.z, state.northYaw );
-					px = ( rel.east / mapRadius ) * r;
-					py = - ( rel.north / mapRadius ) * r;
-					pt = sample.t;
+					firstX = px;
+					firstY = py;
+					ctx.moveTo( px, py );
 
-				}
+				} else {
 
-				if ( prevX !== null ) {
-
-					const alpha = trailAlpha( state.time - 0.5 * ( prevT + pt ), TRAIL_MAX_AGE );
-					if ( alpha > 0.01 ) {
-
-						ctx.strokeStyle = 'rgba( 184, 245, 232, ' + ( alpha * 0.85 ).toFixed( 3 ) + ' )';
-						ctx.beginPath();
-						ctx.moveTo( prevX, prevY );
-						ctx.lineTo( px, py );
-						ctx.stroke();
-
-					}
+					ctx.lineTo( px, py );
 
 				}
-
-				prevX = px;
-				prevY = py;
-				prevT = pt;
 
 			}
 
+			ctx.lineTo( 0, 0 );
+
+			const oldestAlpha = trailAlpha( state.time - trail[ 0 ].t, TRAIL_MAX_AGE ) * 0.85;
+			const midAlpha = trailAlpha( state.time - trail[ Math.floor( trail.length * 0.5 ) ].t, TRAIL_MAX_AGE ) * 0.85;
+			if ( Math.hypot( firstX, firstY ) > 4 ) {
+
+				const trailGrad = ctx.createLinearGradient( firstX, firstY, 0, 0 );
+				trailGrad.addColorStop( 0, 'rgba( 184, 245, 232, ' + oldestAlpha.toFixed( 3 ) + ' )' );
+				trailGrad.addColorStop( 0.55, 'rgba( 184, 245, 232, ' + midAlpha.toFixed( 3 ) + ' )' );
+				trailGrad.addColorStop( 1, 'rgba( 184, 245, 232, 0.85 )' );
+				ctx.strokeStyle = trailGrad;
+
+			} else {
+
+				ctx.strokeStyle = 'rgba( 184, 245, 232, ' + ( ( oldestAlpha + 0.85 ) * 0.5 ).toFixed( 3 ) + ' )';
+
+			}
+
+			ctx.stroke();
+
 		}
+
+		// Blit cached vignette, range ring, compass ticks, N marker and scale label.
+		ctx.drawImage( overlayCanvas, - cx, - cy, cssSize, cssSize );
 
 		// Outpost marker on the minimap (clamped to inner rim when outside map radius).
 		if ( state.outpost ) {
@@ -1825,39 +2460,6 @@ export function createFlightHud( { root, pilot } ) {
 		ctx.stroke();
 		ctx.restore();
 
-		// Compass perimeter ticks and North marker.
-		for ( let i = 0; i < 36; i ++ ) {
-
-			const angle = i * TAU / 36;
-			const cardinal = i % 9 === 0;
-			const major = i % 3 === 0;
-			const len = cardinal ? 6 : major ? 4 : 2.5;
-			ctx.save();
-			ctx.rotate( angle );
-			ctx.strokeStyle = cardinal ? 'rgba( 241, 245, 251, 0.82 )' : 'rgba( 206, 228, 248, 0.36 )';
-			ctx.lineWidth = cardinal ? 1.4 : 1;
-			ctx.beginPath();
-			ctx.moveTo( 0, - r + 1 );
-			ctx.lineTo( 0, - r + 1 + len );
-			ctx.stroke();
-			ctx.restore();
-
-		}
-
-		ctx.textAlign = 'center';
-		ctx.textBaseline = 'middle';
-		ctx.font = '600 11px system-ui, sans-serif';
-		ctx.fillStyle = '#f1f5fb';
-		ctx.shadowColor = 'rgba( 2, 6, 14, 0.9 )';
-		ctx.shadowBlur = 4;
-		ctx.fillText( 'N', 0, - r + 15 );
-
-		// Scale label in km near the bottom inside the compass ring.
-		ctx.font = '500 11px ui-monospace, monospace';
-		ctx.fillStyle = 'rgba( 236, 246, 255, 0.9 )';
-		ctx.fillText( formatScaleKm( mapRadius ), 0, r - 18 );
-		ctx.shadowBlur = 0;
-
 		ctx.restore(); // end circle clip
 
 		// Subtle sun bearing indicator on the outer ring.
@@ -1883,24 +2485,45 @@ export function createFlightHud( { root, pilot } ) {
 
 	function updateWaypoint( state ) {
 
-		if ( state.space || ! state.outpost || ! state.viewProj || state.mode === 'micro' || state.mode === 'ascent' ) {
+		const hide = Boolean( state.space || ! state.outpost || ! state.viewProj || state.mode === 'micro' || state.mode === 'ascent' );
+		if ( hide !== lastWaypointHidden ) {
 
-			waypointEl.hidden = true;
-			return;
+			lastWaypointHidden = hide;
+			waypointEl.hidden = hide;
 
 		}
 
-		const width = view.innerWidth || root.clientWidth || 1;
-		const height = view.innerHeight || root.clientHeight || 1;
+		if ( hide ) return;
+
+		const width = viewportWidth || 1;
+		const height = viewportHeight || 1;
 		const projected = projectPoint( state.viewProj, state.outpost, width, height );
 		const margin = width < 720 ? 38 : 54;
 		const placed = clampWaypoint( projected, width, height, margin );
 
-		waypointEl.hidden = false;
-		waypointEl.style.transform = 'translate(' + placed.x.toFixed( 1 ) + 'px, ' + placed.y.toFixed( 1 ) + 'px) translate(-50%, -50%)';
-		wpDiamond.style.display = placed.clamped ? 'none' : '';
-		wpArrow.style.display = placed.clamped ? '' : 'none';
-		waypointIcon.style.transform = placed.clamped ? 'rotate(' + placed.angle.toFixed( 4 ) + 'rad)' : '';
+		const transform = 'translate(' + placed.x.toFixed( 1 ) + 'px, ' + placed.y.toFixed( 1 ) + 'px) translate(-50%, -50%)';
+		if ( transform !== lastWaypointTransform ) {
+
+			lastWaypointTransform = transform;
+			waypointEl.style.transform = transform;
+
+		}
+
+		if ( placed.clamped !== lastWaypointClamped ) {
+
+			lastWaypointClamped = placed.clamped;
+			wpDiamond.style.display = placed.clamped ? 'none' : '';
+			wpArrow.style.display = placed.clamped ? '' : 'none';
+
+		}
+
+		const angleProp = placed.clamped ? 'rotate(' + placed.angle.toFixed( 4 ) + 'rad)' : '';
+		if ( angleProp !== lastWaypointAngle ) {
+
+			lastWaypointAngle = angleProp;
+			waypointIcon.style.transform = angleProp;
+
+		}
 
 		const distLabel = formatAltitude( state.outpostDistance ?? 0 );
 		const tagText = placed.behind ? 'Behind · ' + distLabel :
@@ -1917,10 +2540,16 @@ export function createFlightHud( { root, pilot } ) {
 	function update( state ) {
 
 		if ( ! state ) return;
-		const inputDevice = doc.documentElement.dataset.input || pilot?.device?.() || '';
+		const inputDevice = doc.documentElement?.dataset?.input || pilot?.device?.() || '';
 		const isTouch = inputDevice === 'touch';
-		statusSection.classList.toggle( 'touch-lifted', isTouch );
-		hintsSection.hidden = isTouch;
+		if ( isTouch !== lastIsTouch ) {
+
+			lastIsTouch = isTouch;
+			statusSection.classList.toggle( 'touch-lifted', isTouch );
+			hintsSection.hidden = isTouch;
+			scheduleLayoutSync();
+
+		}
 
 		updateAltitudeTape( state );
 		updateBottomLeft( state );
@@ -1939,10 +2568,17 @@ export function createFlightHud( { root, pilot } ) {
 	function show( visible ) {
 
 		container.hidden = ! visible;
-		if ( ! visible ) {
+		if ( visible ) {
+
+			attachExternalObservers();
+			scheduleLayoutSync();
+
+		} else {
 
 			resetMapState();
+			lastWorldKey = null;
 			clearHeld();
+			lastWaypointHidden = true;
 			waypointEl.hidden = true;
 
 		}
@@ -1951,10 +2587,19 @@ export function createFlightHud( { root, pilot } ) {
 
 	function dispose() {
 
+		if ( layoutFrame ) {
+
+			view?.cancelAnimationFrame?.( layoutFrame );
+			layoutFrame = 0;
+
+		}
+
+		resizeObserver?.disconnect();
 		listeners.abort();
 		for ( const node of replaced ) node.classList.remove( 'hud-replaced' );
 		container.remove();
 		resetMapState();
+		lastWorldKey = null;
 
 	}
 

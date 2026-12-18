@@ -661,7 +661,7 @@ export function createHelp( { onVolume, onQuality, getVolume, getQuality, onOpen
 	dialog.addEventListener( 'keydown', event => {
 
 		event.stopPropagation();
-		if ( ( event.key === '?' || ( event.code === 'Slash' && event.shiftKey ) ) && ! event.repeat &&
+		if ( event.key === '?' && ! event.repeat &&
 			! event.ctrlKey && ! event.metaKey && ! event.altKey ) {
 
 			event.preventDefault();
@@ -692,8 +692,7 @@ export function createHelp( { onVolume, onQuality, getVolume, getQuality, onOpen
 
 	view.addEventListener( 'keydown', event => {
 
-		const question = event.key === '?' || ( event.code === 'Slash' && event.shiftKey );
-		if ( ! question || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ) return;
+		if ( event.key !== '?' || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ) return;
 		if ( isWriting( event.target ) ) return;
 		if ( doc.body?.classList?.contains( 'intro' ) ) return;
 		const launchScreen = doc.getElementById?.( 'begin' );
@@ -750,6 +749,6 @@ export function createHelp( { onVolume, onQuality, getVolume, getQuality, onOpen
 
 	}
 
-	return { open, close, toggle, refresh: renderControls, dialog, dispose };
+	return { open, close, toggle, sync: syncSettings, refresh: renderControls, dialog, dispose };
 
 }

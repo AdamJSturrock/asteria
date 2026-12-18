@@ -82,11 +82,16 @@ function voices( context, output, buffer, now ) {
 
 	}
 
-	function release( t ) {
+	function release( t, onEnded ) {
 
 		// Schedule the entire tail on the audio clock, even if this is the last frame.
 		mix.gain.setTargetAtTime( 0, t, .057 );
-		sources[ 0 ].onended = () => mix.disconnect();
+		sources[ 0 ].onended = () => {
+
+			mix.disconnect();
+			onEnded?.();
+
+		};
 		for ( const source of sources ) source.stop( t + .42 );
 
 	}
@@ -161,7 +166,36 @@ export function createFlightAudio( context, output = context.destination ) {
 	const bus = context.createGain();
 	bus.gain.value = 1;
 	bus.connect( output );
-	let buffer, active, disposed = false, armed = false, next = 0, volume = 1;
+	let buffer, active, disposed = false, armed = false, next = 0, volume = 1, releasing = 0;
+
+	function disconnectBus() {
+
+		if ( disposed && releasing === 0 ) bus.disconnect();
+
+	}
+
+	function releaseActive( now ) {
+
+		if ( ! active ) return;
+		const group = active;
+		active = null;
+		if ( context.state === 'running' ) {
+
+			releasing ++;
+			group.release( now, () => {
+
+				releasing --;
+				disconnectBus();
+
+			} );
+
+		} else if ( context.state !== 'closed' ) {
+
+			group.release( now );
+
+		}
+
+	}
 
 	function setVolume( level, seconds = VOLUME_RAMP_SECONDS ) {
 
@@ -199,8 +233,7 @@ export function createFlightAudio( context, output = context.destination ) {
 
 		if ( mode === 'idle' && warp <= 0 ) {
 
-			active.release( now );
-			active = null;
+			releaseActive( now );
 			return;
 
 		}
@@ -240,10 +273,11 @@ export function createFlightAudio( context, output = context.destination ) {
 
 	function dispose() {
 
+		if ( disposed ) return;
 		disposed = true;
-		active?.release( context.currentTime );
-		bus.disconnect();
-		active = buffer = null;
+		releaseActive( context.currentTime );
+		disconnectBus();
+		buffer = null;
 
 	}
 

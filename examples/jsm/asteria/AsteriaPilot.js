@@ -54,7 +54,7 @@ export const PILOT_BINDINGS = {
 			{ keys: [ 'X' ], label: 'Land, take control or enter low orbit' },
 			{ keys: [ 'B' ], label: 'Dive or surface' },
 			{ keys: [ 'D-pad up' ], label: 'Tilt engines' },
-			{ keys: [ 'D-pad down' ], label: 'Return to orbit' },
+			{ keys: [ 'D-pad down' ], label: 'Return to orbit or exit flight' },
 			{ keys: [ 'R3' ], label: 'Toggle free look' },
 			{ keys: [ 'View' ], label: 'Navigation chart' },
 			{ keys: [ 'Menu' ], label: 'Controls and settings' }
@@ -162,6 +162,22 @@ export function isGamepadNeutral( pad, stickDeadzone = STICK_DEADZONE, triggerDe
 	const axes = pad.axes || [];
 	for ( let i = 0; i < axes.length; i ++ ) {
 
+		const v = axes[ i ] ?? 0;
+		if ( ! Number.isFinite( v ) ) return false;
+
+	}
+
+	// Check the two standard 2D stick pairs radially to match shapeStick().
+	for ( let i = 0; i < Math.min( 4, axes.length ); i += 2 ) {
+
+		const ax = axes[ i ] ?? 0;
+		const ay = axes[ i + 1 ] ?? 0;
+		if ( Math.hypot( ax, ay ) > stickDeadzone ) return false;
+
+	}
+
+	for ( let i = 4; i < axes.length; i ++ ) {
+
 		if ( Math.abs( axes[ i ] ?? 0 ) > stickDeadzone ) return false;
 
 	}
@@ -171,6 +187,7 @@ export function isGamepadNeutral( pad, stickDeadzone = STICK_DEADZONE, triggerDe
 
 		const button = buttons[ i ];
 		if ( ! button ) continue;
+		if ( typeof button.value === 'number' && ! Number.isFinite( button.value ) ) return false;
 		if ( button.pressed || buttonValue( button ) > triggerDeadzone ) return false;
 
 	}
@@ -218,17 +235,23 @@ export function createGamepadArmer( { stickDeadzone = STICK_DEADZONE, triggerDea
 
 }
 
-// Keep quick key taps active for at least holdMs so no frame rate misses them.
+// Keep quick key taps active for at least holdMs so no frame rate misses them,
+// expiring as soon as either wall time or integrated simulation time elapses.
 export function createKeyHold( { holdMs = TAP_HOLD_MS, now = () => performance.now() } = {} ) {
 
 	const physical = new Set();
 	const until = new Map();
+	let simTime = 0;
 
 	function press( code, time = now() ) {
 
 		if ( ! physical.has( code ) ) {
 
-			until.set( code, Math.max( until.get( code ) ?? 0, time + holdMs ) );
+			const prev = until.get( code );
+			until.set( code, {
+				wall: Math.max( prev?.wall ?? - Infinity, time + holdMs ),
+				sim: Math.max( prev?.sim ?? - Infinity, simTime + holdMs )
+			} );
 
 		}
 
@@ -242,12 +265,18 @@ export function createKeyHold( { holdMs = TAP_HOLD_MS, now = () => performance.n
 
 	}
 
+	function step( dtMs ) {
+
+		if ( Number.isFinite( dtMs ) && dtMs > 0 ) simTime += dtMs;
+
+	}
+
 	function has( code, time = now() ) {
 
 		if ( physical.has( code ) ) return true;
 		const expiry = until.get( code );
 		if ( expiry === undefined ) return false;
-		if ( time < expiry ) return true;
+		if ( time < expiry.wall && simTime < expiry.sim ) return true;
 		until.delete( code );
 		return false;
 
@@ -258,7 +287,7 @@ export function createKeyHold( { holdMs = TAP_HOLD_MS, now = () => performance.n
 		const active = new Set( physical );
 		for ( const [ code, expiry ] of until ) {
 
-			if ( time < expiry ) active.add( code );
+			if ( time < expiry.wall && simTime < expiry.sim ) active.add( code );
 			else if ( ! physical.has( code ) ) until.delete( code );
 
 		}
@@ -274,7 +303,7 @@ export function createKeyHold( { holdMs = TAP_HOLD_MS, now = () => performance.n
 
 	}
 
-	return { press, release, has, held, clear };
+	return { press, release, step, has, held, clear };
 
 }
 
@@ -337,7 +366,7 @@ export function readGamepad( pad, mode = 'flight' ) {
 	if ( x ) codes.add( flight ? 'KeyL' : 'KeyE' );
 	if ( b ) codes.add( 'KeyB' );
 	if ( viewButton ) codes.add( 'KeyN' );
-	if ( menuButton ) codes.add( 'Slash' );
+	if ( menuButton ) codes.add( 'Question' );
 	if ( r3 ) codes.add( 'KeyC' );
 	if ( dpadUp ) codes.add( 'KeyT' );
 	if ( dpadDown ) codes.add( 'KeyO' );
@@ -368,7 +397,11 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 		'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'
 	] );
 	const actionCodes = new Set( [
-		'KeyV', 'KeyL', 'KeyB', 'KeyC', 'KeyR', 'KeyT', 'KeyO', 'KeyN', 'KeyI', 'KeyZ', 'KeyG', 'KeyH', 'KeyP', 'KeyM', 'Slash'
+		'KeyV', 'KeyL', 'KeyB', 'KeyC', 'KeyR', 'KeyT', 'KeyO', 'KeyN', 'KeyI', 'KeyZ', 'KeyG', 'KeyH', 'KeyP', 'KeyM'
+	] );
+	const questionCodes = new Set();
+	const thrustSliderKeys = new Set( [
+		'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'
 	] );
 	const movementHold = createKeyHold( { holdMs: TAP_HOLD_MS, now: clock } );
 	const actionHold = createKeyHold( { holdMs: TAP_HOLD_MS, now: clock } );
@@ -420,6 +453,7 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 	const gamepadHeld = new Set();
 	const previousPadButtons = new Map();
 	let rightStickLook = false;
+	let pollingGamepads = false;
 
 	function updateStickVisual( rawX, rawY, radius ) {
 
@@ -459,19 +493,24 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 
 	}
 
+	function releaseCapture( el, id ) {
+
+		if ( id === null || id === undefined || ! el ) return;
+		try {
+
+			if ( el.hasPointerCapture?.( id ) ) el.releasePointerCapture( id );
+
+		} catch { /* Ignore capture release failures on synthetic events. */ }
+
+	}
+
 	function clearTouchPads() {
 
-		if ( stickPointerId !== null && stickEl?.hasPointerCapture?.( stickPointerId ) ) {
-
-			stickEl.releasePointerCapture( stickPointerId );
-
-		}
-
-		if ( thrustPointerId !== null && thrustEl?.hasPointerCapture?.( thrustPointerId ) ) {
-
-			thrustEl.releasePointerCapture( thrustPointerId );
-
-		}
+		const stickId = stickPointerId;
+		const thrustId = thrustPointerId;
+		const riseIds = [ ...risePointers ];
+		const diveIds = [ ...divePointers ];
+		const boostIds = [ ...boostPointers ];
 
 		stickPointerId = null;
 		stickX = stickY = 0;
@@ -493,21 +532,11 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 
 		}
 
-	}
-
-	function reset() {
-
-		movementHold.clear();
-		actionHold.clear();
-		gamepadHeld.clear();
-		previousPadButtons.clear();
-		releaseRightStickLook();
-		yaw = pitch = 0;
-		if ( drag && canvas.hasPointerCapture?.( drag.id ) ) canvas.releasePointerCapture( drag.id );
-		drag = null;
-		clearTouchPads();
-		if ( ownsLock() ) doc.exitPointerLock?.();
-		locked = false;
+		releaseCapture( stickEl, stickId );
+		releaseCapture( thrustEl, thrustId );
+		for ( const id of riseIds ) releaseCapture( riseEl, id );
+		for ( const id of diveIds ) releaseCapture( diveEl, id );
+		for ( const id of boostIds ) releaseCapture( boostEl, id );
 
 	}
 
@@ -520,9 +549,26 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 
 	}
 
+	function reset() {
+
+		movementHold.clear();
+		actionHold.clear();
+		questionCodes.clear();
+		disarmGamepads();
+		yaw = pitch = 0;
+		const dragId = drag?.id ?? null;
+		drag = null;
+		releaseCapture( canvas, dragId );
+		clearTouchPads();
+		if ( ownsLock() ) doc.exitPointerLock?.();
+		locked = false;
+
+	}
+
 	function keyDown( event ) {
 
-		if ( ! event.isComposing ) setDevice( 'keyboard' );
+		const sliderKey = thrustEl && event.target === thrustEl && thrustSliderKeys.has( event.key );
+		if ( ! event.isComposing && ! sliderKey ) setDevice( 'keyboard' );
 		if ( mode === 'idle' || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
 			writing( event.target ) || dialogOpen() ) return;
 
@@ -532,6 +578,11 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 			if ( event.defaultPrevented ) return;
 			movementHold.press( event.code, time );
 			if ( event.key !== 'Shift' && event.code !== 'ShiftLeft' && event.code !== 'ShiftRight' ) event.preventDefault();
+
+		} else if ( event.key === '?' ) {
+
+			actionHold.press( 'Question', time );
+			if ( event.code ) questionCodes.add( event.code );
 
 		} else if ( actionCodes.has( event.code ) ) {
 
@@ -545,6 +596,11 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 
 		movementHold.release( event.code );
 		actionHold.release( event.code );
+		if ( event.key === '?' || ( event.code && questionCodes.delete( event.code ) ) ) {
+
+			actionHold.release( 'Question' );
+
+		}
 
 	}
 
@@ -637,7 +693,7 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 
 		stickEl.addEventListener( 'pointerdown', event => {
 
-			if ( mode === 'idle' || stickPointerId !== null ) return;
+			if ( mode === 'idle' || dialogOpen() || stickPointerId !== null ) return;
 			trackPointerDevice( event );
 			stickPointerId = event.pointerId;
 			try {
@@ -694,7 +750,7 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 
 		thrustEl.addEventListener( 'pointerdown', event => {
 
-			if ( mode === 'idle' || thrustPointerId !== null ) return;
+			if ( mode === 'idle' || dialogOpen() || thrustPointerId !== null ) return;
 			trackPointerDevice( event );
 			thrustPointerId = event.pointerId;
 			try {
@@ -734,6 +790,36 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 
 		}
 
+		// Keyboard support for ARIA role="slider" on #touch-thrust.
+		thrustEl.addEventListener( 'keydown', event => {
+
+			if ( mode === 'idle' || dialogOpen() ) return;
+			let next = null;
+			if ( event.key === 'ArrowUp' || event.key === 'ArrowRight' ) next = touchThrust + 0.1;
+			else if ( event.key === 'ArrowDown' || event.key === 'ArrowLeft' ) next = touchThrust - 0.1;
+			else if ( event.key === 'PageUp' ) next = touchThrust + 0.25;
+			else if ( event.key === 'PageDown' ) next = touchThrust - 0.25;
+			else if ( event.key === 'Home' ) next = 0;
+			else if ( event.key === 'End' ) next = 1;
+			if ( next === null ) return;
+			touchThrust = clamp( Math.round( next * 100 ) / 100, 0, 1 );
+			updateThrustVisual();
+			event.preventDefault();
+			event.stopPropagation();
+
+		}, padOptions );
+
+		thrustEl.addEventListener( 'blur', () => {
+
+			if ( thrustPointerId === null && touchThrust !== 0 ) {
+
+				touchThrust = 0;
+				updateThrustVisual();
+
+			}
+
+		}, { signal: listeners.signal } );
+
 	}
 
 	function bindHoldButton( button, pointers, togglePressed = false ) {
@@ -741,6 +827,7 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 		if ( ! button ) return;
 		button.addEventListener( 'pointerdown', event => {
 
+			if ( mode === 'idle' || dialogOpen() ) return;
 			trackPointerDevice( event );
 			pointers.add( event.pointerId );
 			button.classList.add( 'active' );
@@ -802,101 +889,127 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 
 	function pollGamepads() {
 
-		gamepadHeld.clear();
-		if ( dialogOpen() ) return null;
-		const pads = readPads();
-		if ( ! pads || ! pads.length ) return null;
+		if ( pollingGamepads ) return null;
+		pollingGamepads = true;
+		try {
 
-		let combined = null;
-		const hudMode = doc.getElementById?.( 'flight-hud' )?.dataset?.mode || mode;
+			gamepadHeld.clear();
+			if ( dialogOpen() ) return null;
+			const pads = readPads();
+			if ( ! pads || ! pads.length ) {
 
-		for ( const pad of pads ) {
-
-			if ( ! pad || pad.connected === false ) continue;
-			if ( ! armer.check( pad ) ) continue;
-
-			const state = readGamepad( pad, mode );
-			const index = pad.index ?? 0;
-			const prev = previousPadButtons.get( index ) || {};
-			const edge = name => state.pressed[ name ] && ! prev[ name ];
-
-			if ( state.active ) setDevice( 'gamepad' );
-			for ( const code of state.codes ) gamepadHeld.add( code );
-
-			if ( edge( 'y' ) ) triggerControl( 'flight-camera' );
-			if ( edge( 'x' ) ) triggerControl( 'manual', 'touchdown', 'disembark', 'board', 'flight-low-orbit' );
-			if ( edge( 'b' ) ) triggerControl( 'submerge', 'micro-full', 'manual' );
-			if ( edge( 'rb' ) && hudMode === 'landed' ) triggerControl( 'takeoff' );
-			if ( edge( 'view' ) ) triggerControl( 'flight-chart' );
-			if ( edge( 'menu' ) ) triggerControl( 'flight-help-button', 'galaxy-help', 'flight-help' );
-			if ( edge( 'r3' ) ) {
-
-				rightStickLook = false;
-				triggerControl( 'flight-look' );
+				releaseRightStickLook();
+				return null;
 
 			}
 
-			if ( edge( 'dpadUp' ) ) triggerControl( 'nozzles' );
-			if ( edge( 'dpadDown' ) ) {
+			let combined = null;
+			const hudMode = doc.getElementById?.( 'flight-hud' )?.dataset?.mode || mode;
+			const padMode = mode === 'walk' ? 'walk' : 'flight';
 
-				if ( hudMode === 'space' ) triggerControl( 'flight-low-orbit' );
-				else triggerControl( 'orbit' );
+			for ( const pad of pads ) {
+
+				if ( ! pad || pad.connected === false ) continue;
+				if ( ! armer.check( pad ) ) continue;
+
+				const state = readGamepad( pad, padMode );
+				const index = pad.index ?? 0;
+				const prev = previousPadButtons.get( index ) || {};
+				const edge = name => state.pressed[ name ] && ! prev[ name ];
+
+				// Record button state before firing controls so re-entrant mode switches cannot double-fire.
+				previousPadButtons.set( index, state.pressed );
+
+				if ( state.active ) setDevice( 'gamepad' );
+				for ( const code of state.codes ) gamepadHeld.add( code );
+
+				if ( edge( 'menu' ) ) triggerControl( 'flight-help-button', 'galaxy-help' );
+				if ( dialogOpen() ) {
+
+					reset();
+					return null;
+
+				}
+
+				if ( edge( 'y' ) ) triggerControl( 'flight-camera' );
+				if ( edge( 'x' ) ) triggerControl( 'manual', 'touchdown', 'disembark', 'board', 'flight-low-orbit' );
+				if ( edge( 'b' ) ) triggerControl( 'submerge', 'micro-full', 'manual' );
+				if ( edge( 'rb' ) && hudMode === 'landed' ) triggerControl( 'takeoff' );
+				if ( edge( 'view' ) && hudMode !== 'ascent' ) triggerControl( 'flight-chart' );
+				if ( edge( 'r3' ) ) {
+
+					rightStickLook = false;
+					triggerControl( 'flight-look' );
+
+				}
+
+				if ( edge( 'dpadUp' ) ) triggerControl( 'nozzles' );
+				if ( edge( 'dpadDown' ) ) triggerControl( 'orbit' );
+
+				if ( dialogOpen() ) {
+
+					reset();
+					return null;
+
+				}
+
+				if ( ! combined ) {
+
+					combined = {
+						leftX: state.left.x, leftY: state.left.y,
+						rightX: state.right.x, rightY: state.right.y,
+						thrust: state.thrust, brake: state.brake, boost: state.boost,
+						lift: state.lift, roll: state.roll
+					};
+
+				} else {
+
+					combined.leftX = clamp( combined.leftX + state.left.x, - 1, 1 );
+					combined.leftY = clamp( combined.leftY + state.left.y, - 1, 1 );
+					combined.rightX = clamp( combined.rightX + state.right.x, - 1, 1 );
+					combined.rightY = clamp( combined.rightY + state.right.y, - 1, 1 );
+					combined.thrust = Math.min( 1, combined.thrust + state.thrust );
+					combined.brake = combined.brake || state.brake;
+					combined.boost = combined.boost || state.boost;
+					combined.lift = clamp( combined.lift + state.lift, - 1, 1 );
+					combined.roll = clamp( combined.roll + state.roll, - 1, 1 );
+
+				}
 
 			}
 
-			previousPadButtons.set( index, state.pressed );
+			// Deflecting only the right stick during flight engages temporary free look so the camera orbits cleanly.
+			if ( mode === 'flight' && hudMode !== 'landed' ) {
 
-			if ( ! combined ) {
+				const rightActive = Boolean( combined && ( combined.rightX !== 0 || combined.rightY !== 0 ) );
+				const leftActive = Boolean( combined && ( combined.leftX !== 0 || combined.leftY !== 0 ) );
+				const lookButton = doc.getElementById?.( 'flight-look' );
+				const rearButton = doc.getElementById?.( 'flight-rear' );
+				if ( rightActive && ! leftActive && ! rightStickLook && lookButton && ! lookButton.hidden &&
+					lookButton.getAttribute( 'aria-pressed' ) === 'false' && rearButton?.getAttribute( 'aria-pressed' ) !== 'true' ) {
 
-				combined = {
-					leftX: state.left.x, leftY: state.left.y,
-					rightX: state.right.x, rightY: state.right.y,
-					thrust: state.thrust, brake: state.brake, boost: state.boost,
-					lift: state.lift, roll: state.roll
-				};
+					rightStickLook = true;
+					lookButton.click();
 
-			} else {
+				} else if ( rightStickLook && ( ! rightActive || leftActive ) ) {
 
-				combined.leftX = clamp( combined.leftX + state.left.x, - 1, 1 );
-				combined.leftY = clamp( combined.leftY + state.left.y, - 1, 1 );
-				combined.rightX = clamp( combined.rightX + state.right.x, - 1, 1 );
-				combined.rightY = clamp( combined.rightY + state.right.y, - 1, 1 );
-				combined.thrust = Math.min( 1, combined.thrust + state.thrust );
-				combined.brake = combined.brake || state.brake;
-				combined.boost = combined.boost || state.boost;
-				combined.lift = clamp( combined.lift + state.lift, - 1, 1 );
-				combined.roll = clamp( combined.roll + state.roll, - 1, 1 );
+					releaseRightStickLook();
 
-			}
+				}
 
-		}
-
-		// Deflecting only the right stick during flight engages temporary free look so the camera orbits cleanly.
-		if ( mode === 'flight' && hudMode !== 'landed' ) {
-
-			const rightActive = Boolean( combined && ( combined.rightX !== 0 || combined.rightY !== 0 ) );
-			const leftActive = Boolean( combined && ( combined.leftX !== 0 || combined.leftY !== 0 ) );
-			const lookButton = doc.getElementById?.( 'flight-look' );
-			const rearButton = doc.getElementById?.( 'flight-rear' );
-			if ( rightActive && ! leftActive && ! rightStickLook && lookButton && ! lookButton.hidden &&
-				lookButton.getAttribute( 'aria-pressed' ) === 'false' && rearButton?.getAttribute( 'aria-pressed' ) !== 'true' ) {
-
-				rightStickLook = true;
-				lookButton.click();
-
-			} else if ( rightStickLook && ( ! rightActive || leftActive ) ) {
+			} else if ( rightStickLook ) {
 
 				releaseRightStickLook();
 
 			}
 
-		} else if ( rightStickLook ) {
+			return combined;
 
-			releaseRightStickLook();
+		} finally {
+
+			pollingGamepads = false;
 
 		}
-
-		return combined;
 
 	}
 
@@ -908,7 +1021,6 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 	view.addEventListener( 'blur', () => {
 
 		reset();
-		disarmGamepads();
 
 	}, { signal: listeners.signal } );
 	view.addEventListener( 'focus', disarmGamepads, { signal: listeners.signal } );
@@ -923,19 +1035,24 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 		armer.reset( event.gamepad?.index );
 		if ( event.gamepad ) previousPadButtons.delete( event.gamepad.index );
 		gamepadHeld.clear();
+		releaseRightStickLook();
 
 	}, { signal: listeners.signal } );
 	doc.addEventListener( 'visibilitychange', () => {
 
 		reset();
-		disarmGamepads();
 
 	}, options );
 	doc.addEventListener( 'focusin', event => {
 
-		if ( writing( event.target ) ) reset();
+		if ( writing( event.target ) || dialogOpen() ) reset();
 
 	}, options );
+	doc.addEventListener( 'close', () => {
+
+		reset();
+
+	}, { capture: true, signal: listeners.signal } );
 
 	// Mouse lock is optional. A rejected or unsupported request leaves drag active.
 	canvas.addEventListener( 'dblclick', event => {
@@ -1010,27 +1127,46 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 
 		}
 
-		if ( mode === 'idle' || dialogOpen() ) {
+		if ( dialogOpen() ) {
+
+			reset();
+			return { yaw: 0, pitch: 0, roll: 0, forward: 0, strafe: 0, lift: 0, brake: false, boost: false };
+
+		}
+
+		if ( mode === 'idle' ) {
 
 			yaw = pitch = 0;
-			if ( dialogOpen() ) {
+			const hudEl = doc.getElementById?.( 'flight-hud' );
+			if ( ! disposed && hudEl && ! hudEl.hidden ) pollGamepads();
+			else {
 
-				movementHold.clear();
-				actionHold.clear();
-				disarmGamepads();
+				gamepadHeld.clear();
+				releaseRightStickLook();
 
-			} else gamepadHeld.clear();
+			}
+
 			return { yaw: 0, pitch: 0, roll: 0, forward: 0, strafe: 0, lift: 0, brake: false, boost: false };
 
 		}
 
 		const time = clock();
 		const gp = pollGamepads();
+		if ( dialogOpen() ) {
+
+			reset();
+			return { yaw: 0, pitch: 0, roll: 0, forward: 0, strafe: 0, lift: 0, brake: false, boost: false };
+
+		}
+
 		const turn = Math.max( 0, Math.min( 0.1, dt ) ) * 1.65;
 		const flight = mode === 'flight';
+		const hudMode = doc.getElementById?.( 'flight-hud' )?.dataset?.mode || mode;
+		const lookActive = rightStickLook || hudMode === 'landed' ||
+			doc.getElementById?.( 'flight-look' )?.getAttribute( 'aria-pressed' ) === 'true';
 
-		const gpYaw = gp ? ( flight ? gp.leftX + gp.rightX : gp.rightX ) : 0;
-		const gpPitch = gp ? ( flight ? - gp.leftY - gp.rightY : - gp.rightY ) : 0;
+		const gpYaw = gp ? ( flight ? gp.leftX + ( lookActive ? gp.rightX : 0 ) : gp.rightX ) : 0;
+		const gpPitch = gp ? ( flight ? - gp.leftY - ( lookActive ? gp.rightY : 0 ) : - gp.rightY ) : 0;
 		const touchYaw = flight ? stickX : 0;
 		const touchPitch = flight ? - stickY : 0;
 
@@ -1054,6 +1190,9 @@ export function createPilot( { canvas, onTap, now, getGamepads } ) {
 				boostPointers.size > 0 || Boolean( gp?.boost )
 		};
 		yaw = pitch = 0;
+		const dtMs = Number.isFinite( dt ) && dt > 0 ? dt * 1000 : 0;
+		movementHold.step( dtMs );
+		actionHold.step( dtMs );
 		return result;
 
 	}

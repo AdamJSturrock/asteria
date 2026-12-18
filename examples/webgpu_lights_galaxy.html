@@ -261,10 +261,12 @@
 			#flight-bearing { display:inline-block; color:#c0fff1; font:20px system-ui }
 			#flight-deck { position:absolute; bottom:max(22px,env(safe-area-inset-bottom)); inset-inline:8px; text-align:center }
 			#pilot-hint { font-size:13px; margin:0 0 11px; color:#f3faff }
-			#flight-controls { position:absolute; right:max(18px,env(safe-area-inset-right)); bottom:max(16px,env(safe-area-inset-bottom)); z-index:3; display:flex; flex-direction:column; align-items:flex-end; gap:6px; max-width:min(460px,42vw); pointer-events:none }
-			#flight-tools, #flight-actions { display:flex; flex-wrap:wrap; gap:5px; justify-content:flex-end; align-items:center; width:fit-content; max-width:100% }
-			#flight-controls button, #flight-route { pointer-events:auto; min-height:44px; min-width:44px; padding:0 13px; border:1px solid #a7ceef42; border-radius:14px; background:#081326c8; color:#eef6ff; font:500 12.5px/1.15 system-ui,sans-serif; backdrop-filter:blur(14px); text-shadow:none; touch-action:manipulation; transition:background .15s ease,border-color .15s ease }
-			#flight-route { max-width:min(176px,42vw); color:#c0f9ed; text-align:left; cursor:pointer; padding-inline:11px }
+			#flight-controls { position:absolute; right:calc(max(10px,env(safe-area-inset-right)) + 56px); bottom:max(16px,env(safe-area-inset-bottom)); z-index:3; display:flex; flex-direction:column; align-items:flex-end; gap:6px; max-width:min(680px,calc(100vw - 338px)); pointer-events:none }
+			#flight-tools, #flight-actions { display:flex; flex-wrap:nowrap; gap:5px; justify-content:flex-start; align-items:center; width:fit-content; max-width:100%; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; pointer-events:auto }
+			#flight-tools::-webkit-scrollbar, #flight-actions::-webkit-scrollbar, #flight-controls::-webkit-scrollbar { display:none }
+			#flight-controls button, #flight-route { flex:none; white-space:nowrap; pointer-events:auto; min-height:44px; min-width:44px; padding:0 11px; border:1px solid #a7ceef42; border-radius:14px; background:#081326c8; color:#eef6ff; font:500 12.5px/1.15 system-ui,sans-serif; backdrop-filter:blur(14px); text-shadow:none; touch-action:manipulation; transition:background .15s ease,border-color .15s ease }
+			#micro-down, #micro-up { touch-action:none; user-select:none; -webkit-user-select:none }
+			#flight-route { max-width:min(148px,36vw); color:#c0f9ed; text-align:left; cursor:pointer; padding-inline:11px }
 			#boarding button { pointer-events:auto; font-size:13px; color:#eef6ff; border:1px solid #d4e5ff50; background:#091327eb; border-radius:22px; padding:10px 16px; touch-action:manipulation }
 			#moon-route { max-width:155px; color:#c0f9ed; border:1px solid #d4e5ff50; background:#091327eb; padding:6px 11px; border-radius:22px; font:inherit; cursor:pointer }
 			#boarding button:first-child, #flight-actions .burn, #flight-controls button[aria-pressed=true] { background:#b8f5e8; color:#05171a; border-color:#aaffdf }
@@ -273,7 +275,6 @@
 			#flight-controls :focus-visible, #touch-pads :focus-visible { outline:2px solid #b8f5e8; outline-offset:2px }
 			#flight-help-button { color:#b8f5e8 }
 			#flight-help-button kbd { display:inline-block; margin-left:5px; padding:1px 5px; border:1px solid #a7ceef4a; border-radius:5px; background:#0c1d35c4; color:#b8f5e8; font:500 11px/1.2 ui-monospace,monospace }
-			#flight-help { display:none !important }
 			#touch-pads { display:none; position:fixed; inset:0; z-index:3; pointer-events:none }
 			html[data-input="touch"] #flight-hud:is([data-mode=flight],[data-mode=space],[data-mode=walk],[data-mode=micro]) #touch-pads { display:block }
 			html[data-input="touch"] #flight-hud:is([data-mode=walk],[data-mode=micro]) #touch-thrust { display:none }
@@ -304,11 +305,24 @@
 				#instruments { top:auto; bottom:calc(100% + 18px); gap:20px; padding:7px 15px; border-radius:13px }
 				#instruments b { font-size:14px }
 				#flight-heat { top:auto; bottom:calc(100% + 8px) }
-				#flight-controls { right:max(12px,env(safe-area-inset-right)); bottom:max(12px,env(safe-area-inset-bottom)); max-width:min(360px,58vw) }
+				#flight-controls { right:calc(max(10px,env(safe-area-inset-right)) + 56px); bottom:max(12px,env(safe-area-inset-bottom)); flex-direction:row; align-items:center; flex-wrap:nowrap; gap:5px; width:fit-content; max-width:calc(100vw - 80px); overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; pointer-events:auto }
+				#flight-tools, #flight-actions { flex:none; width:auto; max-width:none; overflow-x:visible }
 				#flight-controls button, #flight-route, #boarding button { padding:0 10px; font-size:12px }
 				#flight-deck { bottom:max(12px,env(safe-area-inset-bottom)) }
 				#pilot-hint { font-size:12px }
 				#system-panel { line-height:1.4 }
+				body.piloting #scale-ruler { bottom:76px }
+			}
+			@media(max-width:720px) {
+				#flight-controls { right:calc(max(6px,env(safe-area-inset-right)) + 50px); max-width:calc(100vw - 70px) }
+			}
+			@media(max-height:500px) {
+				#flight-controls { bottom:max(12px,env(safe-area-inset-bottom)); flex-direction:row; align-items:center; flex-wrap:nowrap; gap:5px; width:fit-content; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; pointer-events:auto }
+				#flight-tools, #flight-actions { flex:none; width:auto; max-width:none; overflow-x:visible }
+				body.piloting #scale-ruler { bottom:76px }
+			}
+			@media(max-height:500px) and (max-width:940px) and (min-width:781px) {
+				#flight-controls { max-width:calc(100vw - 302px) }
 			}
 			@media(min-width:781px) { #flight-deck { position:static } #flight-bar { position:absolute; bottom:26px; left:0; right:0 } }
 			@media(max-height:480px) { #pilot-hint { display:none } #flight-deck #instruments { top:auto; bottom:calc(100% + 8px) } #flight-radius { display:none } }
@@ -318,10 +332,11 @@
 			#flight-hud[data-mode=micro] #flight-status { color:#9ef5ea }
 			#flight-hud.cockpit #pilot-hint { display:none }
 			@media(min-width:700px) {
-				html[data-input="touch"] #flight-hud:is([data-mode=flight],[data-mode=space],[data-mode=walk],[data-mode=micro]) #flight-controls { right:max(150px,calc(env(safe-area-inset-right) + 146px)); bottom:max(18px,env(safe-area-inset-bottom)); max-width:calc(100vw - 330px) }
+				html[data-input="touch"] #flight-hud:is([data-mode=flight],[data-mode=space],[data-mode=walk],[data-mode=micro]) #flight-controls { right:max(144px,calc(env(safe-area-inset-right) + 144px)); bottom:max(18px,env(safe-area-inset-bottom)); max-width:min(680px,calc(100vw - 318px)) }
 			}
 			@media(max-width:699px) {
-				html[data-input="touch"] #flight-hud:is([data-mode=flight],[data-mode=space],[data-mode=walk],[data-mode=micro]) #flight-controls { bottom:max(188px,calc(env(safe-area-inset-bottom) + 186px)); right:max(14px,env(safe-area-inset-right)); max-width:min(230px,50vw) }
+				html[data-input="touch"] #flight-hud:is([data-mode=flight],[data-mode=space],[data-mode=walk],[data-mode=micro]) #flight-controls { bottom:max(188px,calc(env(safe-area-inset-bottom) + 188px)); right:calc(max(6px,env(safe-area-inset-right)) + 50px); max-width:calc(100vw - 70px) }
+				html[data-input="touch"] body.piloting #scale-ruler { bottom:248px }
 			}
 			@media(max-height:480px) and (orientation:landscape) {
 				#flight-hud #instruments { position:fixed; top:6px; bottom:auto; transform:translateX(-50%); padding:5px 10px }
@@ -329,8 +344,12 @@
 				#flight-hud #flight-heat { top:calc(100% + 10px); bottom:auto }
 				#flight-hud #flight-deck { bottom:max(4px,env(safe-area-inset-bottom)) }
 				#touch-stick { width:124px; height:124px; bottom:max(10px,env(safe-area-inset-bottom)) }
-				#touch-right { bottom:max(10px,env(safe-area-inset-bottom)) }
+				#touch-right { bottom:max(10px,env(safe-area-inset-bottom)); gap:8px }
+				#touch-right-buttons, #flight-lift { gap:4px }
+				#flight-lift button, #touch-boost { min-height:44px }
 				#touch-thrust { height:136px }
+				html[data-input="touch"] #flight-hud:is([data-mode=flight],[data-mode=space],[data-mode=walk],[data-mode=micro]) #flight-controls { bottom:max(10px,env(safe-area-inset-bottom)); right:max(142px,calc(env(safe-area-inset-right) + 142px)); max-width:calc(100vw - 296px) }
+				html[data-input="touch"] body.piloting #scale-ruler { bottom:166px }
 			}
 			@media(prefers-reduced-motion:reduce) {
 				#flight-controls button, #flight-route, #touch-pads * { transition:none !important }
@@ -1206,6 +1225,12 @@
 				const available = Audio && ! ( location.protocol === 'file:' && musicURL.startsWith( '.' ) );
 				let muted = false, volume = 1, lastVolume = 1, started = ! launch, opening = null;
 				let flightAudio, context, master, bed, music, cue, track, effect, pending, cueGain;
+				const volumeListeners = new Set();
+				function notifyVolume() {
+
+					for ( const fn of volumeListeners ) fn();
+
+				}
 				try {
 
 					muted = localStorage.getItem( key ) === '1';
@@ -1343,6 +1368,7 @@
 					if ( master ) rampGain( master.gain, muted ? 0 : volume, context.currentTime );
 					if ( ! muted && volume > 0 ) unlock();
 					icon();
+					notifyVolume();
 					return getVolume();
 
 				}
@@ -1377,6 +1403,7 @@
 					if ( master ) rampGain( master.gain, muted ? 0 : volume, context.currentTime, 0.036 );
 					if ( ! muted ) unlock();
 					icon();
+					notifyVolume();
 
 				}
 
@@ -1464,7 +1491,14 @@
 
 					},
 					getVolume,
-					setVolume
+					setVolume,
+					onVolumeChange( fn ) {
+
+						if ( typeof fn !== 'function' ) return () => {};
+						volumeListeners.add( fn );
+						return () => volumeListeners.delete( fn );
+
+					}
 				};
 
 			}
@@ -6871,14 +6905,6 @@
 			// ground that skips the stars, so they bring their own.
 			const stillSky = new THREE.QuadMesh( new THREE.MeshBasicNodeMaterial() );
 			stillSky.material.fragmentNode = vec4( framed.rgb.add( stillPipeline.outputNode.rgb.sub( framed.rgb ).mul( starGlow ) ).mul( skyGain ), foreground.a );
-			const help = createHelp( {
-				onVolume: level => soundtrack.setVolume( level ),
-				onQuality: value => setQualityMode( value ),
-				getVolume: () => soundtrack.getVolume(),
-				getQuality: () => getQualityMode()
-			} );
-			el( 'flight-help-button' ).onclick = () => help.open();
-			el( 'galaxy-help' ).onclick = () => help.open();
 			const expedition = createFlight( renderer, soundtrack, renderFlightSky, ( x, y ) => {
 
 				surveyAt( x, y, ++ surveyRequest );
@@ -6889,13 +6915,20 @@
 				interfaceState();
 
 			} );
-			const legacyHelp = el( 'flight-help' );
-			if ( legacyHelp ) {
+			const help = createHelp( {
+				onVolume: level => soundtrack.setVolume( level ),
+				onQuality: value => setQualityMode( value ),
+				getVolume: () => soundtrack.getVolume(),
+				getQuality: () => getQualityMode(),
+				onOpen: () => expedition.clearInput()
+			} );
+			soundtrack.onVolumeChange( () => {
 
-				legacyHelp.hidden = true;
-				legacyHelp.onclick = () => help.open();
+				if ( help.dialog.open ) help.sync();
 
-			}
+			} );
+			el( 'flight-help-button' ).onclick = () => help.open();
+			el( 'galaxy-help' ).onclick = () => help.open();
 			const scaleRuler = createScaleRuler( document.body );
 			scaleRuler.onPick( ( s, landmark ) => {
 

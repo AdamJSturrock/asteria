@@ -1029,6 +1029,16 @@ export const DENSE_CELL = 96, DENSE_SPAN = 11;
 const DENSE_COVER = [ 0.032, 0.039, 0.046, 0.048, 0.046, 0.039, 0.029, 0.019, 0.013 ];
 // Drifts hold up to this many times the average.
 export const CLUMP_PEAK = 2.7;
+// A real belt is far thicker than the eye can see across. Stylised gathers
+// the field round you into a thin, bright layer on the belt's plane: this
+// half-thickness in metres, with soft faces, and this much more crowded
+// inside. Seen along the layer it closes into a sheet that ends at a sharp
+// horizon; seen across it, it is mostly black space between rocks.
+export const SLAB_HALF = 4000, SLAB_EDGE = 0.06, SLAB_CROWD = 3;
+// The haze of unresolved rock: e-foldings straight through the layer.
+export const SLAB_DEPTH = 0.03;
+/** How full the layer is at height y (m) above the belt's plane, 0 to 1. */
+export const slabProfile = y => 1 - smooth( Math.abs( y ), SLAB_HALF * ( 1 - SLAB_EDGE ), SLAB_HALF );
 // Mean of r² for the power law above, in units of a level's smallest radius.
 const MEAN_AREA = DENSE_SLOPE / ( DENSE_SLOPE - 2 ) * ( 1 - DENSE_STEP ** ( 2 - DENSE_SLOPE ) ) / ( 1 - DENSE_STEP ** - DENSE_SLOPE );
 const GOLDEN = 0x9e3779b9;
@@ -1060,7 +1070,7 @@ export function denseLevels( seed = 0 ) {
 		const mean = cover * DENSE_CELL * DENSE_CELL / ( Math.PI * DENSE_SPAN * MEAN_AREA );
 		return {
 			index, radius, top: radius * DENSE_STEP, cell, mean, cover,
-			slots: Math.ceil( mean * CLUMP_PEAK ), reach: DENSE_SPAN * cell,
+			slots: Math.ceil( mean * CLUMP_PEAK * SLAB_CROWD ), reach: DENSE_SPAN * cell,
 			seed: cellSeed( index, 0x51, 0x2b, seed ) // each level its own field
 		};
 
@@ -1125,7 +1135,7 @@ export function denseCell( source, level, i, j, k, { thin = 1 } = {} ) {
 		const r = n => streamAt( seed, s * 16 + n );
 		const x = ( i + r( 0 ) ) * cell, y = ( j + r( 1 ) ) * cell, z = ( k + r( 2 ) ) * cell;
 		// Each slot holds a body with the chance that keeps the density.
-		const density = ( shared ?? clumpDensity( source.seed, x, y, z ) ) * source.fullness;
+		const density = ( shared ?? clumpDensity( source.seed, x, y, z ) ) * source.fullness * slabProfile( y ) * SLAB_CROWD;
 		if ( r( 3 ) * slots >= mean * density || r( 4 ) >= thin ) continue;
 		const u = r( 6 );
 		let kind = 0;
@@ -1243,53 +1253,52 @@ export function denseBeltSource( { key, seed, belt, kinds, period, thickness = 0
 
 	};
 	source.mix( kinds );
-	// Scale the haze so the view along the belt's middle orbit is well lit
-	// but not solid: about this many e-foldings of rock and dust.
-	const a = kind === 'trojan' ? belt.giantOrbit : Math.sqrt( inner * outer );
-	const at = kind === 'trojan' ? 2 * Math.PI * ( belt.phase + 1 / 6 ) : 0;
-	const along = hazeColumn( source, { x: a * Math.cos( at ), y: 0, z: a * Math.sin( at ) }, { x: - Math.sin( at ), y: 0, z: Math.cos( at ) } );
-	source.hazeScale = HAZE_DEPTH / Math.max( along, 1e-9 );
+	source.slab = SLAB_HALF;
+	// Haze per metre of layer.
+	source.slabFog = SLAB_DEPTH / ( 2 * SLAB_HALF );
 	return source;
 
 }
 
-export const HAZE_DEPTH = 2.2;
-
 /**
- * The belt's material in the field's turning frame (AU), without its
- * fine structure, for the haze. Trojan clouds stand still in that frame.
+ * Metres of the layer a ray passes through, from eye (x, z in AU in the
+ * turning frame; y in metres above the plane) in the unit direction dir, out
+ * to limit metres: inside the layer's faces and over the belt's ring.
  */
-export function hazeDensity( source, x, y, z ) {
+export function slabPath( source, eye, dir, limit = Infinity ) {
 
-	const r = Math.hypot( x, z ) || 1e-9;
-	const { inner, outer, height } = source, width = outer - inner;
-	let n = Math.exp( - 0.5 * ( y / ( height * r ) ) ** 2 );
-	if ( source.kind === 'trojan' ) {
+	const half = source.slab;
+	let t0 = 0, t1 = limit;
+	if ( Math.abs( dir.y ) < 1e-12 ) {
 
-		const lead = Math.atan2( z, x ) - 2 * Math.PI * source.phase;
-		const off = Math.abs( Math.abs( Math.atan2( Math.sin( lead ), Math.cos( lead ) ) ) - Math.PI / 3 );
-		n *= Math.exp( - 0.5 * ( off / 0.28 ) ** 2 ) * Math.exp( - 0.5 * ( ( r - source.giantOrbit ) / ( 0.07 * source.giantOrbit ) ) ** 2 );
+		if ( Math.abs( eye.y ) >= half ) return 0;
 
-	} else n *= smooth( r, inner - width * 0.04, inner + width * 0.06 ) * ( 1 - smooth( r, outer - width * 0.06, outer + width * 0.04 ) );
-	return n;
+	} else {
 
-}
-
-export const HAZE_STEPS = 24;
-
-/** Material along a ray from eye (AU, turning frame) in direction dir, in AU of full density. */
-export function hazeColumn( source, eye, dir ) {
-
-	const reach = source.outer * 2.4;
-	let sum = 0;
-	for ( let i = 0; i < HAZE_STEPS; i ++ ) {
-
-		// Steps grow with distance: the near belt needs the finest.
-		const a = ( i / HAZE_STEPS ) ** 2, b = ( ( i + 1 ) / HAZE_STEPS ) ** 2, s = reach * ( ( i + 0.5 ) / HAZE_STEPS ) ** 2;
-		sum += hazeDensity( source, eye.x + dir.x * s, eye.y + dir.y * s, eye.z + dir.z * s ) * reach * ( b - a );
+		const a = ( half - eye.y ) / dir.y, b = ( - half - eye.y ) / dir.y;
+		t0 = Math.max( t0, Math.min( a, b ) );
+		t1 = Math.min( t1, Math.max( a, b ) );
 
 	}
 
-	return sum;
+	if ( t1 <= t0 ) return 0;
+	// Where the ray is within radius R of the star, in metres along it.
+	const within = R => {
+
+		const A = dir.x * dir.x + dir.z * dir.z, B = 2 * ( eye.x * dir.x + eye.z * dir.z ), C = eye.x * eye.x + eye.z * eye.z - R * R;
+		if ( A < 1e-12 ) return C < 0 ? [ - Infinity, Infinity ] : null;
+		const disc = B * B - 4 * A * C;
+		if ( disc <= 0 ) return null;
+		const q = Math.sqrt( disc );
+		return [ ( - B - q ) / ( 2 * A ) * AU_M, ( - B + q ) / ( 2 * A ) * AU_M ];
+
+	};
+
+	const outer = within( source.outer ), inner = within( source.inner );
+	if ( ! outer ) return 0;
+	const o0 = Math.max( t0, outer[ 0 ] ), o1 = Math.min( t1, outer[ 1 ] );
+	if ( o1 <= o0 ) return 0;
+	const hole = inner ? Math.max( 0, Math.min( o1, inner[ 1 ] ) - Math.max( o0, inner[ 0 ] ) ) : 0;
+	return o1 - o0 - hole;
 
 }

@@ -21,7 +21,7 @@ import {
 	mx_noise_float, normalView, positionLocal, positionView, sin, smoothstep, uniform, uv, varying, vec3, vec4, wgslFn
 } from 'three/tsl';
 import { ImprovedNoise } from '../math/ImprovedNoise.js';
-import { beltAnchor, beltParticles, cometState, rockAt, rockField } from './AsteriaSmallBodies.js';
+import { SLAB_HALF, beltAnchor, beltParticles, cometState, rockAt, rockField } from './AsteriaSmallBodies.js';
 
 const AU_KM = 149597870.7, TURN = 2 * Math.PI;
 const north = new THREE.Vector3( 0, 1, 0 );
@@ -197,7 +197,7 @@ export function rockMaterial( albedo, light, sunlight, instanced = false, fill =
 	if ( lift ) {
 
 		tone = mix( tone, uniform( lifted ?? albedo.clone().multiplyScalar( 1.3 ).addScalar( 0.06 ) ), lift );
-		around = mix( around, sunlight.mul( 0.16 ), lift );
+		around = mix( around, sunlight.mul( vec3( 0.55, 0.65, 0.85 ) ).mul( 0.22 ).add( vec3( 0.01, 0.012, 0.016 ) ), lift );
 		// Backlit, dust on the rim glows, as on the crowded field's rocks.
 		const view = positionView.normalize();
 		glow = normalView.dot( view.negate() ).max( 0 ).oneMinus().pow( 3 ).mul( view.dot( toStar ).max( 0 ).pow( 2 ) ).mul( lift ).mul( 0.9 );
@@ -229,7 +229,13 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt, sty
 	const data = rockField( belt, quality > 0.6 ? 1400 : 600 );
 	// Stylised rock, paler and with a dark belt brightened to a set average,
 	// as in the crowded field round it.
-	const paler = family => boost( family.surface.rgb, 1.1 ).multiplyScalar( 1.3 ).addScalar( 0.06 );
+	const paler = family => {
+
+		const c = boost( family.surface.rgb, 1.1 ).multiplyScalar( 1.3 ).addScalar( 0.06 );
+		const grey = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+		return c.setRGB( grey + ( c.r - grey ) * 0.45, grey + ( c.g - grey ) * 0.45, grey + ( c.b - grey ) * 0.45 );
+
+	};
 	let mean = 0;
 	for ( const family of belt.families ) {
 
@@ -238,7 +244,7 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt, sty
 
 	}
 
-	const lifted = family => paler( family ).multiplyScalar( Math.max( 1, 0.22 / Math.max( mean, 1e-3 ) ) );
+	const lifted = family => paler( family ).multiplyScalar( Math.max( 1, 0.24 / Math.max( mean, 1e-3 ) ) );
 	const { hero } = data;
 	const group = new THREE.Group();
 	group.name = belt.name + ' up close';
@@ -317,12 +323,14 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt, sty
 			group.visible = fade > 0.002 && eye.distanceTo( group.position ) < 0.004;
 			count = 0;
 			if ( ! group.visible ) return;
+			const flat = styled.value > 0.5 ? Math.min( 1, SLAB_HALF * 0.0008 / data.height ) : 1;
 			for ( const mesh of meshes ) {
 
 				mesh.rocks.forEach( ( rock, i ) => {
 
 					rockAt( rock, n, day, data, at );
-					offset.set( at.x * km, at.y * km, at.z * km );
+					// In Stylised belts the swarm lies in the thin layer of the field.
+					offset.set( at.x * km, at.y * km, at.z * km * flat );
 					spin.setFromAxisAngle( axis.fromArray( rock.axis ), rock.turn + rock.spin * day );
 					size.setScalar( rock.radius * km * at.fade );
 					matrix.compose( offset, spin, size );
@@ -354,7 +362,10 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt, sty
 		// The large body lit from the side, so its craters cast shadows.
 		side() {
 
-			return toStar.clone().multiplyScalar( 0.45 ).addScaledVector( along, 0.85 ).addScaledVector( north, 0.3 ).normalize();
+			// In Stylised belts, arrive just under the top of the field's thin
+			// layer, so the view runs along it to a sharp horizon.
+			const rise = styled.value > 0.5 ? 0.96 * SLAB_HALF * 0.95 / ( hero.radius * 7000 ) : 0.3;
+			return toStar.clone().multiplyScalar( 0.45 ).addScaledVector( along, 0.85 ).addScaledVector( north, rise ).normalize();
 
 		},
 		dispose() {
@@ -442,7 +453,7 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 			// Metal ones glint as they tumble.
 			const glint = colour.w.mul( sin( days.mul( 2.1 ).add( motion.y.mul( 913 ) ) ).max( 0 ).pow( 24 ) ).mul( 5 ).add( 1 );
 			// Stylised belts shine a little more, most of all close to the camera.
-			const lift = styled.mul( smoothstep( reach * 0.2, reach * 2, distance ).oneMinus().mul( 0.35 ).add( 0.12 ) ).add( 1 );
+			const lift = styled.mul( smoothstep( reach * 0.2, reach * 2, distance ).oneMinus().mul( 1.5 ).add( 0.12 ) ).add( 1 );
 			const energy = varying( saturate( colour.rgb, 1.6 ).mul( starlight( centre ) ).mul( share ).mul( glint ).mul( motion.w.pow( 0.35 ) ).mul( beltFade ).mul( lift ).mul( 1.3 ) );
 			const r = uv().dot( uv() );
 			material.colorNode = energy.mul( r.mul( - 2.6 ).exp() );

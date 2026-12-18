@@ -1,6 +1,9 @@
 // CPU checks for Stylised belts: sizes, density, drifts and haze. Run with node test/e2e/asteria-dense-belts.js.
 import assert from 'node:assert/strict';
-import { BELT_MODES, CLUMP_PEAK, beltSource, clumpDensity, debrisCells, denseBeltSource, denseCell, denseLevels, denseSize, hazeColumn, orbitPosition, smallBodiesFor, streamAt } from '../../examples/jsm/asteria/AsteriaSmallBodies.js';
+import {
+	BELT_MODES, CLUMP_PEAK, SLAB_CROWD, SLAB_DEPTH, SLAB_HALF, beltSource, clumpDensity, debrisCells, denseBeltSource, denseCell, denseLevels, denseSize,
+	orbitPosition, slabPath, smallBodiesFor, streamAt
+} from '../../examples/jsm/asteria/AsteriaSmallBodies.js';
 
 const AU = 149597870700;
 const year = 365.256;
@@ -49,7 +52,7 @@ for ( const level of levels ) {
 // without hiding the large bodies behind.
 const cover = levels.reduce( ( sum, level ) => sum + level.cover, 0 );
 assert( cover > 0.3 && cover < 0.8, 'Total cover ' + cover );
-assert( levels.every( level => level.slots >= level.mean * CLUMP_PEAK - 1e-9 ), 'Too few slots for the densest drifts' );
+assert( levels.every( level => level.slots >= level.mean * CLUMP_PEAK * SLAB_CROWD - 1e-9 ), 'Too few slots for the densest drifts' );
 
 // Drifts and open lanes kilometres across, averaging out to the mean.
 let sum = 0, lanes = 0, drifts = 0, highest = 0, near = 0, far = 0;
@@ -78,10 +81,14 @@ const level = levels[ 4 ];
 const ci = Math.floor( 2.61 * AU / level.cell ), ck = Math.floor( 0.37 * AU / level.cell );
 assert.deepEqual( denseCell( field, level, ci, 3, ck ), denseCell( field, level, ci, 3, ck ) );
 assert.notDeepEqual( denseCell( field, level, ci, 3, ck ), denseCell( field, level, ci + 1, 3, ck ) );
-let count = 0, cells = 0, crowded = 0, picks = [ 0, 0, 0 ];
+let count = 0, cells = 0, crowded = 0, expected = 0, picks = [ 0, 0, 0 ];
 for ( let i = 0; i < 60; i ++ ) for ( let j = 0; j < 60; j ++ ) {
 
-	const list = denseCell( field, level, ci + i * 7, j - 30, ck + i );
+	// Within the thin layer round the belt's plane.
+	const ii = ci + i * 7, jj = j % 20 - 10, kk = ck + i;
+	const list = denseCell( field, level, ii, jj, kk );
+	// Cells this small share one density, taken at their middle.
+	expected += level.mean * SLAB_CROWD * clumpDensity( field.seed, ( ii + 0.5 ) * level.cell, ( jj + 0.5 ) * level.cell, ( kk + 0.5 ) * level.cell );
 	cells ++;
 	count += list.length;
 	crowded = Math.max( crowded, list.length );
@@ -89,6 +96,7 @@ for ( let i = 0; i < 60; i ++ ) for ( let j = 0; j < 60; j ++ ) {
 
 		picks[ kind ] ++;
 		assert( x >= ( ci + i * 7 ) * level.cell && x < ( ci + i * 7 + 1 ) * level.cell, 'A body outside its cell' );
+		assert( Math.abs( y ) < SLAB_HALF, 'A body outside the layer' );
 		assert( radius >= level.radius && radius <= level.top && shade >= 0.8 && shade <= 1.2 );
 		assert( Math.abs( Math.hypot( ...turn ) - 1 ) < 1e-9, 'Not a rotation' );
 
@@ -96,7 +104,9 @@ for ( let i = 0; i < 60; i ++ ) for ( let j = 0; j < 60; j ++ ) {
 
 }
 
-assert( Math.abs( count / cells / level.mean - 1 ) < 0.12, 'Mean bodies per cell ' + count / cells + ', expected ' + level.mean );
+// The layer is more crowded than the belt's own average, and empty beyond its faces.
+assert( Math.abs( count / expected - 1 ) < 0.06, 'Bodies ' + count + ', expected ' + expected );
+for ( let n = 0; n < 40; n ++ ) assert.equal( denseCell( field, level, ci + n, Math.ceil( SLAB_HALF / level.cell ) + 1 + n % 5, ck ).length, 0, 'Rock beyond the layer' );
 assert( crowded > level.mean * 1.8, 'No drifts among the cells' );
 // The rocks take the shares of the belt's kinds.
 picks = picks.map( p => p / count );
@@ -130,20 +140,31 @@ const p1 = orbitPosition( point(), orbit, 12 ), p2 = orbitPosition( point(), orb
 const f1 = field.toFrame( p1.x, p1.y, p1.z, 12 ), f2 = field.toFrame( p2.x, p2.y, p2.z, 2711.5 );
 assert( Math.hypot( f1.x - f2.x, f1.z - f2.z ) < 1e-9 * a, 'The field slides past a body that orbits with it' );
 
-// The haze makes a layer: thick along the belt, thin out of its plane.
-const eye = { x: a, y: 0, z: 0 };
-const along = hazeColumn( field, eye, { x: 0, y: 0, z: 1 } ) * field.hazeScale, up = hazeColumn( field, eye, { x: 0, y: 1, z: 0 } ) * field.hazeScale;
-assert( along > 1.5 && along < 4, 'Haze along the belt ' + along );
-assert( along > 3 * up, 'The haze does not read as a layer: ' + along + ' along, ' + up + ' up' );
-// From just outside, the belt still reads as a band of haze below the eye,
-// which fades a belt's width or two away and never reaches the system view.
-const above = { x: a, y: 0.7, z: 0 };
-const down = hazeColumn( field, above, { x: 0, y: - 1, z: 0 } ) * field.hazeScale, away = hazeColumn( field, above, { x: 0, y: 1, z: 0 } ) * field.hazeScale;
-assert( down > 0.4 && away < down * 0.1, 'The belt does not read from above: ' + down + ' down, ' + away + ' up' );
+// The haze is the layer's own rock, too small to see one by one. From just
+// under its top, the view across the layer is clear black space, and the
+// view along it closes into a sheet that ends at a sharp horizon.
+const fog = field.slabFog;
+const eye = { x: a, y: 0.85 * SLAB_HALF, z: 0 };
+const depth = degrees => {
+
+	const r = degrees * Math.PI / 180;
+	return slabPath( field, eye, { x: 0, y: Math.sin( r ), z: Math.cos( r ) } ) * fog;
+
+};
+assert( Math.abs( fog * 2 * SLAB_HALF - SLAB_DEPTH ) < 1e-12 );
+assert( depth( 20 ) < 0.01 && depth( - 20 ) < 0.1, 'The view across the layer should be clear: ' + depth( 20 ) + ', ' + depth( - 20 ) );
+assert( depth( - 1 ) > 0.8 && depth( - 0.3 ) > 2, 'The view along the layer should close into a sheet' );
+assert( depth( 2 ) < 0.08, 'The horizon should be sharp, with black space just above it' );
+// Rays leave the ring: straight out past its edge there is nothing.
+assert.equal( slabPath( field, { x: main.outer + 0.1, y: 0, z: 0 }, { x: 1, y: 0, z: 0 } ), 0 );
+// From outside, above the ring, the layer is a thin, see-through disc.
+const above = { x: a, y: 0.05 * 149597870700, z: 0 };
+const down = slabPath( field, above, { x: 0, y: - 1, z: 0 } ) * fog;
+assert( Math.abs( down - SLAB_DEPTH ) < 1e-9, 'Looking down through the layer: ' + down );
 assert.equal( field.haze( a, 0, 0, 0 ), 1 );
 assert( field.haze( a, 0.7, 0, 0 ) > 0.95 && field.haze( a, 4, 0, 0 ) === 0 && field.haze( 30, 0, 0, 0 ) === 0, 'Haze outside the belt should fade with distance' );
 assert.equal( lagrange.haze( trojans.giantOrbit * Math.cos( giantAngle + Math.PI ), 0, trojans.giantOrbit * Math.sin( giantAngle + Math.PI ), 0 ), 0, 'Trojan haze outside the clouds' );
 const ice = denseBeltSource( { key: 'kuiper', seed: 9, belt: kuiper, kinds, period: year * 42 ** 1.5 } );
-assert( Number.isFinite( ice.hazeScale ) && ice.hazeScale > 0 );
+assert( ice.slab === SLAB_HALF && ice.slabFog > 0 );
 
 console.log( 'Stylised belts: ok' );

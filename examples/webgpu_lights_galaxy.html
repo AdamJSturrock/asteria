@@ -731,6 +731,9 @@
 				<label for="gs-motion" title="Zoom out from a star system to see the paths its planets trace as it moves through the galaxy">Motion through galaxy
 					<select id="gs-motion"><option value="styled">Stylised</option><option value="real">Realistic</option><option value="off">Off</option></select>
 				</label>
+				<label for="gs-belts" title="Fly into an asteroid belt to see it crowded with rock, or nearly empty as real belts are">Asteroid belts
+					<select id="gs-belts"><option value="stylised">Stylised</option><option value="realistic">Realistic</option></select>
+				</label>
 				<label for="gs-detailedDust">Detailed dust<input type="checkbox" id="gs-detailedDust"></label>
 				<label for="gs-infrared">Near-infrared vision<input type="checkbox" id="gs-infrared"></label>
 				<div id="gs-structure">
@@ -817,7 +820,8 @@
 			import { composePlanet, groundOf, inferPlanet, stellarChemistry, waterShare } from 'three/addons/asteria/AsteriaElements.js';
 			import { createAssay } from 'three/addons/asteria/AsteriaAssay.js';
 			import { createBackdrop, shining } from 'three/addons/asteria/AsteriaBackdrop.js';
-			import { smallBodiesFor } from 'three/addons/asteria/AsteriaSmallBodies.js';
+			import { BELT_MODES, denseBeltSource, smallBodiesFor } from 'three/addons/asteria/AsteriaSmallBodies.js';
+			import { createBeltField } from 'three/addons/asteria/AsteriaBeltField.js';
 			import { createSmallBodies } from 'three/addons/asteria/AsteriaBelts.js';
 			import { beltSource, createDebris, ringSource } from 'three/addons/asteria/AsteriaDebris.js';
 			import { MOTION_MODES, driftRandom, driftScale, flatSpeed, galacticVelocity, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
@@ -5027,6 +5031,8 @@
 			orbitalPass.contextNode = context( { modelViewMatrix: highpModelViewMatrix, modelNormalViewMatrix: highpModelNormalViewMatrix } );
 			// Ice and rock right beside the camera, in metres, in a pass of their own.
 			const debris = createDebris( { quality: matchMedia( '(pointer: coarse)' ).matches || innerWidth < 800 ? 0.5 : 1 } );
+			// A crowded belt, for the Stylised setting, in the same pass.
+			const beltField = createBeltField( { renderer, scene: debris.scene, camera: debris.camera, quality: matchMedia( '(pointer: coarse)' ).matches || innerWidth < 800 ? 0.5 : 1 } );
 			const nearPass = pass( debris.scene, debris.camera, { samples: 4 } );
 			nearPass.setResolutionScale( 0.01 );
 			const orbital = orbitalPass.getTextureNode(), close = nearPass.getTextureNode();
@@ -7660,6 +7666,7 @@
 					focal, luminosity, sunColour: irradiance, quality: matchMedia( '(pointer: coarse)' ).matches || innerWidth < 800 ? 0.5 : 1
 				} );
 				small.group.quaternion.copy( motion.quaternion );
+				small.style( beltMode );
 				group.add( small.group );
 				// The paths the stars and planets trace as the system moves.
 				const trails = createTrails( [
@@ -7781,6 +7788,35 @@
 			setGalacticMotion( query.get( 'motion' ) ?? motionChoice.value, false );
 			el( 'gs-motion' ).onchange = event => setGalacticMotion( event.target.value );
 			el( 'gs-reset' ).addEventListener( 'click', () => setGalacticMotion( 'styled' ) );
+
+			// Real belts are nearly empty. Stylised fills one you fly into with
+			// rock, and makes it read more clearly from outside.
+			const beltChoice = preference( 'asteria.belts.v1', 'stylised' );
+			let beltMode = '';
+
+			function setBeltMode( value, save = true ) {
+
+				beltMode = BELT_MODES.includes( value ) ? value : 'stylised';
+				el( 'gs-belts' ).value = beltMode;
+				if ( beltMode === 'stylised' ) query.delete( 'belts' );
+				else query.set( 'belts', beltMode );
+				el( 'gs-link' ).hidden = true;
+				planetary?.small.style( beltMode );
+				if ( ! save ) return;
+				beltChoice.save( beltMode );
+				try {
+
+					const url = new URL( location.href );
+					url.search = query.toString();
+					history.replaceState( history.state, '', url );
+
+				} catch { /* Copy link still works. */ }
+
+			}
+
+			setBeltMode( query.get( 'belts' ) ?? beltChoice.value, false );
+			el( 'gs-belts' ).onchange = event => setBeltMode( event.target.value );
+			el( 'gs-reset' ).addEventListener( 'click', () => setBeltMode( 'stylised' ) );
 
 			// Keep the piloted destination when its meshes are unloaded en route
 			// to the web. Only the same picked star can resume this flight.
@@ -8093,9 +8129,9 @@
 			// Ice and rock beside the camera, inside a ring or a belt. In flight they
 			// join the flight's own scene, among the ship and the planet.
 			const ringPoint = new THREE.Vector3(), flightTurn = new THREE.Quaternion(), noOrigin = new THREE.Vector3();
-			function nearDebris( eye, hiddenBody ) {
+			function nearDebris( eye, hiddenBody, dt ) {
 
-				let source = null, shade = 1;
+				let source = null, dense = null, shade = 1;
 				for ( const body of planetary.bodies ) {
 
 					if ( ! body.planet.rings ) continue;
@@ -8117,7 +8153,15 @@
 				if ( ! source ) {
 
 					const found = planetary.small.beltAt( eye );
-					if ( found ) {
+					if ( found && beltMode === 'stylised' ) {
+
+						const { belt } = found;
+						dense = belt.dense ??= denseBeltSource( { key: 'belt:' + belt.name, seed: belt.seed ^ 0x3c1, belt, kinds: found.kinds, period: found.period } );
+						// The mix of rock changes across a belt.
+						dense.mix( found.kinds );
+						dense.quaternion = found.plane;
+
+					} else if ( found ) {
 
 						const { belt } = found;
 						belt.debris ??= beltSource( { key: 'belt:' + belt.name, seed: belt.seed ^ 0x77, inner: belt.inner, outer: belt.outer, thickness: 0.2, kinds: found.kinds } );
@@ -8127,11 +8171,15 @@
 
 				}
 
-				const shown = debris.update( eye, source, { star: planetary.lightOrigin, irradiance: planetary.irradiance, luminosity: planetary.luminosity, shade } );
+				const light = { star: planetary.lightOrigin, irradiance: planetary.irradiance, luminosity: planetary.luminosity, shade };
+				const shown = debris.update( eye, source, light );
+				// The large body a belt view centres on hides the rock behind it.
+				const crowd = ! hiddenBody && beltField.update( eye, dense, { ...light, days: planetary.days, view: orbitalCamera, dt, occluder: smallTarget()?.mesh ?? null } );
 				const flight = shown && hiddenBody ? expedition.frame : null;
 				if ( flight ) debris.flight( flight.scene, flight.camera.position, flightTurn.copy( flight.inverseNorth ).invert() );
-				else if ( shown ) debris.nearPass( orbitalCamera );
-				nearPass.setResolutionScale( shown && ! flight ? 1 : 0.01 );
+				else if ( shown || crowd ) debris.nearPass( orbitalCamera );
+				if ( crowd ) beltField.nearPass();
+				nearPass.setResolutionScale( ( shown || crowd ) && ! flight ? 1 : 0.01 );
 
 			}
 
@@ -8144,6 +8192,7 @@
 				orbitalPass.setResolutionScale( 0.01 );
 				nearPass.setResolutionScale( 0.01 );
 				debris.root.visible = false;
+				beltField.hide();
 				if ( ! planetary ) return;
 				const { au, group, center, bodies, outerRadius, orbitLine } = planetary;
 				const offset = viewOffset.subVectors( camera.position, center.value ).length();
@@ -8177,7 +8226,7 @@
 				// Belts fade near a planet and vanish from its sky. Comets stay.
 				planetary.small.view( hiddenBody ? 0 : 0.3 + 0.7 * THREE.MathUtils.smoothstep( ratio, 0.004, 0.08 ), orbitalCamera );
 				clearance = Math.min( clearance, planetary.small.clearance( eye ) );
-				nearDebris( eye, hiddenBody );
+				nearDebris( eye, hiddenBody, dt );
 				for ( const { planet, localEye, size } of bodies ) {
 
 					// Keep the near plane short of a ring, but not so short that distant
@@ -10441,7 +10490,7 @@
 							return planetary;
 
 						},
-						orbitalCamera, scanWorlds, backdrop, stage: expedition.stage, debris, expedition,
+						orbitalCamera, scanWorlds, backdrop, stage: expedition.stage, debris, beltField, expedition,
 						get site() {
 
 							return expedition.site;

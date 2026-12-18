@@ -1008,3 +1008,265 @@ export function beltSource( { key, seed, inner, outer, thickness, kinds } ) {
 	};
 
 }
+
+// Stylised belts. Real belts are nearly empty, so Realistic keeps the sparse
+// field above. Stylised fills a belt you fly into with rock from pebbles to
+// kilometre bodies, crowded like a planet's rings seen from inside.
+export const BELT_MODES = [ 'stylised', 'realistic' ];
+
+// Nine size levels, each four times the last, from pebbles a few cm across to
+// bodies of a few km. Within a level, sizes follow a steep power law: the
+// number larger than r falls as r^-3, as in a collisional cascade.
+const DENSE_STEP = 4, DENSE_SLOPE = 3, DENSE_SMALLEST = 0.012;
+// Each level is laid out in cells 96 of its smallest bodies across, out to 17
+// cells from the camera's cell. A body at the edge of its level's reach is
+// about a pixel across, so every level fills the view to the same depth in
+// pixels and a field looks alike at any scale.
+export const DENSE_CELL = 96, DENSE_SPAN = 17;
+// How much of the sky each level covers at average density. The metre to
+// house sizes crowd the view most, with few hills and kilometre bodies.
+const DENSE_COVER = [ 0.05, 0.06, 0.07, 0.075, 0.07, 0.06, 0.045, 0.03, 0.02 ];
+// Drifts hold up to this many times the average.
+export const CLUMP_PEAK = 2.7;
+// Mean of r² for the power law above, in units of a level's smallest radius.
+const MEAN_AREA = DENSE_SLOPE / ( DENSE_SLOPE - 2 ) * ( 1 - DENSE_STEP ** ( 2 - DENSE_SLOPE ) ) / ( 1 - DENSE_STEP ** - DENSE_SLOPE );
+const GOLDEN = 0x9e3779b9;
+
+/** The k-th number of stream( seed ), without running through the others. */
+export function streamAt( seed, k ) {
+
+	const state = ( seed + Math.imul( k + 1, GOLDEN ) ) >>> 0;
+	let x = Math.imul( state ^ state >>> 16, 0x7feb352d );
+	x = Math.imul( x ^ x >>> 15, 0x846ca68b );
+	return ( ( x ^ x >>> 16 ) >>> 0 ) / 4294967296;
+
+}
+
+/** A body's radius in metres, from a uniform number u, within its level. */
+export function denseSize( level, u ) {
+
+	return level.radius * ( 1 - u * ( 1 - DENSE_STEP ** - DENSE_SLOPE ) ) ** ( - 1 / DENSE_SLOPE );
+
+}
+
+/** The size levels: smallest radius, cell size (m), mean bodies per cell, slots and reach. */
+export function denseLevels( seed = 0 ) {
+
+	return DENSE_COVER.map( ( cover, index ) => {
+
+		const radius = DENSE_SMALLEST * DENSE_STEP ** index, cell = DENSE_CELL * radius;
+		// Cover = density × mean cross-section × reach.
+		const mean = cover * DENSE_CELL * DENSE_CELL / ( Math.PI * DENSE_SPAN * MEAN_AREA );
+		return {
+			index, radius, top: radius * DENSE_STEP, cell, mean, cover,
+			slots: Math.ceil( mean * CLUMP_PEAK ), reach: DENSE_SPAN * cell,
+			seed: cellSeed( index, 0x51, 0x2b, seed ) // each level its own field
+		};
+
+	} );
+
+}
+
+// Smooth noise between hashed lattice corners, 0 to 1.
+function latticeNoise( seed, x, y, z ) {
+
+	const i = Math.floor( x ), j = Math.floor( y ), k = Math.floor( z );
+	const fx = x - i, fy = y - j, fz = z - k;
+	const u = fx * fx * ( 3 - 2 * fx ), v = fy * fy * ( 3 - 2 * fy ), w = fz * fz * ( 3 - 2 * fz );
+	const at = ( a, b, c ) => cellSeed( i + a, j + b, k + c, seed ) / 4294967296;
+	const lerp = ( a, b, t ) => a + ( b - a ) * t;
+	return lerp(
+		lerp( lerp( at( 0, 0, 0 ), at( 1, 0, 0 ), u ), lerp( at( 0, 1, 0 ), at( 1, 1, 0 ), u ), v ),
+		lerp( lerp( at( 0, 0, 1 ), at( 1, 0, 1 ), u ), lerp( at( 0, 1, 1 ), at( 1, 1, 1 ), u ), v ), w );
+
+}
+
+// Drifts six km across, with finer ones on turned axes so the lattice never shows.
+export const CLUMP_SCALES = [ 6000, 1700 ];
+export const CLUMP_TURN = [ 0.36, 0.48, - 0.8, - 0.8, 0.6, 0, 0.48, 0.64, 0.6 ];
+const turnAxes = ( x, y, z ) => [
+	CLUMP_TURN[ 0 ] * x + CLUMP_TURN[ 1 ] * y + CLUMP_TURN[ 2 ] * z,
+	CLUMP_TURN[ 3 ] * x + CLUMP_TURN[ 4 ] * y + CLUMP_TURN[ 5 ] * z,
+	CLUMP_TURN[ 6 ] * x + CLUMP_TURN[ 7 ] * y + CLUMP_TURN[ 8 ] * z
+];
+
+// Open lanes where the noise is low, drifts where it is high. The gain
+// brings the average back to 1.
+export const CLUMP_GAIN = 2.7;
+export const clumpShape = n => Math.min( CLUMP_PEAK, CLUMP_GAIN * smooth( n, 0.3, 0.74 ) ** 1.5 );
+
+/** How crowded the field is at x, y, z (m, in the field's frame), relative to its average. */
+export function clumpDensity( seed, x, y, z ) {
+
+	const [ u, v, w ] = turnAxes( x, y, z );
+	const a = latticeNoise( seed, x / CLUMP_SCALES[ 0 ], y / CLUMP_SCALES[ 0 ], z / CLUMP_SCALES[ 0 ] );
+	const b = latticeNoise( seed ^ 0x5bd1e995, u / CLUMP_SCALES[ 1 ], v / CLUMP_SCALES[ 1 ], w / CLUMP_SCALES[ 1 ] );
+	return clumpShape( 0.62 * a + 0.38 * b );
+
+}
+
+/**
+ * The bodies of one cell of one level, as [ kind, x, y, z, radius, shade,
+ * qx, qy, qz, qw ] with x, y, z in metres in the field's frame. kinds:
+ * cumulative shares, last 1. thin: the share of bodies drawn, 0 to 1.
+ */
+export function denseCell( source, level, i, j, k, { thin = 1 } = {} ) {
+
+	const seed = cellSeed( i, j, k, level.seed ), bodies = [];
+	const { cell, slots, mean } = level;
+	for ( let s = 0; s < slots; s ++ ) {
+
+		const r = n => streamAt( seed, s * 16 + n );
+		const x = ( i + r( 0 ) ) * cell, y = ( j + r( 1 ) ) * cell, z = ( k + r( 2 ) ) * cell;
+		// Each slot holds a body with the chance that keeps the density.
+		const density = clumpDensity( source.seed, x, y, z ) * source.fullness;
+		if ( r( 3 ) * slots >= mean * density || r( 4 ) >= thin ) continue;
+		const u = r( 6 );
+		let kind = 0;
+		while ( kind < source.cumulative.length - 1 && u >= source.cumulative[ kind ] ) kind ++;
+		// A uniformly random turn (Shoemake).
+		const a = r( 8 ), b = 2 * Math.PI * r( 9 ), c = 2 * Math.PI * r( 10 );
+		const p = Math.sqrt( 1 - a ), q = Math.sqrt( a );
+		bodies.push( [ kind, x, y, z, denseSize( level, r( 5 ) ), 0.8 + 0.4 * r( 7 ), p * Math.sin( b ), p * Math.cos( b ), q * Math.sin( c ), q * Math.cos( c ) ] );
+
+	}
+
+	return bodies;
+
+}
+
+/**
+ * A belt in Stylised mode. Its frame turns with the belt's material, once
+ * per period days, so a camera that follows the belt sees the field hold
+ * still. Positions in that frame are metres; the plane's are AU.
+ */
+export function denseBeltSource( { key, seed, belt, kinds, period, thickness = 0.2 } ) {
+
+	const { inner, outer, kind, gaps = [] } = belt;
+	const width = outer - inner;
+	const levels = denseLevels( seed );
+
+	// Spread of the belt above its plane, as a share of the distance from the star.
+	const height = kind === 'trojan' ? 0.19 : kind === 'ice' ? 0.15 : 0.13;
+	const source = {
+		key, seed, levels, palette: [], cumulative: [], period, kind, inner, outer, height, thickness,
+		giantOrbit: belt.giantOrbit, phase: belt.phase, fullness: 1,
+
+		/** Take the colours and shares of the belt's kinds of rock, up to eight. */
+		mix( kinds ) {
+
+			const palette = kinds.slice( 0, 8 );
+			let total = 0, sum = 0;
+			for ( const k of palette ) total += k.share;
+			this.palette = palette.map( k => k.rgb );
+			this.cumulative = palette.map( ( k, i ) => i === palette.length - 1 ? 1 : sum += k.share / total );
+
+		},
+
+		/** The frame's turn on day days, radians round +Y in the sense of atan2( z, x ). */
+		angle: days => - 2 * Math.PI * ( ( days / period ) % 1 ),
+
+		/** A point in the belt's plane (AU) in the turning frame on day days, into out. */
+		toFrame( x, y, z, days, out = {} ) {
+
+			const angle = this.angle( days ), cos = Math.cos( angle ), sin = Math.sin( angle );
+			out.x = x * cos + z * sin;
+			out.y = y;
+			out.z = z * cos - x * sin;
+			return out;
+
+		},
+
+		inside: ( x, y, z ) => {
+
+			const r = Math.hypot( x, z );
+			return r > inner && r < outer && Math.abs( y ) < thickness * r;
+
+		},
+
+		/** How full the belt is at a point in its plane (AU), 0 to 1, on day days. */
+		profile( x, y, z, days ) {
+
+			const r = Math.hypot( x, z );
+			if ( r <= inner || r >= outer ) return 0;
+			let full = 1 - smooth( Math.abs( y ) / r, thickness * 0.7, thickness );
+			if ( kind === 'trojan' ) {
+
+				// A cloud round each Lagrange point, 60 degrees from the giant.
+				const giant = 2 * Math.PI * ( belt.phase - days / belt.giantPeriod );
+				const lead = Math.atan2( z, x ) - giant;
+				const off = Math.abs( Math.abs( Math.atan2( Math.sin( lead ), Math.cos( lead ) ) ) - Math.PI / 3 );
+				full *= Math.exp( - 0.5 * ( off / 0.28 ) ** 2 ) * Math.exp( - 0.5 * ( ( r - belt.giantOrbit ) / ( 0.07 * belt.giantOrbit ) ) ** 2 );
+
+			} else {
+
+				full *= smooth( r, inner, inner + width * 0.06 ) * ( 1 - smooth( r, outer - width * 0.06, outer ) );
+				// The Kirkwood gaps are nearly empty.
+				for ( const gap of gaps ) full *= 1 - 0.94 * Math.exp( - ( ( ( r - gap.a ) / gap.width ) ** 2 ) );
+
+			}
+
+			return full * Math.exp( - 0.5 * ( y / ( height * r ) ) ** 2 );
+
+		},
+
+		/** How far inside the belt's bounds a point is (AU), 0 at its edges and 1 well inside. */
+		edge( x, y, z ) {
+
+			const r = Math.hypot( x, z );
+			return smooth( r, inner, inner + width * 0.06 ) * ( 1 - smooth( r, outer - width * 0.06, outer ) ) * ( 1 - smooth( Math.abs( y ) / r, thickness * 0.7, thickness ) );
+
+		}
+
+	};
+	source.mix( kinds );
+	// Scale the haze so the view along the belt's middle orbit is well lit
+	// but not solid: about this many e-foldings of rock and dust.
+	const a = kind === 'trojan' ? belt.giantOrbit : Math.sqrt( inner * outer );
+	const at = kind === 'trojan' ? 2 * Math.PI * ( belt.phase + 1 / 6 ) : 0;
+	const along = hazeColumn( source, { x: a * Math.cos( at ), y: 0, z: a * Math.sin( at ) }, { x: - Math.sin( at ), y: 0, z: Math.cos( at ) } );
+	source.hazeScale = HAZE_DEPTH / Math.max( along, 1e-9 );
+	return source;
+
+}
+
+export const HAZE_DEPTH = 2.2;
+
+/**
+ * The belt's material in the field's turning frame (AU), without its
+ * fine structure, for the haze. Trojan clouds stand still in that frame.
+ */
+export function hazeDensity( source, x, y, z ) {
+
+	const r = Math.hypot( x, z ) || 1e-9;
+	const { inner, outer, height } = source, width = outer - inner;
+	let n = Math.exp( - 0.5 * ( y / ( height * r ) ) ** 2 );
+	if ( source.kind === 'trojan' ) {
+
+		const lead = Math.atan2( z, x ) - 2 * Math.PI * source.phase;
+		const off = Math.abs( Math.abs( Math.atan2( Math.sin( lead ), Math.cos( lead ) ) ) - Math.PI / 3 );
+		n *= Math.exp( - 0.5 * ( off / 0.28 ) ** 2 ) * Math.exp( - 0.5 * ( ( r - source.giantOrbit ) / ( 0.07 * source.giantOrbit ) ) ** 2 );
+
+	} else n *= smooth( r, inner - width * 0.04, inner + width * 0.06 ) * ( 1 - smooth( r, outer - width * 0.06, outer + width * 0.04 ) );
+	return n;
+
+}
+
+export const HAZE_STEPS = 24;
+
+/** Material along a ray from eye (AU, turning frame) in direction dir, in AU of full density. */
+export function hazeColumn( source, eye, dir ) {
+
+	const reach = source.outer * 2.4;
+	let sum = 0;
+	for ( let i = 0; i < HAZE_STEPS; i ++ ) {
+
+		// Steps grow with distance: the near belt needs the finest.
+		const a = ( i / HAZE_STEPS ) ** 2, b = ( ( i + 1 ) / HAZE_STEPS ) ** 2, s = reach * ( ( i + 0.5 ) / HAZE_STEPS ) ** 2;
+		sum += hazeDensity( source, eye.x + dir.x * s, eye.y + dir.y * s, eye.z + dir.z * s ) * reach * ( b - a );
+
+	}
+
+	return sum;
+
+}

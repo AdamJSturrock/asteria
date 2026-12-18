@@ -273,7 +273,7 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt } ) 
 	}
 
 	return {
-		group, hero, anchor,
+		group, hero, anchor, heroMesh,
 		update( days, origin ) {
 
 			day = days;
@@ -363,6 +363,8 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 	const light = uniform( new THREE.Vector3() );
 	const sun = uniform( new THREE.Color( sunColour ) );
 	const beltFade = uniform( 1 );
+	// 1 for Stylised belts, which read more clearly from afar; 0 for Realistic.
+	const styled = uniform( 1 );
 	// The camera in the system's plane, and its axes there for billboards.
 	const eye = uniform( new THREE.Vector3() ), billboard = uniform( new THREE.Matrix3() );
 	const inverse = new THREE.Quaternion(), turned = new THREE.Quaternion(), rotation = new THREE.Matrix4();
@@ -464,6 +466,13 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 	return {
 		group, belts: bodies.belts, comets: bodies.comets,
 
+		/** 'stylised' or 'realistic'. */
+		style( mode ) {
+
+			styled.value = mode === 'realistic' ? 0 : 1;
+
+		},
+
 		/** Move everything to the orbital day, with the star's light at origin. */
 		update( day, origin ) {
 
@@ -536,7 +545,7 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 
 			const { hero } = field, own = field;
 			return {
-				kind, index, body: belt, name: belt.name, track: true, hero,
+				kind, index, body: belt, name: belt.name, track: true, hero, mesh: own.heroMesh,
 				get position() {
 
 					return toGalaxy( own.group.position, at );
@@ -568,6 +577,8 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 				const shares = belt.shares( system.blackbody( r ) );
 				return {
 					belt, plane: group.quaternion,
+					// The material turns once in this many days: a Trojan cloud with its giant.
+					period: belt.kind === 'trojan' ? belt.giantPeriod : system.period( Math.sqrt( belt.inner * belt.outer ) ),
 					kinds: Object.entries( shares ).map( ( [ id, share ] ) => ( { share, rgb: boost( belt.kinds[ id ].surface.rgb, 1.1 ).toArray() } ) )
 				};
 

@@ -1,0 +1,632 @@
+// A crowded asteroid belt round the camera, for the Stylised belt setting.
+//
+// Each size level is cut into cells round the camera and every cell is
+// seeded by its address, as the sparse field is, so the same rocks are in
+// the same place every visit. The cells are filled on the GPU each frame: a
+// compute pass draws each cell's bodies from its seed, drops those out of
+// view, and sorts the rest by how many pixels they cover into lists of
+// specks, small rocks and full rocks, which are drawn indirectly. Behind
+// them all is a haze of the belt's own dust, brightest along its plane.
+//
+// Units are metres with the camera at the origin. The field's frame turns
+// with the belt's material, so a camera that follows the belt sees the rocks
+// hold still around it.
+import * as THREE from 'three/webgpu';
+import {
+	Continue, Fn, If, Loop, Return, atomicAdd, atomicMin, atomicStore, cameraProjectionMatrix, cameraViewMatrix, float, instanceIndex,
+	instancedArray, int, ivec3, modelViewMatrix, mx_noise_float, normalGeometry, normalLocal, normalView, positionGeometry, select,
+	smoothstep, storage, uint, uniform, uniformArray, uv, uvec3, varying, vec3, vec4, wgslFn
+} from 'three/tsl';
+import { addLight, rockGeometry } from './AsteriaBelts.js';
+import { CLUMP_GAIN, CLUMP_PEAK, CLUMP_SCALES, CLUMP_TURN, DENSE_SPAN, HAZE_STEPS } from './AsteriaSmallBodies.js';
+
+const AU_M = 149597870700;
+const LEVELS = 9, GRID = 2 * DENSE_SPAN + 1, CELLS = GRID ** 3;
+// Bodies smaller than this many pixels across their radius are specks,
+// then small rocks, then mid rocks. Full rocks are larger.
+const SPECK_PX = 5, SMALL_PX = 14, FULL_PX = 48, SPECK_MIN = 1.25;
+const SHAPES = 4;
+// The haze sits just inside the far plane, behind every body.
+const FAR = 3e6, HAZE_RADIUS = 2.6e6;
+
+const clamp = ( v, a, b ) => Math.max( a, Math.min( b, v ) );
+
+// The same hashes as AsteriaSmallBodies, in 32-bit unsigned arithmetic.
+const cellSeed = wgslFn( `
+fn cellSeed( i: u32, j: u32, k: u32, seed: u32 ) -> u32 {
+
+	var h = ( i * 0x8da6b343u ) ^ ( j * 0xd8163841u ) ^ ( k * 0xcb1ab31fu ) ^ seed;
+	h = ( h ^ ( h >> 15u ) ) * 0x2c1b3c6du;
+	h = ( h ^ ( h >> 12u ) ) * 0x297a2d39u;
+	return h ^ ( h >> 15u );
+
+}
+` );
+
+const streamAt = wgslFn( `
+fn streamAt( seed: u32, k: u32 ) -> f32 {
+
+	let s = seed + ( k + 1u ) * 0x9e3779b9u;
+	var x = ( s ^ ( s >> 16u ) ) * 0x7feb352du;
+	x = ( x ^ ( x >> 15u ) ) * 0x846ca68bu;
+	return min( f32( x ^ ( x >> 16u ) ) * 2.3283064e-10, 0.99999994 );
+
+}
+` );
+
+// Smooth noise between hashed lattice corners. base: the lattice cell of the
+// camera, wrapped to 32 bits; p: the point in lattice units from that cell.
+const latticeNoise = wgslFn( `
+fn latticeNoise( seed: u32, base: vec3<u32>, p: vec3<f32> ) -> f32 {
+
+	let c = floor( p );
+	let f = p - c;
+	let w = f * f * ( 3.0 - 2.0 * f );
+	let o = base + bitcast<vec3<u32>>( vec3<i32>( c ) );
+	let a = mix( f32( cellSeed( o.x, o.y, o.z, seed ) ), f32( cellSeed( o.x + 1u, o.y, o.z, seed ) ), w.x );
+	let b = mix( f32( cellSeed( o.x, o.y + 1u, o.z, seed ) ), f32( cellSeed( o.x + 1u, o.y + 1u, o.z, seed ) ), w.x );
+	let c2 = mix( f32( cellSeed( o.x, o.y, o.z + 1u, seed ) ), f32( cellSeed( o.x + 1u, o.y, o.z + 1u, seed ) ), w.x );
+	let d = mix( f32( cellSeed( o.x, o.y + 1u, o.z + 1u, seed ) ), f32( cellSeed( o.x + 1u, o.y + 1u, o.z + 1u, seed ) ), w.x );
+	return mix( mix( a, b, w.y ), mix( c2, d, w.y ), w.z ) * 2.3283064e-10;
+
+}
+`, [ cellSeed ] );
+
+// The same drifts and lanes as clumpDensity.
+const T = CLUMP_TURN.map( v => v.toFixed( 6 ) );
+const clumpDensity = wgslFn( `
+fn clumpDensity( p: vec3<f32>, seed: u32, baseA: vec3<u32>, fracA: vec3<f32>, baseB: vec3<u32>, fracB: vec3<f32> ) -> f32 {
+
+	let t = vec3<f32>( ${ T[ 0 ] } * p.x + ${ T[ 1 ] } * p.y + ${ T[ 2 ] } * p.z, ${ T[ 3 ] } * p.x + ${ T[ 4 ] } * p.y + ${ T[ 5 ] } * p.z, ${ T[ 6 ] } * p.x + ${ T[ 7 ] } * p.y + ${ T[ 8 ] } * p.z );
+	let a = latticeNoise( seed, baseA, fracA + p / ${ CLUMP_SCALES[ 0 ].toFixed( 1 ) } );
+	let b = latticeNoise( seed ^ 0x5bd1e995u, baseB, fracB + t / ${ CLUMP_SCALES[ 1 ].toFixed( 1 ) } );
+	let s = smoothstep( 0.3, 0.74, 0.62 * a + 0.38 * b );
+	return min( ${ CLUMP_PEAK.toFixed( 4 ) }, ${ CLUMP_GAIN.toFixed( 4 ) } * s * sqrt( s ) );
+
+}
+`, [ latticeNoise ] );
+
+// The belt's material along a ray, as hazeColumn does. shape: inner, outer,
+// height, 1 for Trojans. cloud: the giant's orbit and the Lagrange cloud's
+// angle in the turning frame.
+const hazeDensity = wgslFn( `
+fn hazeDensity( p: vec3<f32>, shape: vec4<f32>, cloud: vec4<f32> ) -> f32 {
+
+	let r = max( length( p.xz ), 1e-6 );
+	let width = shape.y - shape.x;
+	var n = exp( - 0.5 * pow( p.y / ( shape.z * r ), 2.0 ) );
+	if ( shape.w > 0.5 ) {
+
+		let lead = atan2( p.z, p.x ) - cloud.y;
+		let off = abs( abs( atan2( sin( lead ), cos( lead ) ) ) - 1.0471976 );
+		n *= exp( - 0.5 * pow( off / 0.28, 2.0 ) ) * exp( - 0.5 * pow( ( r - cloud.x ) / ( 0.07 * cloud.x ), 2.0 ) );
+
+	} else {
+
+		n *= smoothstep( shape.x - width * 0.04, shape.x + width * 0.06, r ) * ( 1.0 - smoothstep( shape.y - width * 0.06, shape.y + width * 0.04, r ) );
+
+	}
+
+	return n;
+
+}
+` );
+
+const hazeColumnGPU = wgslFn( `
+fn hazeColumn( eye: vec3<f32>, dir: vec3<f32>, shape: vec4<f32>, cloud: vec4<f32> ) -> f32 {
+
+	let reach = shape.y * 2.4;
+	var sum = 0.0;
+	for ( var i = 0; i < ${ HAZE_STEPS }; i ++ ) {
+
+		let a = f32( i ) / ${ HAZE_STEPS }.0;
+		let b = f32( i + 1 ) / ${ HAZE_STEPS }.0;
+		let m = ( f32( i ) + 0.5 ) / ${ HAZE_STEPS }.0;
+		sum += hazeDensity( eye + dir * ( reach * m * m ), shape, cloud ) * reach * ( b * b - a * a );
+
+	}
+
+	return sum;
+
+}
+`, [ hazeDensity ] );
+
+// One triangle round a unit disc, indexed so it can be drawn indirectly.
+function speckGeometry() {
+
+	const geometry = new THREE.BufferGeometry();
+	geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( [ - 1.732051, - 1, 0, 1.732051, - 1, 0, 0, 2, 0 ], 3 ) );
+	geometry.setAttribute( 'uv', new THREE.Float32BufferAttribute( [ - 1.732051, - 1, 1.732051, - 1, 0, 2 ], 2 ) );
+	geometry.setIndex( [ 0, 1, 2 ] );
+	return geometry;
+
+}
+
+// A 32-bit integer as two exact 16-bit halves, since uniforms here are floats.
+const split = ( v, out, at ) => {
+
+	const u = v >>> 0;
+	out[ at ] = u >>> 16;
+	out[ at + 1 ] = u & 0xffff;
+
+};
+
+const join = ( hi, lo ) => uint( hi ).shiftLeft( uint( 16 ) ).bitOr( uint( lo ) );
+
+// Turn v by the unit quaternion q.
+const rotate = ( q, v ) => v.add( q.xyz.cross( q.xyz.cross( v ).add( v.mul( q.w ) ) ).mul( 2 ) );
+
+/**
+ * The field. Each frame, update() with the eye in AU and the stylised source
+ * it is inside, if any, then nearPass() to place it for the near pass.
+ * scene and camera: that pass's.
+ */
+export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
+
+	const root = new THREE.Group(); // eye at the origin, galaxy axes
+	const frame = new THREE.Group(); // the field's turning frame
+	root.name = 'Stylised belt';
+	root.visible = false;
+	root.add( frame );
+	scene.add( root );
+
+	// Lists, in order: specks, then each shape of small, mid and full rocks.
+	const caps = [ quality > 0.6 ? 160000 : 70000 ];
+	for ( const cap of quality > 0.6 ? [ 1536, 384, 24 ] : [ 640, 160, 12 ] ) for ( let s = 0; s < SHAPES; s ++ ) caps.push( cap );
+	const bases = [];
+	let total = 0;
+	for ( const cap of caps ) {
+
+		bases.push( total );
+		total += cap;
+
+	}
+
+	const DRAWS = caps.length;
+	const bodies = instancedArray( total * 3, 'vec4' ); // centre and radius, turn, colour and pixels
+	const args = new THREE.IndirectStorageBufferAttribute( new Uint32Array( DRAWS * 5 ), 5 );
+	const counts = storage( args, 'uint', DRAWS * 5 ).toAtomic();
+	const lists = uniformArray( caps.map( ( cap, i ) => new THREE.Vector4( bases[ i ], cap, 0, 0 ) ) );
+
+	// Per level: cell of the eye (four 16-bit halves of i, j; then k and the
+	// seed), the eye within its cell and the cell size, then the smallest
+	// radius, mean bodies per cell, share drawn and slots.
+	const levelData = new Float32Array( LEVELS * 16 );
+	const levels = uniformArray( Array.from( { length: LEVELS * 4 }, () => new THREE.Vector4() ) );
+	// The drifts: lattice cell of the eye and the eye within it, for each scale.
+	const clumpData = new Float32Array( 24 );
+	const clumps = uniformArray( Array.from( { length: 6 }, () => new THREE.Vector4() ) );
+	const palette = uniformArray( Array.from( { length: 8 }, () => new THREE.Vector4() ) );
+	const cumulative = uniformArray( [ new THREE.Vector4( 1, 1, 1, 1 ), new THREE.Vector4( 1, 1, 1, 1 ) ] );
+	const toView = uniform( new THREE.Matrix3() ); // field frame to view
+	const frustum = uniform( new THREE.Vector4( 1, 1, 0.7, 0.7 ) ); // tangents of the half angles, and cosines
+	const focal = uniform( 1000 ); // pixels per unit of depth
+	const near = uniform( camera.near );
+	const light = uniform( new THREE.Vector3( 1, 0, 0 ) ), sunlight = uniform( new THREE.Color() ), fill = uniform( new THREE.Color( 0.03, 0.04, 0.055 ) );
+
+	// Outside the view by more than r, for a point v in view space.
+	const outside = ( v, r ) => v.z.greaterThan( r )
+		.or( v.x.abs().add( v.z.mul( frustum.x ) ).mul( frustum.z ).greaterThan( r ) )
+		.or( v.y.abs().add( v.z.mul( frustum.y ) ).mul( frustum.w ).greaterThan( r ) );
+
+	const reset = Fn( () => {
+
+		atomicStore( counts.element( instanceIndex.mul( 5 ).add( 1 ) ), uint( 0 ) );
+
+	} )().compute( DRAWS );
+
+	const clampLists = Fn( () => {
+
+		atomicMin( counts.element( instanceIndex.mul( 5 ).add( 1 ) ), uint( lists.element( instanceIndex ).y ) );
+
+	} )().compute( DRAWS );
+
+	// One thread per cell of every level.
+	const cull = Fn( () => {
+
+		const t = instanceIndex;
+		If( t.greaterThanEqual( uint( LEVELS * CELLS ) ), () => {
+
+			Return();
+
+		} );
+		const level = t.div( uint( CELLS ) ).toVar();
+		const c = t.mod( uint( CELLS ) ).toVar();
+		const p0 = levels.element( level.mul( 4 ) ), p1 = levels.element( level.mul( 4 ).add( 1 ) ), p2 = levels.element( level.mul( 4 ).add( 2 ) ), p3 = levels.element( level.mul( 4 ).add( 3 ) );
+		const thin = p3.z.toVar();
+		If( thin.lessThanEqual( 0 ), () => {
+
+			Return();
+
+		} );
+		const d = ivec3( int( c.mod( uint( GRID ) ) ), int( c.div( uint( GRID ) ).mod( uint( GRID ) ) ), int( c.div( uint( GRID * GRID ) ) ) ).sub( int( DENSE_SPAN ) ).toVar();
+		const frac = p2.xyz.toVar(), cell = p2.w.toVar(), smallest = p3.x.toVar(), mean = p3.y.toVar(), slots = p3.w.toVar();
+		const reach = cell.mul( DENSE_SPAN ).toVar();
+		// The cell's bounding sphere, from the eye.
+		const centre = vec3( d ).add( 0.5 ).sub( frac ).mul( cell );
+		const bound = cell.mul( 0.87 ).add( smallest.mul( 4 ) );
+		If( centre.length().sub( bound ).greaterThan( reach ).or( outside( toView.mul( centre ), bound ) ), () => {
+
+			Return();
+
+		} );
+		const seed = cellSeed( join( p0.x, p0.y ).add( uint( d.x ) ), join( p0.z, p0.w ).add( uint( d.y ) ), join( p1.x, p1.y ).add( uint( d.z ) ), join( p1.z, p1.w ) ).toVar();
+		const c0 = clumps.element( 0 ), c1 = clumps.element( 1 ), c2 = clumps.element( 2 ), c3 = clumps.element( 3 ), c4 = clumps.element( 4 ), c5 = clumps.element( 5 );
+		const fieldSeed = join( c1.z, c1.w );
+		const baseA = uvec3( join( c0.x, c0.y ), join( c0.z, c0.w ), join( c1.x, c1.y ) ), baseB = uvec3( join( c3.x, c3.y ), join( c3.z, c3.w ), join( c4.x, c4.y ) );
+
+		Loop( { start: uint( 0 ), end: uint( slots ), type: 'uint', condition: '<' }, ( { i } ) => {
+
+			const k = i.mul( uint( 16 ) ).toVar();
+			const r = n => streamAt( seed, k.add( uint( n ) ) );
+			const p = vec3( d ).add( vec3( r( 0 ), r( 1 ), r( 2 ) ) ).sub( frac ).mul( cell ).toVar();
+			// Each slot holds a body with the chance that keeps the density.
+			const density = clumpDensity( p, fieldSeed, baseA, c2.xyz, baseB, c5.xyz ).mul( mean );
+			If( r( 3 ).mul( slots ).greaterThanEqual( density ).or( r( 4 ).greaterThanEqual( thin ) ), () => {
+
+				Continue();
+
+			} );
+			const radius = smallest.mul( float( 1 ).sub( r( 5 ).mul( 1 - 4 ** - 3 ) ).pow( - 1 / 3 ) ).toVar();
+			const distance = p.length().toVar();
+			const view = toView.mul( p ).toVar();
+			// Beyond its level's reach, behind the eye, out of view, or so close
+			// the camera would be inside it.
+			If( distance.greaterThan( reach ).or( outside( view, radius ) ).or( distance.lessThan( radius.mul( 1.25 ).add( near ) ) ), () => {
+
+				Continue();
+
+			} );
+			const px = radius.mul( focal ).div( view.z.negate().max( 1e-4 ) ).toVar();
+			const shape = uint( r( 11 ).mul( SHAPES ) ).min( uint( SHAPES - 1 ) );
+			const list = select( px.lessThan( SPECK_PX ), uint( 0 ), select( px.lessThan( SMALL_PX ), uint( 1 ), select( px.lessThan( FULL_PX ), uint( 1 + SHAPES ), uint( 1 + 2 * SHAPES ) ) ).add( shape ) ).toVar();
+			const u = r( 6 );
+			const q0 = cumulative.element( 0 ), q1 = cumulative.element( 1 );
+			const kind = uint( u.greaterThanEqual( q0.x ) ).add( uint( u.greaterThanEqual( q0.y ) ) ).add( uint( u.greaterThanEqual( q0.z ) ) ).add( uint( u.greaterThanEqual( q0.w ) ) )
+				.add( uint( u.greaterThanEqual( q1.x ) ) ).add( uint( u.greaterThanEqual( q1.y ) ) ).add( uint( u.greaterThanEqual( q1.z ) ) );
+			const albedo = palette.element( kind ).xyz.mul( r( 7 ).mul( 0.4 ).add( 0.8 ) );
+			// Specks keep the light the body would send: the share of a pixel
+			// it covers, fading in at the edge of its level's reach.
+			const drawn = px.max( SPECK_MIN );
+			const dim = select( list.equal( uint( 0 ) ), px.div( drawn ).pow2().mul( smoothstep( reach, reach.mul( 0.72 ), distance ) ), float( 1 ) );
+			// A uniformly random turn (Shoemake).
+			const a = r( 8 ), b = r( 9 ).mul( 2 * Math.PI ), e = r( 10 ).mul( 2 * Math.PI );
+			const turn = vec4( a.oneMinus().sqrt().mul( b.sin() ), a.oneMinus().sqrt().mul( b.cos() ), a.sqrt().mul( e.sin() ), a.sqrt().mul( e.cos() ) );
+			const slot = atomicAdd( counts.element( list.mul( 5 ).add( 1 ) ), uint( 1 ) );
+			const at = lists.element( list );
+			If( slot.lessThan( uint( at.y ) ), () => {
+
+				const index = uint( at.x ).add( slot ).mul( 3 ).toVar();
+				bodies.element( index ).assign( vec4( p, radius ) );
+				bodies.element( index.add( 1 ) ).assign( turn );
+				bodies.element( index.add( 2 ) ).assign( vec4( albedo.mul( dim ), px ) );
+
+			} );
+
+		} );
+
+	} )().compute( LEVELS * CELLS, [ 64 ] );
+
+	const read = bodies.toReadOnly();
+
+	// Specks: a soft disc each, shaded as a little sphere lit by the star.
+	const speckMaterial = addLight( new THREE.MeshBasicNodeMaterial() );
+	{
+
+		const at = instanceIndex.mul( 3 );
+		const centre = read.element( at ), colour = read.element( at.add( 2 ) );
+		const middle = modelViewMatrix.mul( vec4( centre.xyz, 1 ) );
+		const drawn = colour.w.max( SPECK_MIN );
+		const size = drawn.mul( middle.z.negate() ).div( focal );
+		speckMaterial.vertexNode = cameraProjectionMatrix.mul( vec4( middle.xy.add( positionGeometry.xy.mul( size ) ), middle.z, 1 ) );
+		const energy = varying( colour.rgb ), across = varying( drawn );
+		const q = uv(), r2 = q.dot( q );
+		const normal = vec3( q, r2.oneMinus().max( 0 ).sqrt() );
+		const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
+		const lit = normal.dot( toStar ).max( 0 );
+		// About a pixel of soft edge, so small specks do not shimmer.
+		const edge = smoothstep( 1, float( 1 ).sub( float( 1.6 ).div( across ) ).max( 0 ), r2.sqrt() );
+		speckMaterial.colorNode = energy.mul( sunlight.mul( lit.mul( 2.4 ) ).add( fill ) ).mul( edge );
+
+	}
+
+	const specks = new THREE.Mesh( speckGeometry(), speckMaterial );
+	specks.geometry.setIndirect( args, 0 );
+	specks.frustumCulled = false;
+	specks.raycast = () => {};
+	specks.renderOrder = 2;
+	frame.add( specks );
+
+	// Rocks: the belt's own shapes, turned and sized by their bodies.
+	const rockMaterial = new THREE.MeshBasicNodeMaterial();
+	{
+
+		const base = uniform( 0, 'uint' ).onObjectUpdate( ( { object } ) => object.userData.base );
+		const at = base.add( instanceIndex ).mul( 3 );
+		const centre = read.element( at ), turn = read.element( at.add( 1 ) ), colour = read.element( at.add( 2 ) );
+		rockMaterial.positionNode = Fn( () => {
+
+			normalLocal.assign( rotate( turn, normalGeometry ) );
+			return rotate( turn, positionGeometry ).mul( centre.w ).add( centre.xyz );
+
+		} )();
+		const albedo = varying( colour.rgb );
+		const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
+		const lit = normalView.dot( toStar ).max( 0 );
+		// Patches of fresher and darker ground, and fine grain, as on the sparse field's rocks.
+		const ground = positionGeometry;
+		const mottle = mx_noise_float( ground.mul( 2.3 ) ).mul( 0.5 ).add( mx_noise_float( ground.mul( 9 ) ).mul( 0.16 ) ).add( mx_noise_float( ground.mul( 40 ) ).mul( 0.08 ) ).add( 1 );
+		rockMaterial.colorNode = albedo.mul( mottle ).mul( sunlight.mul( lit.mul( 2.4 ) ).add( fill ) );
+
+	}
+
+	// Fewer faces for smaller rocks: small, mid and full.
+	const bands = [
+		[ 1, { craters: 3, roughness: 0.36 } ],
+		[ 2, { craters: 6, roughness: 0.38 } ],
+		[ 4, { craters: 12, roughness: 0.38 } ]
+	];
+	const shapes = [];
+	const rocks = [];
+	bands.forEach( ( [ detail, look ], b ) => {
+
+		for ( let s = 0; s < SHAPES; s ++ ) {
+
+			const source = rockGeometry( 7300 + s * 53, detail, look );
+			shapes.push( source );
+			const list = 1 + b * SHAPES + s;
+			const geometry = new THREE.BufferGeometry();
+			geometry.setAttribute( 'position', source.getAttribute( 'position' ) );
+			geometry.setAttribute( 'normal', source.getAttribute( 'normal' ) );
+			geometry.setIndex( source.getIndex() );
+			geometry.setIndirect( args, list * 20 );
+			args.array[ list * 5 ] = source.getIndex().count;
+			const mesh = new THREE.Mesh( geometry, rockMaterial );
+			mesh.userData.base = bases[ list ];
+			mesh.frustumCulled = false;
+			mesh.raycast = () => {};
+			mesh.renderOrder = 1;
+			frame.add( mesh );
+			rocks.push( mesh );
+
+		}
+
+	} );
+	args.array[ 0 ] = 3;
+
+	// Haze: the belt's dust and unresolved rock, worked out along each
+	// direction from the eye, so it is brightest along the belt's plane.
+	const eyeAU = uniform( new THREE.Vector3() ), shape = uniform( new THREE.Vector4() ), cloud = uniform( new THREE.Vector4() );
+	const lightFrame = uniform( new THREE.Vector3( 1, 0, 0 ) ), hazeColour = uniform( new THREE.Color() ), hazeScale = uniform( 1 ), hazeLight = uniform( 0 );
+	const hazeMaterial = addLight( new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide, depthTest: true } ) );
+	{
+
+		const dir = positionGeometry.normalize();
+		const depth = hazeColumnGPU( eyeAU, dir, shape, cloud ).mul( hazeScale );
+		// Rock is brightest seen with the star behind you; fine dust scatters
+		// forward, so there is a glow towards the star as well.
+		const cosine = dir.dot( lightFrame );
+		const phase = cosine.negate().acos();
+		const lambert = float( Math.PI ).sub( phase ).mul( phase.cos() ).add( phase.sin() ).div( Math.PI );
+		const forward = cosine.max( 0 ).pow( 6 ).mul( 0.5 );
+		const glow = varying( depth.negate().exp().oneMinus().mul( lambert.mul( 0.8 ).add( forward ).mul( 1.6 ).add( 0.08 ) ) );
+		hazeMaterial.colorNode = hazeColour.mul( sunlight.mul( glow ) ).mul( hazeLight );
+
+	}
+
+	const haze = new THREE.Mesh( new THREE.IcosahedronGeometry( 1, 4 ), hazeMaterial );
+	haze.scale.setScalar( HAZE_RADIUS );
+	haze.frustumCulled = false;
+	haze.raycast = () => {};
+	haze.renderOrder = 0;
+	frame.add( haze );
+
+	// A large body in the orbital scene hides the field behind it.
+	const occluder = new THREE.Mesh( undefined, new THREE.MeshBasicNodeMaterial( { colorWrite: false } ) );
+	occluder.matrixAutoUpdate = false;
+	occluder.visible = false;
+	occluder.renderOrder = - 1;
+	occluder.raycast = () => {};
+	root.add( occluder );
+
+	// CPU state.
+	const plane = new THREE.Vector3(), local = new THREE.Vector3(), last = new THREE.Vector3(), toStar = new THREE.Vector3();
+	const inverse = new THREE.Quaternion(), spin = new THREE.Quaternion(), turned = new THREE.Quaternion(), view = new THREE.Matrix4(), north = new THREE.Vector3( 0, 1, 0 );
+	const size = new THREE.Vector2(), averaged = new THREE.Color(), framed = {};
+	const presence = new Float32Array( LEVELS );
+	let active = false, sourceKey = '', paletteKey = '', speed = 0;
+
+	function setPalette( source ) {
+
+		const key = source.palette.map( c => c.join() ).join( ';' ) + source.cumulative.join();
+		if ( key === paletteKey ) return;
+		paletteKey = key;
+		averaged.setRGB( 0, 0, 0 );
+		let before = 0;
+		for ( let i = 0; i < 8; i ++ ) {
+
+			const rgb = source.palette[ Math.min( i, source.palette.length - 1 ) ];
+			palette.array[ i ].set( rgb[ 0 ], rgb[ 1 ], rgb[ 2 ], 0 );
+			const share = i < source.palette.length ? source.cumulative[ i ] - before : 0;
+			before = source.cumulative[ i ] ?? 1;
+			averaged.r += rgb[ 0 ] * share;
+			averaged.g += rgb[ 1 ] * share;
+			averaged.b += rgb[ 2 ] * share;
+
+		}
+
+		for ( let i = 0; i < 8; i ++ ) cumulative.array[ i >> 2 ].setComponent( i & 3, i < source.cumulative.length - 1 ? source.cumulative[ i ] : 1 );
+		hazeColour.value.copy( averaged );
+
+	}
+
+	function hide() {
+
+		if ( active ) camera.far = 400000;
+		active = false;
+		root.visible = false;
+		return false;
+
+	}
+
+	return {
+		root,
+		get active() {
+
+			return active;
+
+		},
+
+		hide,
+
+		/**
+		 * eye: the camera in AU. source: from denseBeltSource, with quaternion
+		 * placing the belt's plane, or null. view: the orbital camera. dt:
+		 * seconds since the last frame. occluder: a mesh in the orbital scene
+		 * that hides the field behind it, or null.
+		 */
+		update( eye, source, { star, irradiance, luminosity, days, view: lens, dt = 0, occluder: body = null } ) {
+
+			if ( ! source ) return hide();
+			plane.copy( eye ).applyQuaternion( inverse.copy( source.quaternion ).invert() );
+			if ( ! source.inside( plane.x, plane.y, plane.z ) ) return hide();
+			const angle = source.angle( days );
+			// The eye in the turning frame, in AU and in metres.
+			const { x: fx, z: fz } = source.toFrame( plane.x, plane.y, plane.z, days, framed );
+			local.set( fx * AU_M, plane.y * AU_M, fz * AU_M );
+			const fullness = source.profile( plane.x, plane.y, plane.z, days );
+			// The frame turns the other way to angle in three.js's sense.
+			spin.setFromAxisAngle( north, - angle );
+			frame.quaternion.copy( source.quaternion ).multiply( spin );
+
+			renderer.getDrawingBufferSize( size );
+			const tanY = Math.tan( THREE.MathUtils.degToRad( lens.fov ) / 2 ) / lens.zoom, tanX = tanY * lens.aspect;
+			focal.value = size.y / ( 2 * tanY );
+			frustum.value.set( tanX, tanY, 1 / Math.sqrt( 1 + tanX * tanX ), 1 / Math.sqrt( 1 + tanY * tanY ) );
+			turned.copy( lens.quaternion ).invert().multiply( frame.quaternion );
+			toView.value.setFromMatrix4( view.makeRotationFromQuaternion( turned ) );
+
+			// Rocks rushing past are a blur, so each level fades out once the
+			// camera crosses its rocks faster than the eye can follow.
+			const fresh = ! active || source.key !== sourceKey;
+			const moved = fresh || dt <= 0 ? 0 : local.distanceTo( last ) / dt;
+			speed = fresh ? moved : speed + ( moved - speed ) * Math.min( 1, dt * 6 );
+			last.copy( local );
+			for ( let i = 0; i < LEVELS; i ++ ) {
+
+				const level = source.levels[ i ];
+				const seconds = level.radius * focal.value / 10 / Math.max( speed, 1e-6 );
+				const wanted = THREE.MathUtils.smoothstep( seconds, 0.12, 0.5 );
+				presence[ i ] = fresh ? wanted : presence[ i ] + ( wanted - presence[ i ] ) * Math.min( 1, dt * 4 );
+				const o = i * 16, { cell } = level;
+				const ci = Math.floor( local.x / cell ), cj = Math.floor( local.y / cell ), ck = Math.floor( local.z / cell );
+				split( ci, levelData, o );
+				split( cj, levelData, o + 2 );
+				split( ck, levelData, o + 4 );
+				split( level.seed, levelData, o + 6 );
+				levelData.set( [ local.x / cell - ci, local.y / cell - cj, local.z / cell - ck, cell ], o + 8 );
+				levelData.set( [ level.radius, level.mean * fullness, fullness > 1e-3 ? presence[ i ] : 0, level.slots ], o + 12 );
+				for ( let j = 0; j < 4; j ++ ) levels.array[ i * 4 + j ].fromArray( levelData, o + j * 4 );
+
+			}
+
+			// The drifts' lattices, the second on turned axes.
+			const scaleA = CLUMP_SCALES[ 0 ], scaleB = CLUMP_SCALES[ 1 ];
+			const ax = local.x / scaleA, ay = local.y / scaleA, az = local.z / scaleA;
+			const bx = ( CLUMP_TURN[ 0 ] * local.x + CLUMP_TURN[ 1 ] * local.y + CLUMP_TURN[ 2 ] * local.z ) / scaleB;
+			const by = ( CLUMP_TURN[ 3 ] * local.x + CLUMP_TURN[ 4 ] * local.y + CLUMP_TURN[ 5 ] * local.z ) / scaleB;
+			const bz = ( CLUMP_TURN[ 6 ] * local.x + CLUMP_TURN[ 7 ] * local.y + CLUMP_TURN[ 8 ] * local.z ) / scaleB;
+			clumpData.fill( 0 );
+			split( Math.floor( ax ), clumpData, 0 );
+			split( Math.floor( ay ), clumpData, 2 );
+			split( Math.floor( az ), clumpData, 4 );
+			split( source.seed, clumpData, 6 );
+			clumpData.set( [ ax - Math.floor( ax ), ay - Math.floor( ay ), az - Math.floor( az ) ], 8 );
+			split( Math.floor( bx ), clumpData, 12 );
+			split( Math.floor( by ), clumpData, 14 );
+			split( Math.floor( bz ), clumpData, 16 );
+			clumpData.set( [ bx - Math.floor( bx ), by - Math.floor( by ), bz - Math.floor( bz ) ], 20 );
+			for ( let j = 0; j < 6; j ++ ) clumps.array[ j ].fromArray( clumpData, j * 4 );
+
+			setPalette( source );
+			toStar.subVectors( star, eye ).normalize();
+			light.value.copy( toStar );
+			const d = Math.max( 1e-6, star.distanceTo( eye ) );
+			sunlight.value.copy( irradiance ).multiplyScalar( clamp( ( luminosity / ( d * d ) ) ** 0.16, 0.4, 2 ) );
+			near.value = camera.near;
+
+			// The haze, worked out in the turning frame in AU.
+			eyeAU.value.set( fx, plane.y, fz );
+			shape.value.set( source.inner, source.outer, source.height, source.kind === 'trojan' ? 1 : 0 );
+			cloud.value.set( source.giantOrbit ?? 0, 2 * Math.PI * ( source.phase ?? 0 ), 0, 0 );
+			lightFrame.value.copy( toStar ).applyQuaternion( inverse.copy( frame.quaternion ).invert() );
+			hazeScale.value = source.hazeScale;
+			hazeLight.value = source.edge( plane.x, plane.y, plane.z );
+
+			// Hide the field behind a large body.
+			occluder.visible = !! body;
+			if ( body ) {
+
+				body.updateWorldMatrix( true, false );
+				occluder.geometry = body.geometry;
+				const m = occluder.matrix.copy( body.matrixWorld ), e = m.elements;
+				for ( let i = 0; i < 12; i ++ ) if ( i % 4 !== 3 ) e[ i ] *= AU_M;
+				e[ 12 ] = ( e[ 12 ] - eye.x ) * AU_M;
+				e[ 13 ] = ( e[ 13 ] - eye.y ) * AU_M;
+				e[ 14 ] = ( e[ 14 ] - eye.z ) * AU_M;
+
+			}
+
+			active = true;
+			sourceKey = source.key;
+			root.visible = true;
+			camera.far = FAR;
+			renderer.compute( [ reset, cull, clampLists ] );
+			return true;
+
+		},
+
+		/** Place the field for its own pass, with the eye at the origin. */
+		nearPass() {
+
+			root.position.set( 0, 0, 0 );
+			root.quaternion.identity();
+			root.scale.setScalar( 1 );
+
+		},
+
+		/** How many bodies each list drew last frame, for tests. */
+		async counts() {
+
+			const array = new Uint32Array( await renderer.getArrayBufferAsync( args ) );
+			const out = { specks: array[ 1 ], small: 0, mid: 0, full: 0, speed, presence: [ ...presence ].map( p => + p.toFixed( 2 ) ) };
+			for ( let s = 0; s < SHAPES; s ++ ) {
+
+				out.small += array[ ( 1 + s ) * 5 + 1 ];
+				out.mid += array[ ( 1 + SHAPES + s ) * 5 + 1 ];
+				out.full += array[ ( 1 + 2 * SHAPES + s ) * 5 + 1 ];
+
+			}
+
+			return out;
+
+		},
+
+		dispose() {
+
+			for ( const shape of shapes ) shape.dispose();
+			for ( const mesh of rocks ) mesh.geometry.dispose();
+			rockMaterial.dispose();
+			specks.geometry.dispose();
+			speckMaterial.dispose();
+			haze.geometry.dispose();
+			hazeMaterial.dispose();
+			occluder.material.dispose();
+			bodies.value.dispose?.();
+			root.removeFromParent();
+
+		}
+
+	};
+
+}

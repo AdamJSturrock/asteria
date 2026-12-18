@@ -424,6 +424,7 @@
 					volume: query.has( 'volume' ) ? query.get( 'volume' ).split( ',' ).map( Number ) : undefined,
 					smooth: query.get( 'smooth' ) !== '0',
 					insideResolution: query.has( 'insideResolution' ) ? parseNumber( 'insideResolution', 0.2 ) : undefined,
+					insideSteps: query.has( 'insideSteps' ) ? parseNumber( 'insideSteps', 0.8 ) : undefined,
 					detail: query.has( 'detail' ) ? parseNumber( 'detail', 0.15 ) : undefined,
 					bakeInterval: query.has( 'bakeInterval' ) ? parseNumber( 'bakeInterval', 0 ) : undefined,
 					wind: {

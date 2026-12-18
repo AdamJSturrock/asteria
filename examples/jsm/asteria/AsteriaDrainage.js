@@ -26,6 +26,9 @@ export function finish( survey ) {
 
 // Water keeps a fall of a centimetre a cell, even over a filled basin.
 const FALL = 0.01;
+// The eight neighbours of a cell, row by row: offsets in x and y, then the
+// share of a fall that counts as slope, less along a diagonal.
+const NEIGHBOURS8 = Float64Array.of( - 1, - 1, Math.SQRT1_2, 0, - 1, 1, 1, - 1, Math.SQRT1_2, - 1, 0, 1, 1, 0, 1, - 1, 1, Math.SQRT1_2, 0, 1, 1, 1, 1, Math.SQRT1_2 );
 // How far, in metres of height, the order in which a level floor is reached
 // may wander from the order of its filled height.
 const WANDER = 0.15;
@@ -105,38 +108,44 @@ function* flood( grid, heights, filled, receiver, order ) {
 
 	}
 
+	// Neighbours in the same order as before, as offsets in each axis.
+	const steps = NEIGHBOURS8, last = n - 1;
 	let count = 0;
 	while ( size > 0 ) {
 
 		if ( ( count & 8191 ) === 8191 ) yield;
 		const i = pop();
 		order[ count ++ ] = i;
-		const x = i % n, y = ( i - x ) / n;
+		const x = i % n, y = ( i - x ) / n, level = filled[ i ];
+		const inner = x > 0 && y > 0 && x < last && y < last;
+		const choose = ! outlet[ i ] && ! ( wander && level > heights[ i ] );
 		let steepest = 0;
-		for ( let dy = - 1; dy <= 1; dy ++ ) {
+		for ( let s = 0; s < 24; s += 3 ) {
 
-			for ( let dx = - 1; dx <= 1; dx ++ ) {
+			const dx = steps[ s ], dy = steps[ s + 1 ];
+			if ( ! inner ) {
 
-				if ( ! dx && ! dy ) continue;
 				const u = x + dx, v = y + dy;
-				if ( u < 0 || v < 0 || u >= n || v >= n ) continue;
-				const j = v * n + u;
-				if ( ! done[ j ] ) {
+				if ( u < 0 || v < 0 || u > last || v > last ) continue;
 
-					done[ j ] = 1;
-					receiver[ j ] = i;
-					filled[ j ] = Math.max( heights[ j ], filled[ i ] + FALL );
-					push( j, filled[ j ] > heights[ j ] && wander ? filled[ j ] + wander * hash( u + ox, v + oy, seed ) : filled[ j ] );
+			}
 
-				} else if ( ! outlet[ i ] && ! ( wander && filled[ i ] > heights[ i ] ) ) {
+			const j = i + dy * n + dx;
+			if ( done[ j ] === 0 ) {
 
-					const slope = ( filled[ i ] - filled[ j ] ) * ( dx && dy ? Math.SQRT1_2 : 1 );
-					if ( slope > steepest ) {
+				done[ j ] = 1;
+				receiver[ j ] = i;
+				const h = heights[ j ], f = h > level + FALL ? h : level + FALL;
+				filled[ j ] = f;
+				push( j, f > h && wander ? f + wander * hash( x + dx + ox, y + dy + oy, seed ) : f );
 
-						steepest = slope;
-						receiver[ i ] = j;
+			} else if ( choose ) {
 
-					}
+				const slope = ( level - filled[ j ] ) * steps[ s + 2 ];
+				if ( slope > steepest ) {
+
+					steepest = slope;
+					receiver[ i ] = j;
 
 				}
 

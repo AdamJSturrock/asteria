@@ -209,7 +209,7 @@ fn ringMatch(p: vec3f, depth: f32, light: vec3f, sun: f32) -> vec2f {
 	let sheet = bounce/max(cover,0.0008)*ice*6.6;
 	let a = acos(clamp(dot(light,v),-1.0,1.0));
 	// Blue faces and hollows leave a block darker on average than its frost.
-	let block = 3.2*0.6*max((sin(a)+(3.14159265-a)*cos(a))/3.14159265,0.02)*sun;
+	let block = 3.2*0.5*max((sin(a)+(3.14159265-a)*cos(a))/3.14159265,0.02)*sun;
 	return select(vec2f(sheet/block,0.0),vec2f(1.0,(sheet-block)/3.2),sheet >= block);
 }
 ` );
@@ -251,7 +251,7 @@ fn ringDot(at: vec3f, lit: vec4f, tone: vec4f, extra: vec4f, fills: vec2f, light
 	let ground = sunlight*(enter*extra.x*0.375)*(lit.z+lit.w);
 	let shine = body*sunlight*(lit.y*1.25);
 	let fill = sunlight*rim*(extra.x*fills.y*(0.45+0.55*lit.x));
-	return 3.2*tone.rgb*(solar*0.6*side+ground+shine+fill+vec3f(0.0015));
+	return 3.2*tone.rgb*(solar*0.5*side+ground+shine+fill+vec3f(0.0015));
 }
 ` );
 
@@ -283,7 +283,8 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	let lumps = a.x-0.5;
 	let crags = b.x-0.5;
 	let chips = b.y-0.5;
-	let grain = c.x-0.5;
+	// Faded out before its read is skipped, so neighbouring pixels never disagree.
+	let grain = (c.x-0.5)*(1.0-smoothstep(0.09,0.15,span));
 	let fine = b.z-0.5;
 	let pit = smoothstep(0.82,0.94,c.y)*(1.0-smoothstep(0.3,1.0,span*6.0));
 	let speck = 0.8*smoothstep(0.8,0.92,c.z)*smoothstep(0.35,0.6,c.w)*(1.0-smoothstep(0.3,1.0,span*6.0));

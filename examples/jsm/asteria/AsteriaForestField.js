@@ -44,8 +44,11 @@ export const LEVELS = 5;
 export const LEVEL_PX = [ 300, 110, 8, 4 ];
 /** Below this height on screen, trees merge 2^level a side. */
 export const MERGE_PX = 2.6;
-/** On-screen size, in pixels, over which far trees sink into the ground's colour. */
+/** On-screen size, in pixels, over which far trees sink into the ground. */
 export const FADE_PX = [ 0.6, 1.6 ];
+/** On-screen size, in pixels, below which a tree takes on the colour of the
+ *  wooded ground around it, so far woods read as the land seen from orbit. */
+export const BLEND_PX = [ 1.6, 6 ];
 /** Room for each level's tree numbers, per species. */
 const ROOM = [ 1024, 4096, 65536, 262144, 524288 ];
 const WORK_ROOM = 65536;
@@ -177,9 +180,10 @@ export function createForestField( {
 		const across = tree.tall.mul( sqrt( rise.mul( rise ).oneMinus() ).add( rise.mul( side ).mul( 0.6 ) ) );
 		const px = across.mul( u.focal ).div( d );
 		const sink = smoothstep( FADE_PX[ 0 ], FADE_PX[ 1 ], px ).mul( u.fade ).toVar();
+		const own = smoothstep( BLEND_PX[ 0 ], BLEND_PX[ 1 ], px ).mul( sink );
 		const handed = smoothstep( u.near.x, u.near.y, distance( root, u.observer ) );
 		const shown = handed.greaterThan( random( tree.g, SALT.handover ) ).and( sink.greaterThan( 0 ) ).and( d.lessThan( u.far ) );
-		return { d, sink, shown };
+		return { d, sink, own, shown };
 
 	};
 
@@ -421,6 +425,7 @@ export function createForestField( {
 			mesh.name = 'Distant forest ' + kind + '.' + l;
 			mesh.frustumCulled = false;
 			mesh.userData.shadow = !! part.shadow;
+			mesh.userData.level = l;
 			group.add( mesh );
 			meshes.push( mesh );
 
@@ -473,9 +478,10 @@ export function createForestField( {
 			const anchor = root.sub( vec3( 0, 2, 0 ) );
 			const world = anchor.add( root.add( turned ).sub( anchor ).mul( view.sink ) ).toVar();
 			vTint.assign( tree.tint );
-			vGround.assign( tintAt( tree.at ) );
-			vSink.assign( view.sink );
-			vNormal.assign( mix( vec3( 0, 1, 0 ), normalize( normal ), view.sink ) );
+			// Wooded ground seen from afar: the land's colour, in the trees' shade.
+			vGround.assign( tintAt( tree.at ).mul( 0.7 ) );
+			vSink.assign( view.own );
+			vNormal.assign( mix( vec3( 0, 1, 0 ), normalize( normal ), view.own ) );
 			return nearer( world );
 
 		} )();
@@ -502,6 +508,7 @@ export function createForestField( {
 		material.toneMapped = false;
 		const base = uniform( bases[ list ], 'uint' );
 		const vShade = varyingProperty( 'float', 'vForestShade' );
+		const vCorner = varyingProperty( 'vec2', 'vForestCorner' );
 		material.positionNode = Fn( () => {
 
 			const { tree, side, view, root } = drawn( base );
@@ -519,11 +526,14 @@ export function createForestField( {
 			const d = distance( world, u.eye );
 			const strength = u.shade.oneMinus().mul( view.sink ).mul( smoothstep( 600, 760, d ) ).mul( smoothstep( 0.02, 0.1, u.sun.y ) );
 			const clear = exp( u.fog.mul( d ).mul( u.fog.mul( d ) ).negate() );
-			vShade.assign( strength.mul( clear ).oneMinus() );
+			vShade.assign( strength.mul( clear ) );
+			vCorner.assign( vec2( sign( corner.x ), sign( corner.z ) ) );
 			return nearer( world );
 
 		} )();
-		material.colorNode = vec4( vec3( vShade ), 1 );
+		// An ellipse with a soft edge, as a round crown throws.
+		const edge = smoothstep( 0.3, 1, vCorner.length() ).oneMinus();
+		material.colorNode = vec4( vec3( vShade.mul( edge ).oneMinus() ), 1 );
 		material.name = 'Distant forest shadow ' + l;
 		return material;
 
@@ -577,6 +587,16 @@ export function createForestField( {
 		if ( fog !== null ) u.fog.value = fog;
 		renderer.getDrawingBufferSize( size );
 		u.focal.value = size.y / ( 2 * Math.tan( THREE.MathUtils.degToRad( camera.fov / 2 ) ) );
+		// A level no tree in reach can be large enough for costs a draw for
+		// nothing: past the near woods the finest levels never fill.
+		const nearest = near ? near[ 0 ] - eye.distanceTo( observer ) : 0;
+		const largest = nearest > 1 ? u.tallest.value * 1.15 * u.focal.value / nearest : Infinity;
+		for ( const mesh of meshes ) {
+
+			const l = mesh.userData.level;
+			mesh.visible = l === LEVELS - 1 || largest > LEVEL_PX[ l ];
+
+		}
 		// The four sides of the view, and the plane behind the eye.
 		const t = Math.tan( THREE.MathUtils.degToRad( camera.fov / 2 ) );
 		const sides = [ [ 1, 0, - t * camera.aspect ], [ - 1, 0, - t * camera.aspect ], [ 0, 1, - t ], [ 0, - 1, - t ], [ 0, 0, - 1 ] ];
@@ -618,7 +638,7 @@ export function createForestField( {
 
 	// --------------------------------------------------------------- each frame
 
-	const timer = { gpu: null, list: [], run: 0 };
+	const timer = { gpu: null, list: [], run: 0, frame: 0, every: 8 };
 
 	function steps( renderer, by = cull ) {
 
@@ -648,7 +668,8 @@ export function createForestField( {
 
 		const list = steps( renderer );
 		if ( ! timer.gpu && renderer.backend?.isWebGPUBackend && renderer.backend.device?.features.has( 'timestamp-query' ) ) timer.gpu = new THREE.GPUTimer( renderer );
-		if ( ! timer.gpu ) {
+		// Reading the GPU's clock back costs a little; sample one frame in `every`.
+		if ( ! timer.gpu || timer.frame ++ % timer.every !== 0 ) {
 
 			for ( const work of list ) work();
 			return;
@@ -701,6 +722,12 @@ export function createForestField( {
 		set cull( value ) {
 
 			cull = value === 'every' ? 'every' : 'blocks';
+
+		},
+		/** Time the search on one frame in this many. */
+		set timeEvery( n ) {
+
+			timer.every = Math.max( 1, n | 0 );
 
 		},
 		/** Median GPU time of the search, in ms, over the last frames. */

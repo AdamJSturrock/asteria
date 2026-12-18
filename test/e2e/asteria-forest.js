@@ -28,8 +28,8 @@ const WORLDS = {
 		[ '300m', 300, - 0.2, 2.2 ], [ '1km', 1000, - 0.32, 2.2 ], [ '5km', 5000, - 0.45, 2.2 ],
 		[ '30km', 30000, - 0.6, 2.2 ], [ 'horizon', 120, - 0.015, 2.2 ]
 	] },
-	dry: { query: '&here&time=0&planet=2&lat=11.2&lon=-1.6', find: 'dry', views: [ [ '1km', 1000, - 0.32, 2.2 ], [ '5km', 5000, - 0.45, 2.2 ] ] },
-	pad: { query: '&here&time=0&land=2', views: [ [ '1km', 1000, - 0.9, 2.2 ], [ '3km', 3000, - 1.2, 2.2 ] ] }
+	dry: { query: '&here&time=0&planet=2&lat=13.51&lon=2.11', find: 'dry', views: [ [ '1km', 1000, - 0.32, 2.2 ], [ '5km', 5000, - 0.45, 2.2 ] ] },
+	pad: { query: '&here&time=0&land=2', centre: true, views: [ [ '1km', 1000, - 0.9, 2.2 ], [ '3km', 3000, - 1.2, 2.2 ] ] }
 };
 
 const worlds = opt( '--shots', '' ).split( ',' ).filter( Boolean );
@@ -156,7 +156,7 @@ try {
 			for ( let j = - 8; j <= 8; j ++ ) for ( let i = - 8; i <= 8; i ++ ) {
 
 				const x = i * 2500, z = j * 2500, dry = t.drynessAt( x, z );
-				if ( find === 'dry' && dry < 0.35 ) continue;
+				if ( find === 'dry' && dry < 0.3 ) continue;
 				let woods = 0;
 				for ( let k = 0; k < 25; k ++ ) if ( t.biomeAt( x + ( k % 5 - 2 ) * 300, z + ( Math.floor( k / 5 ) - 2 ) * 300 ) === 'Forest' ) woods ++;
 				const score = woods + ( find === 'dry' ? 10 * dry : 0 );
@@ -172,12 +172,14 @@ try {
 		for ( const [ view, height, pitch, turn, dx = 0, dz = 0 ] of world.views ) {
 
 			const [ x, z ] = [ spot.x + dx, spot.z + dz ];
-			const info = await page.evaluate( async ( height, pitch, turn, x, z ) => {
+			const info = await page.evaluate( async ( height, pitch, turn, x, z, centre ) => {
 
 				const g = window.galaxy, s = g.site, queue = g.renderer.backend.device.queue;
+				const ground = ( x, z ) => Math.max( s.terrain.heightAt( x, z ), s.sea( x, z ) );
+				let [ px, pz ] = [ x, z ];
 				const put = () => {
 
-					s.position.set( x, Math.max( s.terrain.heightAt( x, z ), s.sea( x, z ) ) + height, z );
+					s.position.set( px, ground( px, pz ) + height, pz );
 					s.velocity.set( 0, 0, 0 );
 					s.aim( Math.atan2( s.sun.x, - s.sun.z ) + turn, pitch );
 
@@ -185,9 +187,21 @@ try {
 
 				put();
 				await window.go( 30, 0.03 );
+				// Bring the asked-for spot to the middle of the picture.
+				for ( let k = 0; centre && k < 3; k ++ ) {
+
+					const m = g.expedition.frame.camera.matrixWorld.elements;
+					const d = [ - m[ 8 ], - m[ 9 ], - m[ 10 ] ];
+					const t = ( m[ 13 ] - ground( m[ 12 ], m[ 14 ] ) ) / Math.max( 0.05, - d[ 1 ] );
+					px += x - ( m[ 12 ] + d[ 0 ] * t );
+					pz += z - ( m[ 14 ] + d[ 2 ] * t );
+					put();
+					await window.go( 10, 0.03 );
+
+				}
+
 				put();
 				await window.go( 8, 0.001 );
-				s.forest?.clearTimes();
 				const times = [];
 				for ( let i = 0; i < 24; i ++ ) {
 
@@ -200,8 +214,23 @@ try {
 
 				}
 
-				// The GPU reports its times a few frames late.
-				for ( let i = 0; i < 60 && s.forest && ! ( s.forest.searchMs > 0 ); i ++ ) await window.go( 1, 0.001 );
+				// The search's own GPU time, sampled every frame for a while.
+				if ( s.forest ) {
+
+					s.forest.field.timeEvery = 1;
+					s.forest.clearTimes();
+					for ( let i = 0; i < 30; i ++ ) {
+
+						put();
+						await window.go( 1, 0.001 );
+
+					}
+
+					// The GPU reports its times a few frames late.
+					for ( let i = 0; i < 60 && ! ( s.forest.searchMs > 0 ); i ++ ) await window.go( 1, 0.001 );
+					s.forest.field.timeEvery = 8;
+
+				}
 				times.sort( ( a, b ) => a - b );
 				const counts = s.forest ? await s.forest.counts( g.renderer ) : null;
 				const parity = window.__check && s.forest ? await s.forest.check( g.renderer ) : null;
@@ -224,7 +253,7 @@ try {
 					altitude: document.querySelector( '#flight-hud' ).dataset.altitude
 				};
 
-			}, height, pitch, turn, x, z );
+			}, height, pitch, turn, x, z, !! world.centre );
 			const file = path.join( out, `${ name }-${ view }-${ mode === 'tint' ? 'before' : 'after' }.png` );
 			await page.evaluate( () => document.body.classList.add( 'clean' ) );
 			await page.screenshot( { path: file } );

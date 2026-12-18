@@ -409,7 +409,7 @@ function hull( crown, colours, height, detail ) {
 	const rx = ( crown.hi.x - crown.lo.x ) / 2 * scale, rz = ( crown.hi.z - crown.lo.z ) / 2 * scale;
 	const ry = ( y1 - y0 ) / 2 * Math.sqrt( scale ), cy = ( y0 + y1 ) / 2;
 	// Leaves shade one another: darker low in the crown than at its top.
-	const shade = ( up ) => colours.side.map( ( v, c ) => THREE.MathUtils.lerp( v * 0.45, colours.top[ c ] * 0.85, THREE.MathUtils.clamp( up * 0.5 + 0.5, 0, 1 ) ) );
+	const shade = ( up ) => colours.side.map( ( v, c ) => THREE.MathUtils.lerp( v * 0.45, colours.top[ c ] * 0.65, THREE.MathUtils.clamp( up * 0.5 + 0.5, 0, 1 ) ) );
 	if ( detail === 1 ) {
 
 		// Three-sided trunk from the root to the crown.

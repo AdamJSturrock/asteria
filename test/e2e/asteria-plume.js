@@ -350,3 +350,26 @@ test( 'createPlume exposes { mesh, update, dispose } and updates bounds on wind 
 	plume.dispose();
 
 } );
+
+test( 'createPlume builds both march paths, exposes its knobs and needs nothing from a page', () => {
+
+	for ( const resolution of [ 0.4, 1 ] ) {
+
+		const plume = createPlume( { ...PLUME_PRESETS.ash, seed: 'sotra', resolution, volume: [ 32, 40, 32 ] } );
+		assert.equal( plume.look.x > 0 && plume.quality.y > 0 && plume.light.x > 0, true );
+		assert.equal( typeof plume.setResolution, 'function' );
+		plume.setResolution( 0.5 );
+
+		// A plume placed far from the world's origin and turned still takes the sun in its own frame.
+		plume.mesh.position.set( 6e6, - 2e5, 3e6 );
+		plume.mesh.rotation.set( 0.4, 1.1, - 0.2 );
+		plume.mesh.updateMatrixWorld( true );
+		plume.update( 1 / 60, { sunDirection: { x: 0, y: 1, z: 0 }, time: 3, wind: [ 5, 0, 2 ] } );
+		plume.dispose();
+
+	}
+
+	assert.equal( typeof globalThis.window, 'undefined', 'Tests must run without a browser' );
+
+} );
+

@@ -22,7 +22,7 @@ import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, S
 const TAU = Math.PI * 2;
 // Coarsest first: an octahedron, then an icosahedron split up to four times.
 // A block takes the next level once it is this many pixels across.
-const SWITCH = [ 3.5, 10, 28, 90, 280 ], LEVELS = 6;
+const SWITCH = [ 6, 12, 30, 90, 280 ], LEVELS = 6;
 const LIMIT = [ 360000, 140000, 40000, 10000, 2400, 640 ];
 const BASE = LIMIT.map( ( _, l ) => LIMIT.slice( 0, l ).reduce( ( a, b ) => a + b, 0 ) );
 const TOTAL = LIMIT.reduce( ( a, b ) => a + b, 0 ), MAX_TILES = 8192;
@@ -228,7 +228,7 @@ fn ringLook(p: vec3f, key: u32, stuff: vec4f, eye: vec3f, light: vec3f, metres: 
 }
 `, [ ringRandom, ringMatch, ringSun ] );
 
-// A triangle facing the eye. corner: its corner on a triangle round the unit circle.
+// A flat shape facing the eye. corner: a corner of it, on or round the unit circle.
 const ringFace = wgslFn( `
 fn ringFace(centre: vec3f, corner: vec2f, radius: f32) -> vec3f {
 	let toward = normalize(centre);
@@ -277,23 +277,26 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	var c = vec4f(0.5);
 	if (detail > 0.5) {
 		a = textureSampleLevel(grains,grainsSampler,object*0.625,0.0);
-		if (foot < 0.054) { b = textureSampleLevel(grains,grainsSampler,object*1.625+vec3f(0.59),0.0); }
-		if (span < 0.17) { c = textureSampleLevel(grains,grainsSampler,metre*0.75+vec3f(0.91),0.0); }
+		if (foot < 0.02) { b = textureSampleLevel(grains,grainsSampler,object*1.625+vec3f(0.59),0.0); }
+		if (span < 0.05) { c = textureSampleLevel(grains,grainsSampler,metre*0.75+vec3f(0.91),0.0); }
 	}
+	// Each kind of relief fades while its features are still several pixels
+	// across, and is gone before its read is skipped, so pixels never disagree.
 	let lumps = a.x-0.5;
-	let crags = b.x-0.5;
-	let chips = b.y-0.5;
-	// Faded out before its read is skipped, so neighbouring pixels never disagree.
-	let grain = (c.x-0.5)*(1.0-smoothstep(0.09,0.15,span));
-	let fine = b.z-0.5;
-	let pit = smoothstep(0.82,0.94,c.y)*(1.0-smoothstep(0.3,1.0,span*6.0));
-	let speck = 0.8*smoothstep(0.8,0.92,c.z)*smoothstep(0.35,0.6,c.w)*(1.0-smoothstep(0.3,1.0,span*6.0));
+	let fold = 1.0-smoothstep(0.025,0.05,foot);
+	let crack = 1.0-smoothstep(0.0096,0.019,foot);
+	let crags = (b.x-0.5)*crack;
+	let chips = (b.y-0.5)*crack;
+	let grain = (c.x-0.5)*(1.0-smoothstep(0.02,0.05,span));
+	let fine = (b.z-0.5)*crack;
+	let sharp = 1.0-smoothstep(0.012,0.03,span);
+	let pit = smoothstep(0.82,0.94,c.y)*sharp;
+	let speck = 0.8*smoothstep(0.8,0.92,c.z)*smoothstep(0.35,0.6,c.w)*sharp;
 	// Where the frost has broken away the ice beneath is blue, with a ragged edge.
 	// A block only a few pixels across shows the sheet's colour, as it will once it is part of it.
 	let blue = smoothstep(extra.y-0.05,extra.y+0.05,surface.x+0.35*(grain+0.5*lumps))*(1.0-speck)*smoothstep(0.3,0.08,foot);
 	// Each kind of relief only while it is wider than a pixel. Broken faces are smoother.
-	let h = (size*(0.05*lumps*(1.0-smoothstep(0.2,0.7,foot*5.0))+0.025*crags*(1.0-smoothstep(0.2,0.7,foot*13.0))+0.01*chips*(1.0-smoothstep(0.2,0.7,foot*13.0)))
-		+(0.02*grain-0.01*pit)*(1.0-smoothstep(0.2,0.7,span*6.0))+0.008*fine*(1.0-smoothstep(0.2,0.7,foot*13.0)))*(1.0-0.7*blue);
+	let h = (size*(0.05*lumps*fold+0.025*crags+0.01*chips)+0.02*grain-0.01*pit+0.008*fine)*(1.0-0.7*blue);
 	let dx = dpdx(at);
 	let dy = dpdy(at);
 	let dhx = dpdx(h);
@@ -529,11 +532,11 @@ function createEngine( renderer ) {
 		const slot = varying( at );
 		if ( l === 0 ) {
 
-			// Under a few pixels a block is one triangle turned to the eye, as large as its shadow.
-			geometry.setAttribute( 'position', new THREE.BufferAttribute( new Float32Array( [ 0, 2, 0, - Math.sqrt( 3 ), - 1, 0, Math.sqrt( 3 ), - 1, 0 ] ), 3 ) );
-			geometry.setIndex( [ 0, 1, 2 ] );
+			// Under a few pixels a block is a hexagon turned to the eye, as large as its shadow.
+			geometry.setAttribute( 'position', new THREE.BufferAttribute( new Float32Array( Array.from( { length: 6 }, ( _, i ) => [ Math.cos( i * Math.PI / 3 ), Math.sin( i * Math.PI / 3 ), 0 ] ).flat() ), 3 ) );
+			geometry.setIndex( [ 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5 ] );
 			material.side = THREE.DoubleSide;
-			material.positionNode = ringFace( { centre, corner: positionGeometry.xy, radius: scale.mul( 0.39 ) } );
+			material.positionNode = ringFace( { centre, corner: positionGeometry.xy, radius: scale.mul( 0.55 ) } );
 			const { lit, tone, extra, fills } = shading( slot );
 			material.colorNode = ringDot( { at: varying( centre ), lit, tone, extra, fills, light, sunlight, body, planet } ).mul( gain );
 
@@ -552,7 +555,7 @@ function createEngine( renderer ) {
 			material.colorNode = ringIce( {
 				grains, grainsSampler: sampler( grains ), normal: varying( ringTurn( { q, v: shape.xyz } ) ), at: varying( placed ), object: varying( object ), surface: varying( more.xy ),
 				lit, tone, extra, fills, light, sunlight, body, planet,
-				// Blocks under ten pixels across need no grain, relief or glints.
+				// Blocks under thirty pixels across need no grain, relief or glints.
 				detail: float( l >= 2 ? 1 : 0 )
 			} ).mul( gain );
 
@@ -792,6 +795,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 
 				sheet ??= nearSheet();
 				sheet.drop.value.set( 0, - cy, 0 );
+				sheet.mesh.position.set( 0, - cy, 0 );
 				sheet.here.value.set( cx / metres, cy / metres, cz / metres );
 				sheet.sun.value.copy( ringLight );
 				sheet.anchor.value.set( ( cx % 4096 + 4096 ) % 4096, ( cz % 4096 + 4096 ) % 4096 );

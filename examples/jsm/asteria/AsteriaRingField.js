@@ -501,7 +501,9 @@ const ringHaze = wgslFn( `
 fn ringHaze(dir: vec3f, height: f32, tau: f32) -> f32 {
 	let up = select(-dir.y,dir.y,height >= 0.0);
 	let h = abs(height);
-	let s = max(abs(up),0.002);
+	// The path through the layer grows towards the horizon, but smoothly over
+	// about ten pixels, not to a sharp bright core one pixel high.
+	let s = sqrt(up*up+0.000144);
 	// Away from the plane the eye sees the dust beyond it, towards the plane the
 	// dust between it and the ring. The two blend across the horizon, so its
 	// brightest strip never ends in a line there.

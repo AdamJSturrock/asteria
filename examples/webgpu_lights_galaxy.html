@@ -8787,7 +8787,7 @@
 				} else if ( smallTarget() ) {
 
 					// Swing round to see a comet's tail side on, or a lit asteroid.
-					const side = smallTarget().side();
+					const side = smallTarget().side( camera.up );
 					const axis = new THREE.Vector3().crossVectors( view, side );
 					if ( axis.lengthSq() < 1e-8 ) axis.crossVectors( view, north );
 					view.applyAxisAngle( axis.normalize(), view.angleTo( side ) * u );

@@ -193,18 +193,21 @@ export function rockMaterial( albedo, light, sunlight, instanced = false, fill =
 	const mottle = mx_noise_float( positionLocal.mul( 2.3 ) ).mul( 0.5 ).add( mx_noise_float( positionLocal.mul( 9 ) ).mul( 0.16 ) ).add( mx_noise_float( positionLocal.mul( 40 ) ).mul( 0.08 ) ).add( 1 );
 	const shade = instanced ? hash( instanceIndex ).mul( 0.4 ).add( 0.8 ) : float( 1 );
 	// A uniform, not vec3(): vec3 of a Color reads as black in this build.
-	let tone = uniform( albedo ), around = fill ?? vec3( 0.03, 0.04, 0.055 ), glow = float( 0 );
+	let tone = uniform( albedo ), around = fill ?? vec3( 0.03, 0.04, 0.055 ), glow = float( 0 ), sun = float( 2.4 );
 	if ( lift ) {
 
 		tone = mix( tone, uniform( lifted ?? albedo.clone().multiplyScalar( 1.3 ).addScalar( 0.06 ) ), lift );
 		around = mix( around, sunlight.mul( vec3( 0.55, 0.65, 0.85 ) ).mul( 0.22 ).add( vec3( 0.01, 0.012, 0.016 ) ), lift );
-		// Backlit, dust on the rim glows, as on the crowded field's rocks.
+		// Backlit, dust on the rim glows on the star's side, as on the crowded
+		// field's rocks.
 		const view = positionView.normalize();
-		glow = normalView.dot( view.negate() ).max( 0 ).oneMinus().pow( 3 ).mul( view.dot( toStar ).max( 0 ).pow( 2 ) ).mul( lift ).mul( 0.9 );
+		glow = normalView.dot( view.negate() ).max( 0 ).oneMinus().pow( 3 ).mul( view.dot( toStar ).max( 0 ).pow( 2 ) ).mul( smoothstep( - 0.3, 0.6, normalView.dot( toStar ) ) ).mul( lift ).mul( 0.9 );
+		// Sunlit faces brighter, as on the field's rocks.
+		sun = mix( sun, float( 3.6 ), lift );
 
 	}
 
-	material.colorNode = tone.mul( mottle ).mul( shade ).mul( sunlight.mul( lit.mul( 2.4 ).add( glow ) ).add( around ) );
+	material.colorNode = tone.mul( mottle ).mul( shade ).mul( sunlight.mul( lit.mul( sun ).add( glow ) ).add( around ) );
 	return material;
 
 }
@@ -244,7 +247,7 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt, sty
 
 	}
 
-	const lifted = family => paler( family ).multiplyScalar( Math.max( 1, 0.24 / Math.max( mean, 1e-3 ) ) );
+	const lifted = family => paler( family ).multiplyScalar( Math.max( 1, 0.3 / Math.max( mean, 1e-3 ) ) );
 	const { hero } = data;
 	const group = new THREE.Group();
 	group.name = belt.name + ' up close';
@@ -359,13 +362,19 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt, sty
 			return nearest;
 
 		},
-		// The large body lit from the side, so its craters cast shadows.
-		side() {
+		// The large body lit from the side, so its craters cast shadows. up:
+		// the camera's up, in the plane's frame, if known.
+		side( up ) {
 
-			// In Stylised belts, arrive just under the top of the field's thin
-			// layer, so the view runs along it to a sharp horizon.
-			const rise = styled.value > 0.5 ? 0.96 * SLAB_HALF * 0.95 / ( hero.radius * 7000 ) : 0.3;
-			return toStar.clone().multiplyScalar( 0.45 ).addScaledVector( along, 0.85 ).addScaledVector( north, rise ).normalize();
+			const flat = toStar.clone().multiplyScalar( 0.45 ).addScaledVector( along, 0.85 );
+			if ( styled.value <= 0.5 ) return flat.addScaledVector( north, 0.3 ).normalize();
+			// In Stylised belts, arrive level with the field's thin layer, just
+			// under its top, so the view runs along it to a sharp horizon. Facing
+			// along the camera's up as it lies in the plane keeps that horizon
+			// level, from the sunward side.
+			const lying = up ? up.clone().addScaledVector( north, - up.dot( north ) ) : flat;
+			if ( lying.lengthSq() > 1e-4 ) flat.copy( lying ).multiplyScalar( lying.dot( toStar ) < 0 ? - 1 : 1 );
+			return flat.normalize().addScaledVector( north, 0.995 * SLAB_HALF / ( hero.radius * 7000 ) ).normalize();
 
 		},
 		dispose() {
@@ -594,7 +603,8 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 					return toGalaxy( own.group.position, at );
 
 				},
-				view: hero.radius / AU_KM * 7, near: hero.radius / AU_KM * 1.25, side: () => toGalaxy( own.side() )
+				view: hero.radius / AU_KM * 7, near: hero.radius / AU_KM * 1.25,
+				side: up => toGalaxy( own.side( up && up.clone().applyQuaternion( group.quaternion.clone().invert() ) ) )
 			};
 
 		},

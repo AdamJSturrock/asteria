@@ -1018,15 +1018,17 @@ export const BELT_MODES = [ 'stylised', 'realistic' ];
 // bodies of a few km. Within a level, sizes follow a steep power law: the
 // number larger than r falls as r^-3, as in a collisional cascade.
 const DENSE_STEP = 4, DENSE_SLOPE = 3, DENSE_SMALLEST = 0.012;
-// Each level is laid out in cells 96 of its smallest bodies across, out to 11
-// cells from the camera's cell. A body at the edge of its level's reach is
-// a pixel or so across, so every level fills the view to the same depth in
-// pixels and a field looks alike at any scale. Beyond that, the haze stands
-// in for the rest.
-export const DENSE_CELL = 96, DENSE_SPAN = 11;
-// How much of the sky each level covers at average density. The metre to
-// house sizes crowd the view most, with few hills and kilometre bodies.
-const DENSE_COVER = [ 0.032, 0.039, 0.046, 0.048, 0.046, 0.039, 0.029, 0.019, 0.013 ];
+// Each level is laid out in cells 48 of its smallest bodies across, out to 10
+// cells from the camera's cell. A body at the edge of its level's reach is a
+// few pixels across, so every level fills the view to the same depth in
+// pixels and a field looks alike at any scale. The levels are crowded and
+// short-sighted: near and middling rocks pack the view, and beyond their
+// reach the haze stands in for the rest.
+export const DENSE_CELL = 48, DENSE_SPAN = 10;
+// How much of the sky each level covers at average density. Boulders from
+// house to hill size crowd the view most, so large rocks fill the near
+// field, with fewer pebbles and kilometre bodies.
+const DENSE_COVER = [ 0.026, 0.031, 0.041, 0.048, 0.06, 0.066, 0.049, 0.027, 0.013 ];
 // Drifts hold up to this many times the average.
 export const CLUMP_PEAK = 2.7;
 // A real belt is far thicker than the eye can see across. Stylised gathers
@@ -1034,9 +1036,9 @@ export const CLUMP_PEAK = 2.7;
 // half-thickness in metres, with soft faces, and this much more crowded
 // inside. Seen along the layer it closes into a sheet that ends at a sharp
 // horizon; seen across it, it is mostly black space between rocks.
-export const SLAB_HALF = 4000, SLAB_EDGE = 0.06, SLAB_CROWD = 3;
+export const SLAB_HALF = 4000, SLAB_EDGE = 0.025, SLAB_CROWD = 12;
 // The haze of unresolved rock: e-foldings straight through the layer.
-export const SLAB_DEPTH = 0.03;
+export const SLAB_DEPTH = 0.08;
 /** How full the layer is at height y (m) above the belt's plane, 0 to 1. */
 export const slabProfile = y => 1 - smooth( Math.abs( y ), SLAB_HALF * ( 1 - SLAB_EDGE ), SLAB_HALF );
 // Mean of r² for the power law above, in units of a level's smallest radius.
@@ -1070,7 +1072,7 @@ export function denseLevels( seed = 0 ) {
 		const mean = cover * DENSE_CELL * DENSE_CELL / ( Math.PI * DENSE_SPAN * MEAN_AREA );
 		return {
 			index, radius, top: radius * DENSE_STEP, cell, mean, cover,
-			slots: Math.ceil( mean * CLUMP_PEAK * SLAB_CROWD ), reach: DENSE_SPAN * cell,
+			slots: Math.ceil( mean * crowding( CLUMP_PEAK ) * SLAB_CROWD ), reach: DENSE_SPAN * cell,
 			seed: cellSeed( index, 0x51, 0x2b, seed ) // each level its own field
 		};
 
@@ -1105,6 +1107,11 @@ const turnAxes = ( x, y, z ) => [
 // brings the average back to 1.
 export const CLUMP_GAIN = 2.7;
 export const clumpShape = n => Math.min( CLUMP_PEAK, CLUMP_GAIN * smooth( n, 0.3, 0.74 ) ** 1.5 );
+// The crowded layer keeps this share of its average even in an open lane,
+// so drifts stand out without leaving the view bare.
+export const LANE_FILL = 0.5;
+/** How crowded the layer is, from the drifts' density, averaging 1. */
+export const crowding = clump => LANE_FILL + ( 1 - LANE_FILL ) * clump;
 
 /** How crowded the field is at x, y, z (m, in the field's frame), relative to its average. */
 export function clumpDensity( seed, x, y, z ) {
@@ -1135,7 +1142,7 @@ export function denseCell( source, level, i, j, k, { thin = 1 } = {} ) {
 		const r = n => streamAt( seed, s * 16 + n );
 		const x = ( i + r( 0 ) ) * cell, y = ( j + r( 1 ) ) * cell, z = ( k + r( 2 ) ) * cell;
 		// Each slot holds a body with the chance that keeps the density.
-		const density = ( shared ?? clumpDensity( source.seed, x, y, z ) ) * source.fullness * slabProfile( y ) * SLAB_CROWD;
+		const density = crowding( shared ?? clumpDensity( source.seed, x, y, z ) ) * source.fullness * slabProfile( y ) * SLAB_CROWD;
 		if ( r( 3 ) * slots >= mean * density || r( 4 ) >= thin ) continue;
 		const u = r( 6 );
 		let kind = 0;

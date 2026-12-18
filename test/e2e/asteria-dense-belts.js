@@ -1,7 +1,7 @@
 // CPU checks for Stylised belts: sizes, density, drifts and haze. Run with node test/e2e/asteria-dense-belts.js.
 import assert from 'node:assert/strict';
 import {
-	BELT_MODES, CLUMP_PEAK, SLAB_CROWD, SLAB_DEPTH, SLAB_HALF, beltSource, clumpDensity, debrisCells, denseBeltSource, denseCell, denseLevels, denseSize,
+	BELT_MODES, CLUMP_PEAK, SLAB_CROWD, crowding, SLAB_DEPTH, SLAB_HALF, beltSource, clumpDensity, debrisCells, denseBeltSource, denseCell, denseLevels, denseSize,
 	orbitPosition, slabPath, smallBodiesFor, streamAt
 } from '../../examples/jsm/asteria/AsteriaSmallBodies.js';
 
@@ -52,7 +52,7 @@ for ( const level of levels ) {
 // without hiding the large bodies behind.
 const cover = levels.reduce( ( sum, level ) => sum + level.cover, 0 );
 assert( cover > 0.3 && cover < 0.8, 'Total cover ' + cover );
-assert( levels.every( level => level.slots >= level.mean * CLUMP_PEAK * SLAB_CROWD - 1e-9 ), 'Too few slots for the densest drifts' );
+assert( levels.every( level => level.slots >= level.mean * crowding( CLUMP_PEAK ) * SLAB_CROWD - 1e-9 ), 'Too few slots for the densest drifts' );
 
 // Drifts and open lanes kilometres across, averaging out to the mean.
 let sum = 0, lanes = 0, drifts = 0, highest = 0, near = 0, far = 0;
@@ -88,7 +88,7 @@ for ( let i = 0; i < 60; i ++ ) for ( let j = 0; j < 60; j ++ ) {
 	const ii = ci + i * 7, jj = j % 20 - 10, kk = ck + i;
 	const list = denseCell( field, level, ii, jj, kk );
 	// Cells this small share one density, taken at their middle.
-	expected += level.mean * SLAB_CROWD * clumpDensity( field.seed, ( ii + 0.5 ) * level.cell, ( jj + 0.5 ) * level.cell, ( kk + 0.5 ) * level.cell );
+	expected += level.mean * SLAB_CROWD * crowding( clumpDensity( field.seed, ( ii + 0.5 ) * level.cell, ( jj + 0.5 ) * level.cell, ( kk + 0.5 ) * level.cell ) );
 	cells ++;
 	count += list.length;
 	crowded = Math.max( crowded, list.length );
@@ -144,7 +144,7 @@ assert( Math.hypot( f1.x - f2.x, f1.z - f2.z ) < 1e-9 * a, 'The field slides pas
 // under its top, the view across the layer is clear black space, and the
 // view along it closes into a sheet that ends at a sharp horizon.
 const fog = field.slabFog;
-const eye = { x: a, y: 0.85 * SLAB_HALF, z: 0 };
+const eye = { x: a, y: 0.95 * SLAB_HALF, z: 0 };
 const depth = degrees => {
 
 	const r = degrees * Math.PI / 180;
@@ -152,7 +152,7 @@ const depth = degrees => {
 
 };
 assert( Math.abs( fog * 2 * SLAB_HALF - SLAB_DEPTH ) < 1e-12 );
-assert( depth( 20 ) < 0.01 && depth( - 20 ) < 0.1, 'The view across the layer should be clear: ' + depth( 20 ) + ', ' + depth( - 20 ) );
+assert( depth( 20 ) < 0.01 && depth( - 20 ) < 0.3, 'The view across the layer should be clear: ' + depth( 20 ) + ', ' + depth( - 20 ) );
 assert( depth( - 1 ) > 0.8 && depth( - 0.3 ) > 2, 'The view along the layer should close into a sheet' );
 assert( depth( 2 ) < 0.08, 'The horizon should be sharp, with black space just above it' );
 // Rays leave the ring: straight out past its edge there is nothing.

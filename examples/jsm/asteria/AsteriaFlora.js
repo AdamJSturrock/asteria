@@ -241,7 +241,9 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		mesh.count = 0;
 		mesh.visible = false;
 		mesh.frustumCulled = false;
-		mesh.receiveShadow = true;
+		// From the air these are the only trees in sight. Plants that load after
+		// the flight has turned shadows on would otherwise never cast them.
+		mesh.castShadow = mesh.receiveShadow = true;
 		mesh.instanceMatrix.setUsage( THREE.DynamicDrawUsage );
 		mesh.instanceColor = new THREE.InstancedBufferAttribute( new Float32Array( CANOPY_CAPACITY * 3 ), 3 );
 		mesh.instanceColor.setUsage( THREE.DynamicDrawUsage );

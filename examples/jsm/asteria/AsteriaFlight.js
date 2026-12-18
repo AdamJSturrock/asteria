@@ -15,6 +15,7 @@ import { createShip } from './AsteriaShip.js';
 import { createPilot } from './AsteriaPilot.js';
 import { createDrive } from './AsteriaDrive.js';
 import { createOutpost } from './AsteriaOutpost.js';
+import { CSMShadowNode } from '../csm/CSMShadowNode.js';
 import { createMicro } from './AsteriaMicro.js';
 import { LOWEST, colourAt, formatLength, materials } from './AsteriaScale.js';
 
@@ -135,15 +136,22 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	key.position.copy( sun ).multiplyScalar( 100 );
 	scene.add( fill, key );
 	key.castShadow = true;
-	// Reach past the last full tree, where the flat canopy cards take over.
-	const shade = 250;
+	// Two shadow ranges follow the view. The near one, to 200 m, is as sharp as
+	// the single map it replaces. The chase camera rides 210 m behind the ship,
+	// so from 300 m up the ship's shadow lands about 500 m away: the far range
+	// holds full shadow to 525 m and fades out by 700 m.
+	const sharp = 200, reach = 700, margin = 400;
 	key.shadow.mapSize.setScalar( innerWidth > 750 ? 4096 : 2048 );
-	key.shadow.camera.left = key.shadow.camera.bottom = - shade;
-	key.shadow.camera.right = key.shadow.camera.top = shade;
-	key.shadow.camera.far = 1000;
+	// Catch trees up to 400 m towards the sun from what is in view.
+	key.shadow.camera.far = margin + 2.5 * reach;
 	key.shadow.normalBias = 0.2;
-	key.shadow.bias = - 0.0002;
-	key.shadow.camera.updateProjectionMatrix();
+	// The same 0.2 m of depth bias as before. The far range doubles it.
+	key.shadow.bias = - 0.2 / ( key.shadow.camera.far - key.shadow.camera.near );
+	const cascades = new CSMShadowNode( key, { cascades: 2, maxFar: reach, lightMargin: margin, mode: 'custom',
+		customSplitsCallback: ( count, near, far, breaks ) => breaks.push( sharp / far, 1 ) } );
+	cascades.fade = true;
+	key.shadow.shadowNode = cascades;
+	const lens = new THREE.Vector2();
 	scene.add( key.target );
 	scene.fog = new THREE.FogExp2( 0xb5d6ee, 0.000075 );
 	// The orbital pass already draws each disc. Follow its exact viewing
@@ -356,6 +364,21 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		// Rings reach far past the horizon, out to 2.56 radii from the centre.
 		if ( planet.rings ) camera.far = Math.max( camera.far, altitude + 3.3 * radius );
 		camera.updateProjectionMatrix();
+		// Size the shadow ranges again only when the lens changes. Resizing them
+		// as the near plane moves would change their texels and make edges crawl.
+		// They start at the eye, wherever the near plane is: kilometres out in
+		// orbit, where the first frame is drawn.
+		if ( cascades.camera && ( lens.x !== camera.fov || lens.y !== camera.aspect ) ) {
+
+			const near = camera.near;
+			lens.set( camera.fov, camera.aspect );
+			camera.near = 0.1;
+			cascades.updateFrustums();
+			camera.near = near;
+			camera.updateProjectionMatrix();
+
+		}
+
 		if ( ! detached ) {
 
 			if ( ship.group.parent !== scene ) scene.add( ship.group );
@@ -387,13 +410,17 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		if ( unbuilt.length > 0 ) build( altitude );
 		sky.update( x, z, altitude, time );
-		key.shadow.autoUpdate = altitude < 430 && elevation > - 0.015;
+		// Above the far range there is nothing near enough to shade. Measure from
+		// the ground, not the sea, or shadows on high land never move.
+		const below = ground( x, z );
+		key.shadow.autoUpdate = y - below < reach && elevation > - 0.015;
+		for ( const { shadow } of cascades.lights ) shadow.autoUpdate = key.shadow.autoUpdate;
 		// The open sky still lights the land at sunset and fades after it.
 		skylight = lerp( daylight, smoothstep( elevation, - 0.21, 0.17 ), haze );
 		fill.color.copy( nightTint ).lerp( dayTint, skylight );
 		fill.intensity = lerp( 0.15, openSky, skylight );
 		redden( key.color, elevation );
-		key.target.position.set( x, ground( x, z ), z );
+		key.target.position.set( x, below, z );
 		key.position.copy( key.target.position ).addScaledVector( sun, 480 );
 		key.intensity = smoothstep( elevation, - 0.015, 0.045 ) * sunlight * ( scene.fog.density > 0.00019 ? 0.2 : 1 );
 		const cover = 1 - smoothstep( altitude, 17000, 88000 );
@@ -434,6 +461,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	function dispose() {
 
 		for ( const layer of [ terrain, water, reef, shoals, flora, scatter, outpost, sky ] ) layer?.dispose();
+		cascades.dispose();
 		key.shadow.dispose();
 		shadowMap.dispose();
 		shadow.material.dispose();

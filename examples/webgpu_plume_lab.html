@@ -420,7 +420,9 @@
 					strength: parseNumber( 'strength', preset.strength ),
 					gravity: parseNumber( 'gravity', preset.gravity ),
 					temperature: parseNumber( 'temperature', preset.temperature ),
-					resolution: parseNumber( 'resolution', 0.5 ),
+					resolution: query.has( 'resolution' ) ? parseNumber( 'resolution', 0.5 ) : undefined,
+					volume: query.has( 'volume' ) ? query.get( 'volume' ).split( ',' ).map( Number ) : undefined,
+					smooth: query.get( 'smooth' ) !== '0',
 					wind: {
 						x: Math.sin( windRad ) * state.wind,
 						z: Math.cos( windRad ) * state.wind

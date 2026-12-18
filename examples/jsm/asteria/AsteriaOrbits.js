@@ -3,6 +3,13 @@ export const AU_KM = 149597870.7;
 export const SOLAR_RADIUS_KM = 695700;
 export const EARTH_RADIUS_KM = 6371;
 
+export const REALISTIC_DAYS_PER_SECOND = 1 / 60;
+export const SYSTEM_ORBIT_SECONDS = 45;
+export const SYSTEM_MIN_DAYS_PER_SECOND = REALISTIC_DAYS_PER_SECOND;
+export const SYSTEM_MAX_DAYS_PER_SECOND = 120;
+export const SYSTEM_MIN_ORBIT_SECONDS = 6;
+export const MOON_MIN_ORBIT_SECONDS = 3;
+
 const turn = 2 * Math.PI;
 
 // Selected satellites. Mean radius (km), sidereal period (days), semimajor axis (km).
@@ -95,5 +102,37 @@ export function positionAt( out, orbit, days, phase = 0, tilt = 0, distance = or
 	const angle = phase - orbit.rate * days;
 	const x = distance * Math.cos( angle );
 	return out.set( x * Math.cos( tilt ), x * Math.sin( tilt ), distance * Math.sin( angle ) );
+
+}
+
+// Time-lapse rate in orbital days per real second for viewing a system from
+// orbit. Scales from the innermost planet so it completes one orbit in about
+// 45 seconds, clamped so ultra-short planets or close binaries do not strobe
+// and systems with only giant outer planets still visibly move.
+export function systemTimeRate( periods, binaryPeriod = 0 ) {
+
+	let inner = Infinity;
+	for ( const period of periods ) {
+
+		if ( period > 0 && period < inner ) inner = period;
+
+	}
+
+	if ( ! Number.isFinite( inner ) ) return REALISTIC_DAYS_PER_SECOND;
+	const target = inner / SYSTEM_ORBIT_SECONDS;
+	const clamped = Math.min( SYSTEM_MAX_DAYS_PER_SECOND, Math.max( SYSTEM_MIN_DAYS_PER_SECOND, target ) );
+	const fastest = binaryPeriod > 0 ? Math.min( inner, binaryPeriod ) : inner;
+	return Math.min( clamped, fastest / SYSTEM_MIN_ORBIT_SECONDS );
+
+}
+
+// Advance a moon's drawn orbital days, capping its angular speed so short-period
+// moons never alias into flicker during a system time-lapse.
+export function advanceMoonDays( moonDays, deltaDays, period, dt, minOrbitSeconds = MOON_MIN_ORBIT_SECONDS ) {
+
+	if ( deltaDays === 0 ) return moonDays;
+	if ( ! ( dt > 0 ) || ! ( period > 0 ) ) return moonDays + deltaDays;
+	const maxStep = period / minOrbitSeconds * dt;
+	return moonDays + Math.sign( deltaDays ) * Math.min( Math.abs( deltaDays ), maxStep );
 
 }

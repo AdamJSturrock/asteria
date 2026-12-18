@@ -444,7 +444,78 @@ fn giantRingShade(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, l
 	let at = (radial-${ RING_INNER })/${ RING_OUTER - RING_INNER };
 	let block = textureSampleLevel(rings,ringsSampler,vec2f(at,0.5),log2(max(1.0,blur*${ ( RING_SAMPLES / ( RING_OUTER - RING_INNER ) ).toFixed( 1 ) }))).r;
 	let inside = smoothstep(0.0,0.004,plane)*step(0.0,at)*step(at,1.0);
-	return 1.0-0.94*inside*(1.0-pow(max(0.0,1.0-block),min(1.0/sine,14.0)));
+	return 1.0-0.94*inside*(1.0-pow(max(1e-6,1.0-block),min(1.0/sine,14.0)));
+}
+` );
+
+/**
+ * Share of sunlight that reaches a point on the globe past its rings.
+ * CPU counterpart of giantRingShade, for shading the ground in flight.
+ */
+export function ringShadeAt( table, point, light ) {
+
+	const len = Math.hypot( point.x, point.y, point.z );
+	if ( len < 1e-6 ) return 1;
+	const nx = point.x / len, ny = point.y / len, nz = point.z / len;
+	const sine = Math.max( Math.abs( light.y ), 0.012 );
+	const plane = - ny / ( light.y >= 0 ? sine : - sine );
+	if ( plane <= 0 ) return 1;
+	const radial = Math.hypot( nx + plane * light.x, nz + plane * light.z );
+	const span = RING_OUTER - RING_INNER;
+	const at = ( radial - RING_INNER ) / span;
+	if ( at < 0 || at > 1 ) return 1;
+	// Average across the sun's apparent disc on the ring plane.
+	const half = 0.004 * plane / span;
+	let block = 0;
+	for ( let k = - 2; k <= 2; k ++ ) {
+
+		const u = THREE.MathUtils.clamp( at + k * 0.5 * half, 0, 1 );
+		const x = u * RING_SAMPLES - 0.5;
+		const i = Math.floor( x ), f = x - i;
+		const a = Math.min( RING_SAMPLES - 1, Math.max( 0, i ) ) * 4;
+		const b = Math.min( RING_SAMPLES - 1, Math.max( 0, i + 1 ) ) * 4;
+		block += ( table[ a ] + ( table[ b ] - table[ a ] ) * f ) * 0.2;
+
+	}
+
+	const inside = THREE.MathUtils.smoothstep( plane, 0, 0.004 );
+	return 1 - 0.94 * inside * ( 1 - Math.pow( Math.max( 1e-6, 1 - block ), Math.min( 1 / sine, 14 ) ) );
+
+}
+
+// Atmospheric extinction and foreground sky veil for a ring seen from within
+// a planet's atmosphere. Returns rgb transmittance and a background occlusion
+// weight: 1 in space or at night, 0 behind a bright daytime sky so the
+// planet's shadow vanishes cleanly into the sky rather than darkening it.
+export const ringThroughAir = wgslFn( `
+fn ringThroughAir(point: vec3f, eye: vec3f, light: vec3f, air: vec4f) -> vec4f {
+	let scatter = max(0.0,air.z);
+	let clear = clamp(air.w,0.0,1.0);
+	let h = max(0.0,air.x);
+	if (scatter <= 0.0 || h >= 165000.0) {
+		return vec4f(vec3f(clear),clear);
+	}
+	let p = vec3f(point.x,0.0,point.y);
+	let toward = eye-p;
+	let d = -toward/max(length(toward),1e-6);
+	let up = eye/max(length(eye),1e-6);
+	let mu = dot(d,up);
+	let radius = max(air.y,1.0);
+	let eyeR = h+radius;
+	let tangent = eyeR*sqrt(max(0.0,1.0-mu*mu))-radius;
+	let nearest = select(h,max(0.0,tangent),mu < 0.0);
+	let optical = exp(-nearest/8150.0)*scatter;
+	// Airmass climbs steeply toward the horizon so the ring dissolves into haze.
+	let airmass = 1.0/(max(0.0,mu)+0.028);
+	let fade = 1.0-smoothstep(60000.0,165000.0,h);
+	let transmit = exp(-vec3f(0.16,0.20,0.25)*optical*airmass);
+	let through = mix(vec3f(1.0),transmit,fade)*clear;
+	let path = min(7.0,1.0/(max(0.0,mu)+0.143));
+	let visible = 1.0-exp(-optical*path*3.7);
+	let twilight = smoothstep(-0.21,0.015,dot(up,light));
+	let skyPresence = smoothstep(0.0,0.35,visible)*twilight*fade;
+	let occlusion = (1.0-skyPresence)*clear;
+	return vec4f(through,occlusion);
 }
 ` );
 
@@ -463,7 +534,7 @@ fn giantRing(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, eye: v
 	let near = 1.0-smoothstep(0.00004,0.0004,wide);
 	let depth = -log(max(0.002,1.0-here.r))*(1.0+near*1.1*(groove-0.4));
 	let toward = eye-p;
-	let v = normalize(toward);
+	let v = toward/max(length(toward),1e-6);
 	let leave = max(abs(v.y),0.015);
 	// Near the equinox real rings go dark. Keep some light on them.
 	let enter = 0.18+0.82*abs(light.y);
@@ -475,9 +546,10 @@ fn giantRing(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, eye: v
 		bounce = enter/spread*(exp(-depth/(enter+spread))-exp(-depth/enter));
 	}
 	let turned = -dot(light,v);
-	let ice = 0.62+0.75*pow(max(0.0,-turned),2.0)+0.5*pow(max(0.0,-turned),60.0);
+	let back = max(1e-6,-turned);
+	let ice = 0.62+0.75*pow(back,2.0)+0.5*pow(back,60.0);
 	let g = 0.76;
-	let dust = (1.0-g*g)/pow(1.0+g*g-2.0*g*turned,1.5);
+	let dust = (1.0-g*g)/pow(max(1e-4,1.0+g*g-2.0*g*turned),1.5);
 	let along = max(0.0,-dot(p,light));
 	let miss = length(p+along*light);
 	let blur = 0.006+0.004*along;
@@ -487,7 +559,7 @@ fn giantRing(rings: texture_2d<f32>, ringsSampler: sampler, point: vec3f, eye: v
 	let rim = mix(vec3f(1.0,0.45,0.2),vec3f(1.0),smoothstep(0.0,1.0,day));
 	var light1 = color*bounce*(ice*(1.0-here.a)+1.1*dust*here.a)*6.6;
 	// Light off the planet keeps the dark side of the rings from going black.
-	let shine = 0.05*max(0.0,0.4+dot(normalize(p),light))/(radial*radial);
+	let shine = 0.05*max(0.0,0.4+dot(p/max(radial,1e-6),light))/max(radial*radial,1e-6);
 	light1 = light1*sunlight*day*rim+color*body*sunlight*shine*cover;
 	// Hide what the globe covers. The depth of a far ring is not exact.
 	let abreast = -dot(p,v);
@@ -755,11 +827,11 @@ export function createRings( { planet, light, eye, sunlight, fade = null } ) {
 }
 
 // Low flight brings the far plane in to the horizon. Hold whatever arches
-// over it just inside that plane, so it is not cut off.
+// over it just inside that plane, behind distant mountains, so it is not cut off.
 const reachable = () => Fn( () => {
 
 	const p = modelViewProjection;
-	return vec4( p.xy, p.z.min( p.w.mul( 0.999999 ) ), p.w );
+	return vec4( p.xy, p.z.min( p.w.mul( 0.9999999 ) ), p.w );
 
 } )();
 

@@ -264,7 +264,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// Every caller reads the worn height: mesh, hull, plants and walker.
 	const basin = wet ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, 700 ), margin: landingMargin } ) : null;
 	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity };
-	let revision = 0, refresh = 0;
+	let revision = 0, refresh = 0, woods = false;
 
 	function elevation( x, z, limit = 0 ) {
 
@@ -400,6 +400,32 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
+	// The share of the near woods' trees that can stand at a ring sample, for
+	// the distant forest: 1 in woodland, a few in open country, none on sand,
+	// bare rock, snow, water or the landing pad. It follows biomeAt and the
+	// rules in AsteriaFlora. Call it straight after elevation( x, z ).
+	function woodland( x, z, h, step ) {
+
+		if ( ! wet || h < 3.6 || river.edge < 2.5 || landingMargin( x, z ) < 15 ) return 0;
+		if ( geography ) locate( x, z );
+		const { snow, trees, guided } = climateLines( x, z );
+		if ( h > snow + 140 * guided || h > trees + 95 * guided ) return 0;
+		const dry = dryness( x, z ), open = 0.23 * ( 1 - 0.8 * dry );
+		if ( river.edge < 46 || river.valley < 30 + 130 * dry ) return 1;
+		// Patches of wood finer than the ring are averaged over its cell.
+		const line = 0.23 + 0.6 * dry, n = step > 12 ? 2 : 1;
+		let woods = 0;
+		for ( let i = 0; i < n * n; i ++ ) {
+
+			const dx = n > 1 ? ( i % 2 - 0.5 ) * step / 2 : 0, dz = n > 1 ? ( ( i >> 1 ) - 0.5 ) * step / 2 : 0;
+			if ( climate( x + dx, z + dz ) > line ) woods ++;
+
+		}
+
+		return open + ( 1 - open ) * woods / ( n * n );
+
+	}
+
 	// The ground is drawn by two copies of one material. The solid one lets
 	// the depth buffer reject hidden pixels early. The other dissolves into
 	// the globe, and only ever covers the rings that are still fading.
@@ -485,8 +511,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	scene.add( group );
 
 	// Unmorphed samples: world Y, height above the sea, normal, regional
-	// colour with its share of patches, then the four kinds of cover.
-	const SAMPLE = 13;
+	// colour with its share of patches, the four kinds of cover, then the
+	// share of trees that can stand there (woodland).
+	const SAMPLE = 14;
 	// A ring that moves by a few cells keeps the rest of its samples. These
 	// spare arrays receive the shifted copy, then trade places with the ring's.
 	const spare = { samples: new Float32Array( count * SAMPLE ), projected: new Float32Array( count * 2 ), known: new Uint8Array( count ) };
@@ -507,7 +534,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		mesh.receiveShadow = true;
 		group.add( mesh );
 		return { mesh, samples: new Float32Array( count * SAMPLE ), projected: new Float32Array( count * 2 ), weights: new Float32Array( count ),
-			revision: - 1, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
+			revision: - 1, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN, stamp: 0 };
 
 	}
 
@@ -602,6 +629,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 						}
 
+						raw[ n + 13 ] = woods ? woodland( wx, wz, h, step ) : 0;
+
 					}
 
 					if ( wet && - raw[ n + 1 ] > lift ) lift = - raw[ n + 1 ];
@@ -618,6 +647,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			level.x = x;
 			level.z = z;
 			level.step = step;
+			level.stamp ++;
 
 		}
 
@@ -665,6 +695,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			raw[ n + 3 ] = 2 * step * inv;
 			raw[ n + 4 ] = dz * inv;
 			paint( position.getX( k ), position.getZ( k ), raw[ n + 1 ], 1 - raw[ n + 3 ], step, k * 4, raw, n + 5 );
+			// Nothing takes root on a slope that sheds its own soil (biomeAt).
+			if ( woods && natural && traits[ k * 4 ] > 0.12 && raw[ n + 3 ] < 0.833 ) raw[ n + 13 ] = 0;
 
 		}
 
@@ -825,7 +857,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// Rings that lie wholly inside the fade are opaque. Both pipelines exist
 	// before either is needed: while the ground fades in from orbit, one
 	// empty triangle keeps the solid material warm.
-	let fade = 0, warm = null, frames = 0;
+	let fade = 0, warm = null, frames = 0, lastClearance = 0;
 	function dress() {
 
 		for ( const level of levels ) {
@@ -870,7 +902,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		// the entire pyramid.
 		// Flight reports zero altitude below water. Count from the surface
 		// above a trench to avoid a second LOD transition on submersion.
-		const clearance = Math.max( 0, altitude - Math.max( 0, elevation( x, z ) ) );
+		const clearance = lastClearance = Math.max( 0, altitude - Math.max( 0, elevation( x, z ) ) );
 		let first = Math.floor( Math.log2( Math.max( 1, clearance / 32 ) ) );
 		const far = Math.min( reach, Math.max( 110000, 6 * altitude ) );
 		if ( altitude > 30000 ) {
@@ -935,6 +967,23 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	return { setFade, update, survey, heightAt, riverAt, biomeAt, drynessAt, levelNear, landingMargin, water, dispose, ready: ground.ready, get revision() {
 
 		return revision;
+
+	}, get rings() {
+
+		// Read only, for the distant forest: the rings drawn this frame, finest
+		// first, and the clearance that set how far each one blends outwards.
+		return { levels, cells, sample: SAMPLE, clearance: lastClearance };
+
+	}, get woods() {
+
+		return woods;
+
+	}, set woods( value ) {
+
+		// The distant forest asks for the woodland share. Rings built without
+		// it are built again on the next update.
+		if ( value && ! woods ) for ( const level of levels ) if ( level ) level.step = 0;
+		woods = !! value;
 
 	}, get rivers() {
 

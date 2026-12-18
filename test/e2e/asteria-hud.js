@@ -1202,4 +1202,87 @@ describe( 'HUD layout clearance across all required viewports', () => {
 
 	} );
 
+	it( 'creates the docked #flight-scan button with radar sweep, visibility rules and K hint', () => {
+
+		const env = createMockHudEnv();
+		let pendingTimer = null;
+		let reducedMotion = false;
+		env.view.matchMedia = query => ( { matches: query.includes( 'prefers-reduced-motion' ) && reducedMotion } );
+		env.view.setTimeout = ( fn, ms ) => {
+
+			pendingTimer = { fn, ms };
+			return 1;
+
+		};
+
+		env.view.clearTimeout = () => { pendingTimer = null; };
+
+		const hud = createFlightHud( { root: env.root, pilot: { held: () => new Set(), device: () => 'keyboard' } } );
+		hud.show( true );
+
+		const scanBtn = env.find( '#flight-scan' );
+		const scanDock = env.find( '.fhud-scan-dock' );
+		assert( scanBtn, '#flight-scan button should exist' );
+		assert( scanDock, '.fhud-scan-dock container should exist' );
+		assert.equal( scanBtn.id, 'flight-scan' );
+		assert.equal( scanBtn.type, 'button' );
+		assert.equal( scanBtn.getAttribute( 'aria-haspopup' ), 'dialog' );
+		assert.equal( scanBtn.getAttribute( 'aria-label' ), 'Scan planet' );
+		assert.equal( scanBtn.title, 'Scan planet (K)' );
+		assert.equal( scanBtn.getAttribute( 'aria-keyshortcuts' ), 'K' );
+		assert.match( scanBtn.innerHTML, /<svg / );
+
+		const sampler = { wet: false, surface: 'rock', baseRgb: [ 120, 110, 100 ], revision: 1, heightAt: () => 0 };
+		const base = {
+			mode: 'flight', space: false, hasGround: true, worldKey: 'earth', worldName: 'Earth',
+			altitude: 200, depth: 0, speed: 50, topSpeed: 320, time: 1,
+			x: 0, z: 0, northYaw: 0, bearing: 0, planetRadius: 6371000,
+			sunUp: 0.8, sunEast: 0.5, sunNorth: 0.2, sampler
+		};
+
+		// Visible in flight, ascent and space; hidden in micro and when no dial is showing.
+		hud.update( base );
+		assert.equal( scanDock.hidden, false, 'scan dock shows when minimap shows in flight' );
+		hud.update( { ...base, mode: 'ascent', time: 2 } );
+		assert.equal( scanDock.hidden, false, 'scan dock stays visible in ascent mode' );
+		hud.update( { ...base, mode: 'space', space: true, hasGround: false, sampler: null, time: 3 } );
+		assert.equal( scanDock.hidden, false, 'scan dock shows on the compact space chart' );
+		hud.update( { ...base, mode: 'micro', hasGround: false, sampler: null, time: 4 } );
+		assert.equal( scanDock.hidden, true, 'scan dock hides in micro mode' );
+		hud.update( { ...base, mode: 'flight', hasGround: false, sampler: null, time: 5 } );
+		assert.equal( scanDock.hidden, true, 'scan dock hides when minimap and chart are both hidden' );
+		env.root.classList.add( 'chart-open' );
+		hud.update( { ...base, mode: 'flight', hasGround: false, sampler: null, time: 6 } );
+		assert.equal( scanDock.hidden, false, 'scan dock shows when nav chart is swapped in' );
+		env.root.classList.remove( 'chart-open' );
+
+		// Sweep runs ~700 ms then invokes callback and cleans up.
+		hud.update( { ...base, time: 7 } );
+		let opened = 0;
+		scanBtn._sweep( () => opened ++ );
+		assert.equal( scanDock.classList.contains( 'scanning' ), true );
+		assert.equal( pendingTimer?.ms, 700 );
+		assert.equal( opened, 0 );
+		pendingTimer.fn();
+		assert.equal( scanDock.classList.contains( 'scanning' ), false );
+		assert.equal( opened, 1 );
+
+		// Reduced motion skips the sweep and opens immediately.
+		reducedMotion = true;
+		pendingTimer = null;
+		scanBtn._sweep( () => opened ++ );
+		assert.equal( scanDock.classList.contains( 'scanning' ), false );
+		assert.equal( pendingTimer, null );
+		assert.equal( opened, 2 );
+
+		// Key hint includes K Scan planet when canScan is set.
+		const ascentHints = keyHintsForMode( 'ascent', { canScan: true } );
+		const scanHint = ascentHints.find( h => h.label === 'Scan planet' );
+		assert( scanHint, 'ascent hints should include Scan planet' );
+		assert.deepEqual( scanHint.keys, [ { label: 'K', codes: [ 'KeyK' ] } ] );
+
+		hud.dispose();
+
+	} );
+
 } );

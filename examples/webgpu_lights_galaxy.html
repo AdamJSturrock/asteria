@@ -330,6 +330,7 @@
 			@media(min-width:781px) { #flight-deck { position:static } #flight-bar { position:absolute; bottom:26px; left:0; right:0 } }
 			@media(max-height:480px) { #pilot-hint { display:none } #flight-deck #instruments { top:auto; bottom:calc(100% + 8px) } #flight-radius { display:none } }
 			#flight-hud[data-mode=ascent] :is(#flight-chart,#flight-elements), #flight-elements[hidden] { display:none }
+			#flight-hud[data-mode=space] #flight-chart { display:none }
 			#flight-route[hidden], #flight-hud[data-mode=ascent] #flight-route { display:none }
 			#flight-hud[data-mode=micro] :is(#flight-chart,#flight-vision,#flight-route,#flight-projection) { display:none !important }
 			#flight-hud[data-mode=micro] #flight-status { color:#9ef5ea }
@@ -881,6 +882,9 @@
 				<label for="gs-motion" title="Zoom out from a star system to see the paths its planets trace as it moves through the galaxy">Motion through galaxy
 					<select id="gs-motion"><option value="styled">Stylised</option><option value="real">Realistic</option><option value="off">Off</option></select>
 				</label>
+				<label for="gs-system-time" title="Animate planet orbits, the galactic trail and the slow turn of the galaxy while viewing a star system">Time in systems
+					<select id="gs-system-time"><option value="styled">Stylised</option><option value="real">Realistic</option></select>
+				</label>
 				<label for="gs-belts" title="Fly into an asteroid belt to see it crowded with rock, or nearly empty as real belts are">Asteroid belts
 					<select id="gs-belts"><option value="stylised">Stylised</option><option value="realistic">Realistic</option></select>
 				</label>
@@ -958,7 +962,7 @@
 		</script>
 		<script type="module">
 			import * as THREE from 'three/webgpu';
-			import { scaleSystem, positionAt, solarMoons, orbitalSpeedKmS, AU_KM } from 'three/addons/asteria/AsteriaOrbits.js';
+			import { scaleSystem, positionAt, solarMoons, orbitalSpeedKmS, systemTimeRate, advanceMoonDays, AU_KM } from 'three/addons/asteria/AsteriaOrbits.js';
 			import { createPhotometry } from 'three/addons/asteria/AsteriaPhotometry.js';
 			import { createHologram } from 'three/addons/asteria/AsteriaHologram.js';
 			import { createPlanetScanner } from 'three/addons/asteria/AsteriaScanner.js';
@@ -976,7 +980,7 @@
 			import { createBeltField } from 'three/addons/asteria/AsteriaBeltField.js';
 			import { createSmallBodies } from 'three/addons/asteria/AsteriaBelts.js';
 			import { beltSource, createDebris } from 'three/addons/asteria/AsteriaDebris.js';
-			import { MOTION_MODES, discTurn, driftRandom, driftScale, flatSpeed, galacticAxes as galacticFrame, galacticVelocity, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
+			import { MOTION_MODES, SYSTEM_TIME_MODES, discTurn, driftRandom, driftScale, flatSpeed, galacticAxes as galacticFrame, galacticVelocity, galaxyClockWeight, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
 			import { createTrails } from 'three/addons/asteria/AsteriaTrails.js';
 			import { createFlightAudio, clampVolume, rampGain } from 'three/addons/asteria/AsteriaSound.js';
 			import { createHelp } from 'three/addons/asteria/AsteriaHelp.js';
@@ -4422,6 +4426,12 @@
 				if ( progress === 1 ) {
 
 					journey = null;
+					if ( currentStats.mass && epochLight.value > 0 && controls.target.length() < 0.035 && canFollowCentre() ) {
+
+						controls.minDistance = nucleusMinDistance();
+
+					}
+
 					interfaceState();
 
 				}
@@ -5211,17 +5221,34 @@
 
 			}
 
+			// Exact inverse of horizonPixels: distance at which shader radius
+			// `halfHeight` (in R_s) reaches the top and bottom of the viewport.
+			function horizonDistance( horizon, focalLength, halfHeight ) {
+
+				const angle = Math.atan( criticalImpact / ( halfHeight * focalLength ) );
+				const inverse = ( 1 - 2 * Math.cos( ( Math.PI + 2 * angle ) / 3 ) ) / 3;
+				return horizon / inverse;
+
+			}
+
+			// Allow scrolling in to the innermost stable circular orbit (3 R_s),
+			// safely outside the 1.5 R_s photon sphere where Synge's formula diverges.
+			function nucleusMinDistance( id = currentGalaxy, mass = currentStats.mass ) {
+
+				return 3 * horizonRadius( id, mass );
+
+			}
+
 			function updateLens( enabled ) {
 
 				camera.updateMatrixWorld();
 				centreView.setScalar( 0 ).applyMatrix4( camera.matrixWorldInverse );
 				const depth = - centreView.z;
 				const centred = controls.target.length() < 0.035;
-				// Keep both members in frame even at maximum projected separation.
 				const binary = enabled && binaryFor( currentGalaxy, currentStats.mass );
 				const rs = horizonRadius( currentGalaxy, currentStats.mass );
 				controls.minDistance = enabled && centred && canFollowCentre() ?
-					( binary ? coreDistance() : 11 * rs ) : 0.001;
+					nucleusMinDistance( currentGalaxy, currentStats.mass ) : 0.001;
 				lensView.value.w = 0;
 				// This is a post-process. Project XY independently of the sky's near
 				// clip plane, which can be well outside the observer at this scale.
@@ -5634,22 +5661,7 @@
 
 			function lockOn() {
 
-				setLock( true );
-
-				const centre = targetPoint();
-				const offset = camera.position.clone().sub( centre );
-				const distance = offset.length();
-				approach = {
-					direction: offset.normalize(), distance, initial: camera.getWorldDirection( new THREE.Vector3() ),
-					end: Math.min( distance, deep ? 0.13 : 0.55 )
-				};
-				flightDuration = THREE.MathUtils.clamp( Math.log( distance / approach.end ) * 0.65, 1.2, 6 );
-				zoomTime = 0;
-				zooming = true;
-				flying = false;
-				journey = null;
-				frozen = false;
-				interfaceState();
+				enterSystem();
 
 			}
 
@@ -5934,6 +5946,7 @@
 
 				if ( mode !== 'auto' ) return;
 				if ( ! point || distant ) return clearTarget();
+				const same = pick?.id === point.id && ( pick.child || 0 ) === point.child && ( pick.leaf || 0 ) === point.leaf;
 				pick = { ...point, time: instant };
 				const sector = colours[ point.id * 4 + 2 ];
 				const location = galaxyProfile( currentGalaxy );
@@ -5944,12 +5957,14 @@
 				const sol = ! regionId && ! currentGalaxy && ! point.id && ! point.child && ! point.leaf;
 				const name = sol ? 'Sol' : starName( currentGalaxy, point.id, point.child, point.leaf );
 				const grouped = procedural && ( deep ? ! point.leaf : ! point.child ) && ! sol;
-				trackTarget( { kind: wide && onArm ? 'Spiral arm' : grouped ? 'Star · group anchor' : 'Star',
-					title: wide && onArm ? part : name,
-					description: wide && onArm ? location.name + ' · ' + name : ( sol ? 'Orion Spur · ' : part + ' · ' ) +
+				const enter = expedition.cruising || same;
+				const showArm = wide && onArm && ! enter;
+				trackTarget( { kind: showArm ? 'Spiral arm' : grouped ? 'Star · group anchor' : 'Star',
+					title: showArm ? part : name,
+					description: showArm ? location.name + ' · ' + name : ( sol ? 'Orion Spur · ' : part + ' · ' ) +
 					stellarStats( currentGalaxy, point.id, point.child, point.leaf, colours[ point.id * 4 + 3 ] ),
 					action: 'Fly closer' } );
-				if ( expedition.cruising ) return enterSystem();
+				if ( enter ) return enterSystem();
 				followLabel();
 				setLock( true );
 				if ( journey || flying ) {
@@ -7063,7 +7078,21 @@
 			el( 'pilot-planet' ).onclick = () => launchShip( false, true );
 			const systemPanel = el( 'system-panel' );
 			const orbitMap = createOrbitMap( el( 'orbit-map' ), moveToPlanet );
-			createAssay( [ el( 'planet-elements' ), el( 'flight-elements' ) ], () => smallTarget()?.body ?? planetary?.bodies[ planetary.selected ]?.planet );
+			const assayTarget = () => smallTarget()?.body ?? planetary?.bodies[ planetary.selected ]?.planet ?? planetObserver()?.body?.planet;
+			const assay = createAssay( [ el( 'planet-elements' ), el( 'flight-elements' ) ], assayTarget );
+			const scanButton = el( 'flight-scan' );
+			if ( scanButton ) {
+
+				scanButton.hidden = true;
+				scanButton.addEventListener( 'click', () => {
+
+					if ( ! assayTarget()?.makeup ) return;
+					if ( scanButton._sweep ) scanButton._sweep( () => assay.open() );
+					else assay.open();
+
+				} );
+
+			}
 			const systemDistance = () => ( planetary?.outerRadius ?? intro?.outerRadius ?? 30.08 ) * unitsPerAU() * 3.25 / Math.min( 1, camera.aspect );
 
 			const chartButton = el( 'flight-chart' );
@@ -7288,6 +7317,8 @@
 
 			function updateChart() {
 
+				const hideScan = ! assayTarget()?.makeup;
+				if ( scanButton && scanButton.hidden !== hideScan ) scanButton.hidden = hideScan;
 				if ( document.body.classList.contains( 'clean' ) ) {
 
 					hologram.update( null );
@@ -7836,6 +7867,17 @@
 				if ( star.name === 'Sol' ) prepareEarth();
 
 				const planets = planetsFor( star );
+				if ( query.get( 'rings' ) === '1' ) {
+
+					for ( const planet of planets ) if ( ! planet.rings ) {
+
+						planet.rings = true;
+						planet.ringOpacity = 0.85;
+
+					}
+
+				}
+
 				const family = orbitalFamily( star, planets );
 				const model = scaleSystem( star, planets, family );
 				const { binary, outerRadius, radius } = model;
@@ -8030,7 +8072,8 @@
 				const system = {
 					group, star, center, sunMesh, corona, binary, suns, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback, small, irradiance, luminosity,
 					au, radius, outerRadius, selected: - 1, moon: - 1, focus: new THREE.Vector3(), origin: new THREE.Vector3(), anchored: false, weight: 0,
-					motion, trails, drift: null, driftVelocity: new THREE.Vector3()
+					motion, trails, drift: null, driftVelocity: new THREE.Vector3(),
+					timeRate: systemTimeRate( planets.map( planet => planet.period ), binary?.period || 0 )
 				};
 				system.photometry = createPhotometry( system );
 				configureTrails( system );
@@ -8071,8 +8114,8 @@
 
 			}
 
-			// Lay out the paths for the chosen motion. The galaxy clock stands
-			// still while a system is in view, so the direction of travel is set here.
+			// Lay out the paths for the chosen motion. The heading stays updated in
+			// updateBodies as the galaxy turns slowly around the system.
 			function configureTrails( system ) {
 
 				const orbits = system.bodies.map( body => ( { d: body.d, period: turn / body.rate } ) ).sort( ( a, b ) => a.d - b.d );
@@ -8104,6 +8147,27 @@
 			setGalacticMotion( query.get( 'motion' ) ?? motionChoice.value, false );
 			el( 'gs-motion' ).onchange = event => setGalacticMotion( event.target.value );
 			el( 'gs-reset' ).addEventListener( 'click', () => setGalacticMotion( 'styled' ) );
+
+			// How fast orbital time and the background galaxy advance while viewing
+			// a star system. Realistic keeps one day per minute and holds the sky still.
+			const systemTimeChoice = preference( 'asteria.systemTime.v1', 'styled' );
+			let systemTimeMode = '';
+			let systemTimeBlend = 0;
+
+			function setSystemTime( value, save = true ) {
+
+				systemTimeMode = SYSTEM_TIME_MODES.includes( value ) ? value : 'styled';
+				el( 'gs-system-time' ).value = systemTimeMode;
+				if ( systemTimeMode === 'styled' ) query.delete( 'systemtime' );
+				else query.set( 'systemtime', systemTimeMode );
+				el( 'gs-link' ).hidden = true;
+				if ( save ) systemTimeChoice.save( systemTimeMode );
+
+			}
+
+			setSystemTime( query.get( 'systemtime' ) ?? systemTimeChoice.value, false );
+			el( 'gs-system-time' ).onchange = event => setSystemTime( event.target.value );
+			el( 'gs-reset' ).addEventListener( 'click', () => setSystemTime( 'styled' ) );
 
 			// Real belts are nearly empty. Stylised fills one you fly into with
 			// rock, and makes it read more clearly from outside.
@@ -8171,6 +8235,9 @@
 				planetary.nightFallback.dispose();
 				planetary = null;
 				systemFlight = null;
+				systemTimeBlend = 0;
+				backdrop.invalidate();
+				backdropKey = null;
 				el( 'system-strip' ).replaceChildren( el( 'system-overview' ) );
 				setSystemPanel( false );
 
@@ -8383,15 +8450,17 @@
 
 			}
 
-			function updateBodies() {
+			function updateBodies( dt = 0 ) {
 
 				const { bodies, center, radius, sunMesh, corona, binary, lightOrigin, motion } = planetary;
 				const tilt = motion.quaternion;
 				if ( ! planetary.anchored ) center.value.copy( targetPoint() );
 				const au = planetary.au = unitsPerAU();
-				// During exploration a minute advances one orbital day. During
-				// piloted flight the orbital clock runs at real time.
+				// Stylised orbit view scales orbital days from the innermost period;
+				// Realistic runs one day per minute and piloted cruise runs at real time.
 				const days = planetary.days;
+				const deltaDays = planetary.lastDays === undefined ? 0 : days - planetary.lastDays;
+				planetary.lastDays = days;
 				sunMesh.scale.setScalar( radius );
 				corona.scale.setScalar( radius * 19 );
 				if ( binary ) {
@@ -8424,11 +8493,16 @@
 					localLight.value.copy( lightOrigin ).sub( mesh.position ).normalize().applyQuaternion( planetInverse );
 					for ( const moon of moons ) {
 
-						positionAt( moon.mesh.position, moon, days, moon.phase, moon.tilt, moon.d * size ).applyQuaternion( tilt ).add( mesh.position );
+						// Cap a moon's drawn speed only during the time-lapse. Outside it, and
+						// after a jump such as the Timeline, moons rejoin the real clock.
+						const jump = Math.abs( deltaDays ) > 4 * dt * planetary.timeRate + 1;
+						if ( moon.days === undefined || systemTimeBlend <= 0 || jump ) moon.days = days;
+						else moon.days = advanceMoonDays( moon.days, deltaDays, moon.period, dt );
+						positionAt( moon.mesh.position, moon, moon.days, moon.phase, moon.tilt, moon.d * size ).applyQuaternion( tilt ).add( mesh.position );
 						moon.worldSize = moon.size * body.worldSize;
 						moon.mesh.scale.setScalar( moon.size * size );
 						// Orient the same hemisphere toward the parent throughout the orbit.
-						spinAngles.set( 0, half - moon.phase + days * moon.rate, moon.tilt, 'ZYX' );
+						spinAngles.set( 0, half - moon.phase + moon.days * moon.rate, moon.tilt, 'ZYX' );
 						moon.mesh.quaternion.setFromEuler( spinAngles ).premultiply( tilt );
 						planetInverse.copy( moon.mesh.quaternion ).invert();
 						moon.light.value.copy( lightOrigin ).sub( moon.mesh.position ).normalize().applyQuaternion( planetInverse );
@@ -8439,6 +8513,13 @@
 
 				// The belts are drawn in the system's own plane.
 				planetary.small.update( days, planeLight.copy( lightOrigin ).applyQuaternion( motion.inverse ) );
+				if ( planetary.drift.span > 0 ) {
+
+					const heading = galactic( galacticAxes( targetPoint() ), motion.velocity );
+					planetary.driftVelocity.copy( heading ).setLength( planetary.drift.speed );
+
+				}
+
 				planetary.trails.update( days, motion.orientation, planetary.driftVelocity );
 
 			}
@@ -8574,21 +8655,29 @@
 
 			// Use the photograph of the galaxy anywhere inside a planetary system.
 			// Returns false while it is still being taken.
-			let warming = 24;
+			let warming = 24, backdropKey = null, backdropAngle = 0;
 			function photographSky( view ) {
 
 				if ( ! planetary || planetary.weight < 1 || mode !== 'auto' || comparing || overlay ) return false;
 				const { id, child = 0, leaf = 0 } = planetary.source;
-				const settings = [ regionId, currentGalaxy, id, child, leaf, infrared.value, dustOn, dustDetail.checked, epochLight.value, quality > 0.6 ];
+				const settings = [ regionId, currentGalaxy, id, child, leaf, handedness.value, infrared.value, dustOn, dustDetail.checked, epochLight.value, quality > 0.6 ].join();
+				const radius = orbitRadius( id );
+				if ( settings !== backdropKey ) {
+
+					backdropKey = settings;
+					backdropAngle = orbitAngle( seconds, radius );
+
+				}
+
 				const level = backgroundLight.value, pixels = focal.value, detail = detailScale.value;
 				backgroundLight.value = 1;
-				const ready = backdrop.update( view, settings.join() );
+				const ready = backdrop.update( view, settings );
 				backgroundLight.value = level;
 				focal.value = pixels;
 				detailScale.value = detail;
 				// The smallest stars cover more of the sky in a coarser picture.
 				backdrop.brightness.value = level * Math.min( 1, backdrop.focal / pixels ) ** 0.55;
-				backdrop.aim( view );
+				backdrop.aim( view, orbitAngle( seconds, radius ) - backdropAngle );
 				if ( ! ready || warming === 0 || expedition.stage.open ) return ready;
 				// Shaders compile in the background. Draw the new frames a few
 				// times underneath the live one, so the first that counts is whole.
@@ -8691,7 +8780,7 @@
 				}
 
 				planetary.days = orbitalDays;
-				updateBodies();
+				updateBodies( dt );
 				if ( systemFlight ) return;
 				const body = selectedBody();
 				if ( ! body ) {
@@ -8912,6 +9001,16 @@
 				if ( pick?.id === undefined || document.querySelector( 'dialog[open]' ) ) return;
 				if ( planetary && planetary.source !== pick ) disposeSystem();
 				if ( planetary?.anchored ) rebaseSystem( false );
+				if ( el( 'survey-kind' ).textContent === 'Spiral arm' ) {
+
+					const { id, child = 0, leaf = 0 } = pick;
+					const sol = ! regionId && ! currentGalaxy && ! id && ! child && ! leaf;
+					const arm = el( 'survey-title' ).textContent;
+					trackTarget( { kind: sol ? 'You are here' : 'Star', title: sol ? 'Sol' : starName( currentGalaxy, id, child, leaf ),
+						description: ( sol ? 'Orion Spur' : arm ) + ' · ' + stellarStats( currentGalaxy, id, child, leaf, colours[ id * 4 + 3 ] ), action: 'Fly closer' } );
+
+				}
+
 				setScale( false );
 				setCinema( false );
 				journey = approach = nucleusFlight = null;
@@ -8924,6 +9023,7 @@
 
 					planetary.component = null;
 					planetary.selected = planetary.moon = - 1;
+					if ( ! systemPanel.hidden ) describePlanet();
 
 				}
 
@@ -9177,12 +9277,31 @@
 			}
 
 			let nucleusFlight = null;
+
+			// Frame the shadow (b_crit = 2.598 R_s), photon ring and inner accretion
+			// disc (3.3 R_s peak/glow radius in nucleusDisc/nucleusTrace) to ~60%
+			// of screen height (or width on portrait). For binaries, keep both
+			// orbiting members inside the viewport.
+			function coreHalfHeight( binary, mass, aspect ) {
+
+				const innerRadius = 3.3;
+				const single = innerRadius / 0.6 / Math.min( 1, aspect );
+				if ( ! binary ) return single;
+				const primary = binary.primary / mass;
+				const secondary = 1 - primary;
+				const reach = primary * binary.separation + innerRadius * secondary;
+				const byWidth = reach / ( 0.78 * aspect );
+				const byHeight = ( 0.5 * primary * binary.separation + innerRadius * secondary ) / 0.75;
+				return Math.max( single, byWidth, byHeight );
+
+			}
+
 			function coreDistance( id = currentGalaxy, mass = currentStats.mass ) {
 
 				const binary = binaryFor( id, mass );
-				const halfWidth = binary ? binary.separation * binary.primary / mass + 5 : 7.5;
 				const focalLength = camera.projectionMatrix.elements[ 5 ];
-				return horizonRadius( id, mass ) * halfWidth * focalLength / Math.min( 1, camera.aspect );
+				const halfHeight = coreHalfHeight( binary, mass, camera.aspect );
+				return horizonDistance( horizonRadius( id, mass ), focalLength, halfHeight );
 
 			}
 
@@ -9259,7 +9378,12 @@
 				camera.position.copy( from ).multiplyScalar( along );
 				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( t, 0, 0.25 ) ) );
 				camera.lookAt( controls.target );
-				if ( t === 1 ) nucleusFlight = null;
+				if ( t === 1 ) {
+
+					nucleusFlight = null;
+					if ( currentStats.mass && epochLight.value > 0 ) controls.minDistance = nucleusMinDistance();
+
+				}
 
 			}
 
@@ -9385,6 +9509,7 @@
 					zooming = false;
 					journey = null;
 					approach = null;
+					systemFlight = null;
 					setLock( ! locked );
 					interfaceState();
 
@@ -9544,6 +9669,16 @@
 
 					}
 
+					if ( e.code === 'KeyK' && ! e.ctrlKey && ! e.metaKey && ! e.altKey && ! e.repeat &&
+						! e.target.isContentEditable && ! e.target.closest?.( 'input,textarea,select' ) &&
+						! document.body.classList.contains( 'clean' ) && ! el( 'flight-hud' ).hidden &&
+						scanButton?.getClientRects().length ) {
+
+						scanButton.click();
+						return;
+
+					}
+
 					if ( nucleusFlight ) {
 
 						if ( e.key === 'Escape' ) nucleusFlight = null;
@@ -9651,6 +9786,7 @@
 
 				turnPlanet( dt );
 				const piloting = expedition.active;
+				if ( piloting ) systemTimeBlend = 0;
 				const inTransit = !! ( systemFlight || journey || approach || nucleusFlight );
 				const route = journey || ( systemFlight && ( systemFlight.distance > 1 || launchRequest ) ? systemFlight : null );
 				const travelProgress = route?.duration ? route.elapsed / route.duration : zooming ? zoomTime / flightDuration : 0;
@@ -9702,13 +9838,20 @@
 				if ( ! journey && ! touching && ! flying && ! zooming && pick?.galaxy !== undefined ) enterSelection();
 				if ( ! frozen && ! comparing ) {
 
-					// Ease out of the time-lapse as we enter a star system.
-					// Otherwise a few seconds in orbit change the entire night sky.
-					const galaxyDt = dt * galaxyWeight();
+					const inOrbitView = !! planetary && planetary.weight > 0 && systemTimeMode === 'styled' &&
+						! intro && ! piloting && ! expedition.cruising && ! launchRequest;
+					const targetBlend = inOrbitView ? planetary.weight : 0;
+					systemTimeBlend += Math.sign( targetBlend - systemTimeBlend ) * Math.min( Math.abs( targetBlend - systemTimeBlend ), dt );
+					const systemEase = THREE.MathUtils.smoothstep( systemTimeBlend, 0, 1 );
+					// Ease out of the galaxy time-lapse as we enter a star system, keeping
+					// a small floor in Stylised orbit view so the Milky Way turns calmly.
+					const galaxyDt = dt * galaxyClockWeight( galaxyWeight(), systemEase );
 					if ( ! systemFlight?.heading ) seconds += galaxyDt * design.speed;
 					flightTime += dt;
 					skyTime.value += galaxyDt;
-					orbitalDays += dt / ( expedition.cruising ? 86400 : 60 );
+					const baseDaysPerSecond = expedition.cruising ? 1 / 86400 : 1 / 60;
+					const daysPerSecond = planetary ? THREE.MathUtils.lerp( baseDaysPerSecond, planetary.timeRate, systemEase ) : baseDaysPerSecond;
+					orbitalDays += dt * daysPerSecond;
 					dirty = true;
 
 				}

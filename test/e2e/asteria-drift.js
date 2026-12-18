@@ -1,8 +1,9 @@
 // CPU checks for galactic drift. Run with node test/e2e/asteria-drift.js.
 import assert from 'node:assert/strict';
 import {
-	AU_PER_DAY, NORTH_CELESTIAL_POLE, NORTH_ECLIPTIC_POLE, discTurn, driftRandom, driftScale, flatSpeed, galacticAxes,
-	galacticDirection, galacticVelocity, systemPlane, trailPoint, trailSamples, trailSpan
+	AU_PER_DAY, GALAXY_SYSTEM_FLOOR, NORTH_CELESTIAL_POLE, NORTH_ECLIPTIC_POLE, SYSTEM_TIME_MODES, discTurn, driftRandom,
+	driftScale, flatSpeed, galacticAxes, galacticDirection, galacticVelocity, galaxyClockWeight, systemPlane, trailPoint,
+	trailSamples, trailSpan
 } from '../../examples/jsm/asteria/AsteriaDrift.js';
 import { positionAt } from '../../examples/jsm/asteria/AsteriaOrbits.js';
 
@@ -158,5 +159,19 @@ for ( let i = 0; i < 3; i ++ ) near( now[ i ], placed[ i ], 1e-12, 'trail head '
 // One orbit back, the planet is where it was, displaced against the motion.
 const back = trailPoint( [], orbit, 1234.5, 400, identity, [ 3, 1, 2 ] );
 for ( let i = 0; i < 3; i ++ ) near( back[ i ], now[ i ] - [ 3, 1, 2 ][ i ] * 400, 1e-9, 'one turn back ' + i );
+
+// Galaxy clock floor inside a system: still outside stays at 1, Realistic goes
+// to 0, and Stylised turns the Milky Way clockwise in roughly 20-40 minutes.
+assert.deepEqual( SYSTEM_TIME_MODES, [ 'styled', 'real' ] );
+near( galaxyClockWeight( 1, 0 ), 1, 1e-12, 'far galaxy view unchanged (real)' );
+near( galaxyClockWeight( 1, 1 ), 1, 1e-12, 'far galaxy view unchanged (styled)' );
+near( galaxyClockWeight( 0, 0 ), 0, 1e-12, 'inside system Realistic stops galaxy' );
+near( galaxyClockWeight( 0, 1 ), GALAXY_SYSTEM_FLOOR, 1e-12, 'inside system Stylised keeps floor' );
+const turnAngleAt = realSeconds => discTurn( realSeconds * GALAXY_SYSTEM_FLOOR, 54, - 1 );
+assert( turnAngleAt( 60 ) < 0, 'Milky Way turns clockwise from galactic north' );
+const turnMinutes = ( Math.abs( turnAngleAt( 1800 ) ) / ( 2 * Math.PI ) );
+assert( turnMinutes > 0.75 && turnMinutes < 1.5, 'Milky Way full turn from t=0 takes 20-40 minutes: ' + ( 30 / turnMinutes ).toFixed( 1 ) + ' min' );
+const steadyTurnSeconds = 2 * Math.PI / ( Math.abs( discTurn( 10001, 54, - 1 ) - discTurn( 10000, 54, - 1 ) ) * GALAXY_SYSTEM_FLOOR );
+assert( steadyTurnSeconds >= 1200 && steadyTurnSeconds <= 2400, 'steady Milky Way full turn in 20-40 minutes: ' + ( steadyTurnSeconds / 60 ).toFixed( 1 ) + ' min' );
 
 console.log( 'asteria-drift: ok' );

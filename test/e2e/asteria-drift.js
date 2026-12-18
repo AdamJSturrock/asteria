@@ -1,8 +1,8 @@
 // CPU checks for galactic drift. Run with node test/e2e/asteria-drift.js.
 import assert from 'node:assert/strict';
 import {
-	AU_PER_DAY, NORTH_CELESTIAL_POLE, NORTH_ECLIPTIC_POLE, driftRandom, driftScale, flatSpeed, galacticDirection,
-	galacticVelocity, systemPlane, trailPoint, trailSamples, trailSpan
+	AU_PER_DAY, NORTH_CELESTIAL_POLE, NORTH_ECLIPTIC_POLE, discTurn, driftRandom, driftScale, flatSpeed, galacticAxes,
+	galacticDirection, galacticVelocity, systemPlane, trailPoint, trailSamples, trailSpan
 } from '../../examples/jsm/asteria/AsteriaDrift.js';
 import { positionAt } from '../../examples/jsm/asteria/AsteriaOrbits.js';
 
@@ -33,6 +33,53 @@ const sol = systemPlane( true );
 orthonormal( sol, 'Sol' );
 const tilt = 23.44 * Math.PI / 180;
 near( degrees( local( sol, [ - Math.sin( tilt ), Math.cos( tilt ), 0 ] ), celestial ), 0, 0.02, 'Earth axis on the celestial pole' );
+
+// Scene angles grow clockwise seen from +Y; handedness -1 turns a disc
+// clockwise from above, as the Milky Way is seen from its north pole. A star
+// mirrors its phase in the arm pattern by the same handedness as the turn.
+const sceneAngle = ( phase, radius, t, handedness ) => handedness * phase - discTurn( t, radius, handedness );
+const at = ( angle, radius ) => [ radius * Math.cos( angle ), 0, radius * Math.sin( angle ) ];
+for ( const handedness of [ 1, - 1 ] ) {
+
+	const label = handedness < 0 ? 'clockwise' : 'anticlockwise';
+	for ( let k = 0; k < 12; k ++ ) {
+
+		// V points the way the disc turns, U at the centre, W = U × V.
+		const radius = 6 + 8.5 * k, phase = 0.9 * k, t = 7 * k - 20;
+		const p = at( sceneAngle( phase, radius, t, handedness ), radius );
+		const q = at( sceneAngle( phase, radius, t + 1e-4, handedness ), radius );
+		const [ u, v, w ] = galacticAxes( p[ 0 ], p[ 2 ], handedness );
+		const step = [ 0, 1, 2 ].map( i => q[ i ] - p[ i ] );
+		near( dot( step, v ) / Math.hypot( ...step ), 1, 1e-6, label + ' V along the rotation' );
+		near( dot( u, p ) / radius, - 1, 1e-12, label + ' U at the centre' );
+		near( dot( cross( u, v ), w ), 1, 1e-12, label + ' W = U × V' );
+		// Looking down from galactic north, the disc turns clockwise.
+		near( w[ 1 ], - handedness, 1e-12, label + ' galactic north' );
+		const spin = cross( p, step )[ 1 ];
+		assert( spin * w[ 1 ] < 0, label + ' turns clockwise seen from galactic north' );
+
+		// Arms trail: their phase grows outward, so going outward along one
+		// goes against the turn, at every radius and time.
+		const winding = r => 3.7 * Math.log( 1 + r / 14 );
+		const arm = ( r, time ) => sceneAngle( winding( r ), r, time, handedness );
+		const outward = arm( radius + 1e-3, t ) - arm( radius, t );
+		const forward = arm( radius, t + 1e-3 ) - arm( radius, t );
+		assert( outward * forward < 0, label + ' arms trail at radius ' + radius + ', time ' + t );
+
+	}
+
+}
+
+// A camera above a clockwise Milky Way sees Earth's northern side: Sol's
+// ecliptic pole points up wherever Sol is on its orbit.
+for ( let k = 0; k < 8; k ++ ) {
+
+	const [ x, , z ] = at( k * Math.PI / 4, 54 );
+	const axes = galacticAxes( x, z, - 1 );
+	const up = [ 0, 1, 2 ].map( i => axes[ 0 ][ i ] * sol.y[ 0 ] + axes[ 1 ][ i ] * sol.y[ 1 ] + axes[ 2 ][ i ] * sol.y[ 2 ] )[ 1 ];
+	near( up, Math.sin( NORTH_ECLIPTIC_POLE[ 1 ] * Math.PI / 180 ), 1e-12, 'ecliptic pole above the disc' );
+
+}
 
 // Random systems are orthonormal and face every way equally.
 const random = driftRandom( 's-0-1234-0-0' );

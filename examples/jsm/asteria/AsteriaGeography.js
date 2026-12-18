@@ -182,6 +182,54 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 
 	}
 
+	// Channels of the packed mask, 0 to 1: how much of the surrounding map is
+	// open sea, and how much is molten rock that glows in orbit.
+	function channel( x, z, n ) {
+
+		if ( ! mask ) return 0;
+		locate( x, z, preview );
+		return interpolate( mask[ maskOffset( a ) + n ], mask[ maskOffset( b ) + n ],
+			mask[ maskOffset( c ) + n ], mask[ maskOffset( d ) + n ] ) / 255;
+
+	}
+
+	const seaAt = ( x, z ) => channel( x, z, 0 );
+	const glowAt = ( x, z ) => planet.surface === 'lava' ? channel( x, z, 1 ) : 0;
+
+	// Heights that split this planet's dry land into plains, middle ground and
+	// highlands. Rows near the poles cover less ground, so they count for less.
+	function quantiles( ...shares ) {
+
+		const grid = relief?.data ? relief : preview, heights = relief?.data;
+		const wet = planet.surface === 'earth' || planet.surface === 'ocean';
+		const rows = Math.min( grid.height, 128 ), columns = Math.min( grid.width, 256 );
+		// Count the land in 25 m steps between - 12 and 12 km.
+		const bins = new Float64Array( 960 );
+		let total = 0;
+		for ( let j = 0; j < rows; j ++ ) {
+
+			const weight = Math.sin( ( j + 0.5 ) / rows * Math.PI ), row = Math.floor( ( j + 0.5 ) * grid.height / rows ) * grid.width;
+			for ( let i = 0; i < columns; i ++ ) {
+
+				const k = row + Math.floor( i * grid.width / columns ), h = heights ? heights[ k ] : elevation( k );
+				if ( wet && h <= 0 ) continue;
+				bins[ clamp( Math.floor( h / 25 ) + 480, 0, 959 ) ] += weight;
+				total += weight;
+
+			}
+
+		}
+
+		return shares.map( share => {
+
+			let i = 0, sum = bins[ 0 ];
+			while ( i < 959 && sum < share * total ) sum += bins[ ++ i ];
+			return total ? ( i - 479.5 ) * 25 : 0;
+
+		} );
+
+	}
+
 	// Recover surface colour before blending texels in linear light. Cache
 	// adjacent samples across a scanline instead of decoding a full 2K map.
 	const slots = ground.width * 2;
@@ -252,6 +300,98 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 
 	}
 
-	return { seed, latitude, longitude, uvAt, heightAt, tint };
+	// The colour of the nearest dry land, about 150 km to a cell. One texel of
+	// the map can hold beach, hills and open water at once, so along a coast
+	// its own colour says little about the ground.
+	let inland = null;
+	const broad = { width: 256, height: 128 }, mixed = new THREE.Color();
+	function readInland() {
+
+		const { width: w, height: h } = broad, share = new Float32Array( w * h );
+		let colours = new Float32Array( w * h * 3 ), weights = share;
+		for ( let j = 0, k = 0; j < h; j ++ ) {
+
+			for ( let i = 0; i < w; i ++, k ++ ) {
+
+				for ( const [ s, t ] of [[ 0.25, 0.25 ], [ 0.75, 0.75 ]] ) {
+
+					const across = ( i + s ) / w, down = ( j + t ) / h;
+					const sea = mask[ maskOffset( Math.floor( down * height ) * width + Math.floor( across * width ) ) ] / 255;
+					const dry = ( 1 - sea ) ** 6;
+					if ( dry < 0.05 ) continue;
+					const at = decode( Math.floor( down * ground.height ) * ground.width + Math.floor( across * ground.width ) );
+					for ( let n = 0; n < 3; n ++ ) colours[ k * 3 + n ] += dry * rgb[ at + n ];
+					share[ k ] += dry;
+
+				}
+
+			}
+
+		}
+
+		// Spread land colours out to sea, a cell at a time.
+		for ( let pass = 0; pass < 5; pass ++ ) {
+
+			const next = colours.slice(), gained = weights.slice();
+			for ( let j = 0, k = 0; j < h; j ++ ) for ( let i = 0; i < w; i ++, k ++ ) {
+
+				if ( weights[ k ] > 0.25 ) continue;
+				for ( const [ x, y ] of [[ 1, 0 ], [ - 1, 0 ], [ 0, 1 ], [ 0, - 1 ]] ) {
+
+					if ( j + y < 0 || j + y >= h ) continue;
+					const q = ( j + y ) * w + ( i + x + w ) % w;
+					for ( let n = 0; n < 3; n ++ ) next[ k * 3 + n ] += 0.25 * colours[ q * 3 + n ];
+					gained[ k ] += 0.25 * weights[ q ];
+
+				}
+
+			}
+
+			colours = next;
+			weights = gained;
+
+		}
+
+		inland = { colours, weights };
+
+	}
+
+	// As tint, but along a coast it asks the land next door.
+	function landTint( x, z, color, amount = 1 ) {
+
+		const sea = seaAt( x, z );
+		if ( sea < 0.01 || ! pixels || ! mask ) return tint( x, z, color, amount );
+		if ( ! inland ) readInland();
+		const own = tint( x, z, mixed, 1 ).clone();
+		locate( x, z, broad );
+		const { colours, weights } = inland;
+		const total = interpolate( weights[ a ], weights[ b ], weights[ c ], weights[ d ] );
+		// Far from any land there is nothing to ask.
+		if ( total < 1e-4 ) return color.lerp( own, amount * ( 1 - sea ) ** 2 );
+		const part = n => interpolate( colours[ 3 * a + n ], colours[ 3 * b + n ], colours[ 3 * c + n ], colours[ 3 * d + n ] ) / total;
+		mixed.setRGB( part( 0 ), part( 1 ), part( 2 ) );
+		return color.lerp( own.lerp( mixed, THREE.MathUtils.smoothstep( sea, 0.01, 0.12 ) ), amount );
+
+	}
+
+	// How far the land has turned from leaf to dust, 0 to 1, judged by the
+	// hue the map gives the nearest dry land. A dry belt keeps its trees by
+	// the rivers and its green along the water.
+	const living = ( planet.surface === 'earth' || planet.surface === 'ocean' ) && pixels && mask;
+	const leaf = new THREE.Color( planet.foliage?.orbit ?? 0x416b42 ), dust = new THREE.Color( 0xd3a369 );
+	const hue = c => c.multiplyScalar( 1 / Math.max( 1e-4, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b ) );
+	hue( leaf );
+	hue( dust ).sub( leaf );
+	const span = dust.r * dust.r + dust.g * dust.g + dust.b * dust.b, land = new THREE.Color();
+	function drynessAt( x, z ) {
+
+		if ( ! living ) return 0;
+		hue( landTint( x, z, land.setRGB( 0, 0, 0 ) ) ).sub( leaf );
+		// Farmland and dry grass sit halfway, and still grow trees.
+		return THREE.MathUtils.smoothstep( ( land.r * dust.r + land.g * dust.g + land.b * dust.b ) / span, 0.45, 0.92 );
+
+	}
+
+	return { seed, latitude, longitude, measured: !! relief, uvAt, heightAt, seaAt, glowAt, quantiles, tint, landTint, drynessAt };
 
 }

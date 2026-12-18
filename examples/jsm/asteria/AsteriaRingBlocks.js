@@ -312,10 +312,10 @@ function carve( n ) {
 
 	const z = normal( cross( x, side ) ), y = cross( z, x );
 	const ellipse = d => 1 / hypot( dot( d, x ) / axes[ 0 ], dot( d, y ) / axes[ 1 ], dot( d, z ) / axes[ 2 ] );
-	const cuts = Array.from( { length: 2 + floor( 5 * draw( 7 ) ) }, ( _, c ) => {
+	const cuts = Array.from( { length: 3 + floor( 6 * draw( 7 ) ) }, ( _, c ) => {
 
 		const towards = unit( draw( 10 + c * 3 ), draw( 11 + c * 3 ) );
-		return { towards, depth: ( 0.5 + 0.38 * draw( 12 + c * 3 ) ) * ellipse( towards ) };
+		return { towards, depth: ( 0.45 + 0.37 * draw( 12 + c * 3 ) ) * ellipse( towards ) };
 
 	} );
 
@@ -352,7 +352,7 @@ function carve( n ) {
 	};
 
 	// Fresh faces are blue ice. Frost also flakes off the lumpy body in patches.
-	const fracture = d => max( smooth( body( d ) - cut( d ), - 0.004, 0.03 ), 0.85 * smooth( turbulence( d[ 0 ] * 2.4, d[ 1 ] * 2.4, d[ 2 ] * 2.4, salt + 3 ), 0.06, 0.32 ) );
+	const fracture = d => max( smooth( body( d ) - cut( d ), - 0.004, 0.03 ), 0.85 * smooth( turbulence( d[ 0 ] * 2.4, d[ 1 ] * 2.4, d[ 2 ] * 2.4, salt + 3 ), 0.18, 0.42 ) );
 	return { radius, fracture };
 
 }

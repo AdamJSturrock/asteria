@@ -727,10 +727,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 			tint.lerp( straw, 0.3 * smooth( broad, 0.15, 1.1 ) );
 			const { snow: line, trees } = climateLines( x, z );
-			// Sand along the shore. Its edge wanders with the planet's broad
-			// noise, which every ring sees, so a level plain just above the sea
-			// never shows the steps in which its floor was filled.
-			fine = 1 - smooth( h + m + 2.6 * broad, 2.2, 5.6 );
+			fine = 1 - smooth( h + m, 2.2, 5.6 );
 			patches = 0.3 + 0.3 * smooth( m, 0, 0.6 ) + 0.16 * smooth( h, trees - 500, trees );
 			if ( h < 0 ) {
 

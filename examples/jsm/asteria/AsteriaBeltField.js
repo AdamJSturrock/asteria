@@ -203,6 +203,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	const focal = uniform( 1000 ); // pixels per unit of depth
 	const near = uniform( camera.near );
 	const light = uniform( new THREE.Vector3( 1, 0, 0 ) ), sunlight = uniform( new THREE.Color() ), fill = uniform( new THREE.Color( 0.03, 0.04, 0.055 ) );
+	const dayTurn = uniform( 0 ); // the share of the orbital day gone
 
 	// Outside the view by more than r, for a point v in view space.
 	const outside = ( v, r ) => v.z.greaterThan( r )
@@ -344,10 +345,16 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		const base = uniform( 0, 'uint' ).onObjectUpdate( ( { object } ) => object.userData.base );
 		const at = base.add( instanceIndex ).mul( 3 );
 		const centre = read.element( at ), turn = read.element( at.add( 1 ) ), colour = read.element( at.add( 2 ) );
+		// Each rock tumbles a whole number of turns a day, 1 to 12, about its
+		// own axis, so the orbital clock wraps each day without a jump.
+		const turns = turn.w.mul( 97.31 ).fract().mul( 12 ).floor().add( 1 );
+		const half = turns.mul( dayTurn ).mul( Math.PI );
+		const tumble = vec4( turn.xyz.normalize().mul( half.sin() ), half.cos() );
+		const pose = vec4( tumble.w.mul( turn.xyz ).add( turn.w.mul( tumble.xyz ) ).add( tumble.xyz.cross( turn.xyz ) ), tumble.w.mul( turn.w ).sub( tumble.xyz.dot( turn.xyz ) ) );
 		rockMaterial.positionNode = Fn( () => {
 
-			normalLocal.assign( rotate( turn, normalGeometry ) );
-			return rotate( turn, positionGeometry ).mul( centre.w ).add( centre.xyz );
+			normalLocal.assign( rotate( pose, normalGeometry ) );
+			return rotate( pose, positionGeometry ).mul( centre.w ).add( centre.xyz );
 
 		} )();
 		const albedo = varying( colour.rgb );
@@ -554,6 +561,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			const d = Math.max( 1e-6, star.distanceTo( eye ) );
 			sunlight.value.copy( irradiance ).multiplyScalar( clamp( ( luminosity / ( d * d ) ) ** 0.16, 0.4, 2 ) );
 			near.value = camera.near;
+			dayTurn.value = days - Math.floor( days );
 
 			// The haze, worked out in the turning frame in AU.
 			eyeAU.value.set( fx, plane.y, fz );

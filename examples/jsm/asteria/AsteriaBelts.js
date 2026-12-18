@@ -414,7 +414,9 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 			material.positionNode = centre.add( billboard.mul( positionLocal ).mul( pixel.mul( size ) ) );
 			// Metal ones glint as they tumble.
 			const glint = colour.w.mul( sin( days.mul( 2.1 ).add( motion.y.mul( 913 ) ) ).max( 0 ).pow( 24 ) ).mul( 5 ).add( 1 );
-			const energy = varying( saturate( colour.rgb, 1.6 ).mul( starlight( centre ) ).mul( share ).mul( glint ).mul( motion.w.pow( 0.35 ) ).mul( beltFade ).mul( 1.3 ) );
+			// Stylised belts shine a little more, most of all close to the camera.
+			const lift = styled.mul( smoothstep( reach * 2, reach * 0.2, distance ).mul( 0.35 ).add( 0.12 ) ).add( 1 );
+			const energy = varying( saturate( colour.rgb, 1.6 ).mul( starlight( centre ) ).mul( share ).mul( glint ).mul( motion.w.pow( 0.35 ) ).mul( beltFade ).mul( lift ).mul( 1.3 ) );
 			const r = uv().dot( uv() );
 			material.colorNode = energy.mul( r.mul( - 2.6 ).exp() );
 			const mesh = new THREE.Mesh( pointTriangle(), material );
@@ -440,7 +442,10 @@ export function createSmallBodies( bodies, { focal, luminosity, sunColour, quali
 			// Fade a cloud out from inside it, rather than fill the screen.
 			const inside = smoothstep( radius.mul( 0.4 ), radius.mul( 2.5 ), distance );
 			const strength = belt.kind === 'ice' ? 0.07 : belt.kind === 'trojan' ? 0.03 : 0.045;
-			const energy = varying( saturate( colour.rgb, 1.6 ).mul( starlight( centre ) ).mul( inside ).mul( beltFade ).mul( strength ) );
+			// In Stylised belts the dust glows more from nearby, so the belt
+			// reads as a band from just outside it. The whole system stays calm.
+			const thick = styled.mul( smoothstep( reach * 2.5, reach * 0.3, distance ).mul( 1.1 ).add( 0.2 ) ).add( 1 );
+			const energy = varying( saturate( colour.rgb, 1.6 ).mul( starlight( centre ) ).mul( inside ).mul( beltFade ).mul( thick ).mul( strength ) );
 			const r = uv().dot( uv() );
 			material.colorNode = energy.mul( r.mul( - 1.6 ).exp() );
 			const mesh = new THREE.Mesh( pointTriangle(), material );

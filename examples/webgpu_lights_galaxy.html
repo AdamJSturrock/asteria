@@ -8174,7 +8174,7 @@
 				const light = { star: planetary.lightOrigin, irradiance: planetary.irradiance, luminosity: planetary.luminosity, shade };
 				const shown = debris.update( eye, source, light );
 				// The large body a belt view centres on hides the rock behind it.
-				const crowd = ! hiddenBody && beltField.update( eye, dense, { ...light, days: planetary.days, view: orbitalCamera, dt, occluder: smallTarget()?.mesh ?? null } );
+				const crowd = beltField.update( eye, hiddenBody ? null : dense, { ...light, days: planetary.days, view: orbitalCamera, dt, occluder: smallTarget()?.mesh ?? null } );
 				const flight = shown && hiddenBody ? expedition.frame : null;
 				if ( flight ) debris.flight( flight.scene, flight.camera.position, flightTurn.copy( flight.inverseNorth ).invert() );
 				else if ( shown || crowd ) debris.nearPass( orbitalCamera );
@@ -8192,14 +8192,24 @@
 				orbitalPass.setResolutionScale( 0.01 );
 				nearPass.setResolutionScale( 0.01 );
 				debris.root.visible = false;
-				beltField.hide();
-				if ( ! planetary ) return;
+				if ( ! planetary ) {
+
+					beltField.hide();
+					return;
+
+				}
+
 				const { au, group, center, bodies, outerRadius, orbitLine } = planetary;
 				const offset = viewOffset.subVectors( camera.position, center.value ).length();
 				const start = Math.max( 0.001, outerRadius * au * 8 );
 				const weight = planetary.weight = 1 - THREE.MathUtils.smoothstep( offset, start, start * 5 );
 				group.visible = weight > 0 && epochLight.value > 0;
-				if ( ! group.visible ) return;
+				if ( ! group.visible ) {
+
+					beltField.hide();
+					return;
+
+				}
 
 				const eye = orbitalCamera.position.copy( viewOffset ).divideScalar( au );
 				orbitalCamera.quaternion.copy( camera.quaternion );

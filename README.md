@@ -2,7 +2,7 @@
 
 Explore a procedurally generated universe in a WebGPU browser. Pick a star, enter its planetary system, land, walk through coastal woodland or take your ship underwater. You can fly back out to the cosmic web on the same canvas.
 
-[Open the hosted edition](https://asteria.adam-sturrock575550.chatgpt.site/) or run this checkout for the latest changes.
+[Open Asteria in your browser](https://adamjsturrock.github.io/asteria/).
 
 ## First flight
 

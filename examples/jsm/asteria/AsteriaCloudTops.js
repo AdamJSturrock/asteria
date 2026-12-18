@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-	Fn, cubeTexture, float, modelViewProjection, positionGeometry, sampler, screenCoordinate, texture, texture3D, uniform, uniformArray, vec2, vec3, vec4, wgslFn
+	Fn, cubeTexture, float, modelViewProjection, positionGeometry, sampler, screenCoordinate, smoothstep, texture, texture3D, uniform, uniformArray, vec2, vec3, vec4, wgslFn
 } from 'three/tsl';
 import {
 	LANES, RING_INNER, RING_OUTER, RING_SAMPLES, STORMS, WAVES, giantProfile, laneAt, ringProfile
@@ -737,7 +737,10 @@ export function createRings( { planet, light, eye, sunlight } ) {
 	const material = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, side: THREE.DoubleSide } );
 	const colour = giantRing( { rings, ringsSampler: sampler( rings ), point: positionGeometry, eye, light, sunlight, body: uniform( new THREE.Color( planet.color ) ) } );
 	material.colorNode = colour.rgb;
-	material.opacityNode = colour.a;
+	// Up close the painted sheet gives way to the ice it is made of. The ring
+	// lies in its own XY plane, turned a quarter onto the equator.
+	const fromEye = positionGeometry.sub( vec3( eye.x, eye.z, eye.y.negate() ) ).length().mul( planet.radius * 6371000 );
+	material.opacityNode = colour.a.mul( smoothstep( 500, 1900, fromEye ) );
 	material.vertexNode = reachable();
 	const mesh = new THREE.Mesh( new THREE.RingGeometry( RING_INNER, RING_OUTER, 256, 6 ), material );
 	mesh.name = 'Rings';

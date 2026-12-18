@@ -1,5 +1,6 @@
 // What a planet is made of, shown on the periodic table.
 import { elementOf, elements, percent, richest } from './AsteriaElements.js';
+import { emitters } from './AsteriaSmallBodies.js';
 
 // Column and row of each element in the usual 18-column layout. The two long
 // series sit in their own rows below.
@@ -42,12 +43,17 @@ const styles = `
 	#assay .grid button[aria-pressed=true] { outline:2px solid #ffd58a; outline-offset:0 }
 	#assay output { display:block; min-height:42px; margin-top:10px; font-size:13px; color:#cfe1f2 }
 	#assay output b { color:#fff; font-weight:550 }
+	#assay .kinds { margin:10px 0 0; display:grid; gap:6px }
+	#assay .kinds div { display:grid; grid-template-columns:14px 1fr; gap:2px 9px; align-items:baseline; font-size:13px; color:#adc5de }
+	#assay .kinds i { width:12px; height:12px; border-radius:50%; background:var(--c); align-self:center }
+	#assay .kinds b { color:#e5f2ff; font-weight:550 }
 	@media(max-width:600px) { #assay { padding:12px 14px } }
 `;
 
 const colours = {
 	core: '#d98a5b', rock: '#9c8f86', water: '#4fa8e0', gas: '#e8d7a6',
-	'N₂': '#5d8fd6', 'O₂': '#7fd6e8', 'CO₂': '#c9a06a', 'CH₄': '#46c2a4', 'H₂': '#e8d7a6', 'He': '#f3b98d', 'H₂O': '#4fa8e0', 'NH₃': '#b7a3e6', 'Ar': '#8f86c9', 'SO₂': '#e2cf57', 'Na': '#ffb54d', 'SiO': '#a89f98'
+	'N₂': '#5d8fd6', 'O₂': '#7fd6e8', 'CO₂': '#c9a06a', 'CH₄': '#46c2a4', 'H₂': '#e8d7a6', 'He': '#f3b98d', 'H₂O': '#4fa8e0', 'NH₃': '#b7a3e6', 'Ar': '#8f86c9', 'SO₂': '#e2cf57', 'Na': '#ffb54d', 'SiO': '#a89f98',
+	'CO': '#8fb0ff', 'CH₃OH': '#c7a6e0', 'H₂S': '#d8c45a', 'C₂H₆': '#7fd69a', 'HCN': '#9a86e6', 'C₂H₂': '#5fd67a'
 };
 const layerNames = { core: 'Metal core', rock: 'Rock', water: 'Water and ice', gas: 'Hydrogen and helium' };
 
@@ -86,7 +92,8 @@ export function createAssay( buttons, current ) {
 		if ( element.density ) facts.push( ( element.density < 0.01 ? Number( ( element.density * 1000 ).toPrecision( 4 ) ) + ' g/L' : element.density + ' g/cm³' ) );
 		if ( element.melting ) facts.push( 'melts at ' + Math.round( element.melting ).toLocaleString() + ' K' );
 		if ( element.boiling ) facts.push( 'boils at ' + Math.round( element.boiling ).toLocaleString() + ' K' );
-		return `<b>${ element.name }</b> · ${ share > 0 ? percent( share ) + ' of ' + planet.name : element.abundance ? 'Only traces on ' + planet.name : 'Not found in nature here' }<br>${ facts.join( ' · ' ) }`;
+		const on = planet.families || planet.ices ? ' in ' : ' on ';
+		return `<b>${ element.name }</b> · ${ share > 0 ? percent( share ) + ' of ' + planet.name : element.abundance ? 'Only traces' + on + planet.name : 'Not found in nature here' }<br>${ facts.join( ' · ' ) }`;
 
 	}
 
@@ -94,6 +101,7 @@ export function createAssay( buttons, current ) {
 
 		const planet = current();
 		if ( ! planet?.makeup ) return;
+		if ( planet.ices || planet.families ) return openBody( planet );
 		if ( document.pointerLockElement ) document.exitPointerLock();
 		const { air, layers, makeup, gravity } = planet;
 		const solid = air.pressure !== null;
@@ -116,6 +124,16 @@ export function createAssay( buttons, current ) {
 		dialog.querySelector( 'h2' ).textContent = planet.name;
 		dialog.querySelector( 'p' ).textContent = planet.kind + ' · about ' + Math.round( planet.temperature ) + ' K · mostly ' + elementOf[ top.symbol ].name.toLowerCase();
 		dialog.querySelector( '.top button' ).onclick = () => dialog.close();
+		fillTable( planet );
+		dialog.showModal();
+		dialog.scrollTop = 0;
+
+	}
+
+	function fillTable( planet ) {
+
+		const { makeup } = planet;
+		const top = richest( makeup, 1 )[ 0 ];
 		const grid = dialog.querySelector( '.grid' ), output = dialog.querySelector( 'output' );
 		let chosen = null;
 		const show = ( element, button ) => {
@@ -146,6 +164,69 @@ export function createAssay( buttons, current ) {
 
 		}
 
+	}
+
+	const AU = n => ( n >= 100 ? Math.round( n ).toLocaleString( 'en' ) : n.toPrecision( 3 ) ) + ' AU';
+	const swatch = rgb => '#' + rgb.map( c => Math.round( 255 * Math.min( 1, Math.max( 0, c ) ) ** ( 1 / 2.2 ) ).toString( 16 ).padStart( 2, '0' ) ).join( '' );
+	const massOf = earths => earths < 0.05 ? ( earths / 0.0123 ).toPrecision( 2 ) + ' Moons' : earths.toPrecision( 2 ) + ' Earths';
+	const kinds = rows => '<div class="kinds">' + rows.map( ( [ colour, name, text ] ) => `<div><i style="--c:${ colour }"></i><span><b>${ name }</b> · ${ text }</span></div>` ).join( '' ) + '</div>';
+
+	/** Show what an asteroid belt or comet is made of. state: a comet's state today. */
+	function openBody( body, state = body.now ?? null ) {
+
+		if ( document.pointerLockElement ) document.exitPointerLock();
+		const comet = !! body.ices;
+		const top = richest( body.makeup, 1 )[ 0 ];
+		let facts, sections, about;
+		if ( comet ) {
+
+			const { glow } = body;
+			const years = body.period / 365.256;
+			const now = state?.r ?? null;
+			const activity = state ? state.glow < 0.015 ? 'Dormant' : state.glow < 0.6 ? 'Stirring' : state.glow < 2.5 ? 'Active' : 'Blazing' : '—';
+			facts = [
+				[ 'Nucleus', ( body.radius * 2 ).toPrecision( 2 ) + ' km across' ], [ 'Closest to star', AU( body.q ) ], [ 'Farthest', AU( body.Q ) ],
+				[ 'Orbit', years >= 2 ? Math.round( years ).toLocaleString( 'en' ) + ' years' : Math.round( body.period ) + ' days' ],
+				[ 'Distance now', now === null ? '—' : AU( now ) ], [ 'Now', activity ], [ 'Dust to ice', body.dustToIce.toFixed( 1 ) + ' : 1' ]
+			];
+			const glowRows = [
+				[ swatch( glow.coma ), 'Head', emitters[ glow.comaLight ].hue + ' from ' + emitters[ glow.comaLight ].name ],
+				[ swatch( glow.ion ), 'Ion tail', emitters[ glow.ionLight ].hue + ' from ' + emitters[ glow.ionLight ].name + ', blown straight back by the stellar wind' ],
+				[ swatch( glow.dust ), 'Dust tail', 'Starlight on grains of rock and tar, curving back along the orbit' ]
+			];
+			if ( glow.sodium > 0.4 ) glowRows.push( [ swatch( emitters.Na.rgb ), 'Sodium tail', 'Yellow from sodium atoms, close to the star only' ] );
+			sections = `<section><h3>Ices</h3>${ bar( body.ices.slice( 0, 6 ).map( ( { name, share } ) => ( { name, share, colour: colours[ name ] ?? '#9fb3c8' } ) ) ) }</section>
+				<section><h3>What glows</h3>${ kinds( glowRows ) }</section>`;
+			about = body.kind + ' comet · froze at about ' + body.formed + ' K · mostly ' + elementOf[ top.symbol ].name.toLowerCase();
+
+		} else {
+
+			facts = [
+				[ 'From the star', AU( body.inner ).replace( ' AU', '' ) + '–' + AU( body.outer ) ], [ 'Temperature', body.temperature[ 1 ] + '–' + body.temperature[ 0 ] + ' K' ],
+				[ 'Bodies over 1 km', body.bodies >= 1e6 ? ( body.bodies / 1e6 ).toPrecision( 2 ) + ' million' : Math.round( body.bodies ).toLocaleString( 'en' ) ],
+				[ 'All together', massOf( body.mass ) ], [ 'Largest', body.largest ]
+			];
+			if ( body.gaps.length ) facts.push( [ 'Gaps', body.gaps.map( gap => gap.a.toPrecision( 3 ) ).join( ', ' ) + ' AU' ] );
+			const rows = body.families.map( family => [ family.surface.swatch, family.name + ' ' + percent( family.share ),
+				family.about + ( family.rich.length ? ', rich in ' + family.rich.map( s => elementOf[ s ].name.toLowerCase() ).join( ', ' ) : '' ) + ' · reflects ' + Math.round( family.surface.albedo * 100 ) + '% of light' ] );
+			sections = `<section><h3>Kinds of ${ body.kind === 'ice' ? 'body' : 'rock' }</h3>${ bar( body.families.map( f => ( { name: f.name, share: f.share, colour: f.surface.swatch } ) ) ) }${ kinds( rows ) }</section>
+				<section><h3>Inside</h3>${ bar( Object.entries( body.layers ).map( ( [ key, share ] ) => ( { name: layerNames[ key ], share, colour: colours[ key ] } ) ) ) }</section>`;
+			about = ( body.kind === 'trojan' ? 'Trojan asteroids sharing ' + body.giant + '’s orbit' : body.kind === 'ice' ? 'Belt of ice worlds' : body.shattered ? 'The rubble of a broken protoplanet' : 'Asteroid belt' ) +
+				( body.giant && body.kind !== 'trojan' ? ' shaped by ' + body.giant : '' ) + ' · mostly ' + elementOf[ top.symbol ].name.toLowerCase();
+
+		}
+
+		dialog.innerHTML = `
+			<div class="top"><div><h2 id="assay-title"></h2><p></p></div><button aria-label="Close">×</button></div>
+			<dl>${ facts.map( ( [ name, value ] ) => `<div><dt>${ name }</dt><dd>${ value }</dd></div>` ).join( '' ) }</dl>
+			<div class="columns">${ sections }</div>
+			<h3>Elements by mass</h3>
+			<div class="table"><div class="grid"></div></div>
+			<output></output>`;
+		dialog.querySelector( 'h2' ).textContent = body.name;
+		dialog.querySelector( 'p' ).textContent = about;
+		dialog.querySelector( '.top button' ).onclick = () => dialog.close();
+		fillTable( body );
 		dialog.showModal();
 		dialog.scrollTop = 0;
 
@@ -159,6 +240,6 @@ export function createAssay( buttons, current ) {
 
 	};
 
-	return { open };
+	return { open, openBody };
 
 }

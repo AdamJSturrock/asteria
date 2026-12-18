@@ -27,10 +27,16 @@ Every planet is made of real elements. Open **Elements** to see its core, air an
 
 Gas giants follow their heat. Ammonia clouds make cream and rust belts, water clouds are white over blue, warmer air is clear and deep blue, and the hottest giants glow through their clouds at night. Fly behind a ringed planet to see the dust light up.
 
+Asteroid belts and comets are made of the same elements. Belts form where a giant planet's resonances kept rock from gathering into a planet: the Sun's main belt runs from Jupiter's 4:1 resonance to its 2:1, with the Kirkwood gaps in between. Trojans share a giant's orbit, and ice belts lie beyond the last planet. Each asteroid takes the colour of its rock: pale enstatite, tan stone, dark carbonaceous rock, metal, basalt or reddened ice. A comet wakes as it nears its star. Its head and tails glow by what it froze from: green diatomic carbon, violet cyanogen, blue carbon monoxide ions, orange water ions and yellow sodium. Choose a belt or comet in the system bar to fly there. In a belt you arrive beside one of its larger bodies, among a swarm of tumbling rocks of the belt's own kinds. At a comet, zoom in through the coma to its dark nucleus and the jets rising from its sunlit side. **Elements** shows what either is made of.
+
+Fly into a planet's rings or through a belt and the camera is among their bodies: ice chunks from a metre to a house across in the rings, thinning out in the gaps, and rocks up to a few kilometres in a belt. They are the same every time you pass, and the planet's shadow falls across the rings.
+
+Every star system moves through its galaxy, and its plane faces its own way. The Sun's is tilted 60° to the Milky Way, as it is in the sky. Zoom out from a system and its orbits open into the paths it leaves behind: each planet winds a corkscrew around its star's wake. **Motion through galaxy** in **Galaxy settings** sets the pace. *Stylised* slows the star until the loops are easy to follow. *Realistic* uses its true speed, about 250 km/s for the Sun, so the outer planets' paths run almost straight. *Off* keeps the closed orbits.
+
 ## Build and test
 
 - `npm run build` prepares a static site in `dist/`. Serve it over HTTPS or on localhost. Run `npm start` to preview a build.
-- `npm test` checks terrain, relief, ground materials, rivers, planet composition, gas giants and rings, plants, orbital motion, photometry, cosmic expansion, weather and resource disposal.
+- `npm test` checks terrain, relief, ground materials, rivers, planet composition, gas giants and rings, asteroid belts and comets, plants, orbital motion, galactic motion, photometry, cosmic expansion, weather and resource disposal.
 - `npm run test:flight` builds and flies a regression route in Chrome. It needs a WebGPU-capable machine. Set `CHROME_BIN` to use a specific Chrome executable.
 
 The entry point is [webgpu_lights_galaxy.html](examples/webgpu_lights_galaxy.html). The [Asteria modules](examples/jsm/asteria/) contain the ship, surface flight, oceans, atmosphere, vegetation and orbital systems.

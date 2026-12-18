@@ -281,6 +281,36 @@ function condense( { blackbody, volatiles, core, water, chemistry } ) {
 
 }
 
+// Tar in the darkest meteorites and comet dust, by mass: insoluble organic
+// matter, about C100 H70 N3 O12 S2 (Sephton 2002, Nat. Prod. Rep. 19, 292).
+const tar = { C: 0.76, H: 0.05, O: 0.12, N: 0.03, S: 0.04 };
+
+/**
+ * An asteroid or comet, condensed like a planet but never squeezed.
+ *
+ * core scales the metal it kept: well above 1 for a shard of a broken core,
+ * near 0 for crust whose iron sank away. water is its share of ice by mass,
+ * and organics its share of tar.
+ */
+export function composeSmallBody( { blackbody, volatiles, core = 1, water = 0, organics = 0, chemistry } ) {
+
+	const matter = condense( { blackbody, volatiles, core, water, chemistry } );
+	const { mass, layers } = matter;
+	// Carbon frozen as methane and carbon dioxide, rather than in rock or tar.
+	matter.iceCarbon = layers.water * 0.16 * 0.36 * ( 1 - smooth( blackbody, 70, 175 ) ) * ( 1 - organics );
+	if ( organics > 0 ) {
+
+		for ( const key in mass ) mass[ key ] *= 1 - organics;
+		for ( const key in tar ) mass[ key ] = ( mass[ key ] ?? 0 ) + organics * tar[ key ];
+		for ( const key in layers ) layers[ key ] *= 1 - organics;
+		layers.rock += organics;
+
+	}
+
+	return matter;
+
+}
+
 // A giant is the gas it swept up, over a core of rock and ice.
 function envelope( { gas, water, blackbody, chemistry } ) {
 

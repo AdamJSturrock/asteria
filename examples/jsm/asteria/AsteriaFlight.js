@@ -341,6 +341,8 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		const high = altitude > 45000;
 		if ( rim ) rim.visible = high;
 		camera.far = Math.max( 480000, 1.5 * horizon, high ? horizon + 0.34 * radius : 0 );
+		// Rings reach far past the horizon, out to 2.56 radii from the centre.
+		if ( planet.rings ) camera.far = Math.max( camera.far, altitude + 3.3 * radius );
 		camera.updateProjectionMatrix();
 		if ( ! detached ) {
 
@@ -434,7 +436,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		return skylight;
 
-	}, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
+	}, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, scene, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
 
 }
 
@@ -1878,7 +1880,13 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, prepare, update, dayRate, stage, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get surfaceObserver() {
+	return { launch, prepare, update, dayRate, stage, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get frame() {
+
+		// The flight's own scene, for drawing things beside the ship. Its axes
+		// are the host's turned by the inverse of inverseNorth, in metres.
+		return world ? { scene: world.scene, camera: world.camera, inverseNorth: world.inverseNorth } : null;
+
+	}, get surfaceObserver() {
 
 		return world ? world.observe( position, yaw, height ) : null;
 

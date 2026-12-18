@@ -12,7 +12,7 @@
 // All GPU memory is shared by every ring, since the pilot is only ever inside one.
 import * as THREE from 'three/webgpu';
 import {
-	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, modelViewProjection, positionGeometry, positionWorld,
+	Fn, If, atomicAdd, atomicLoad, atomicStore, computeKernel, float, instanceIndex, instancedArray, mix, modelViewProjection, positionGeometry,
 	sampler, storage, texture, texture3D, uint, uintBitsToFloat, uniform, uniformArray, unpackHalf2x16, unpackUnorm4x8, varying, vec2, vec3, vec4, vertexIndex, wgslFn
 } from 'three/tsl';
 import { RING_INNER, RING_OUTER, RING_SAMPLES, ringProfile } from './AsteriaGasGiant.js';
@@ -499,7 +499,11 @@ function createEngine( renderer ) {
 	volume.minFilter = volume.magFilter = THREE.LinearFilter;
 	volume.needsUpdate = true;
 	const grains = texture3D( volume, vec3( 0 ) );
+	// The blocks join the scene that holds the ship for one pass, so they cost no pass of their own.
+	const group = new THREE.Group();
+	group.name = 'Ring field';
 	const scene = new THREE.Scene();
+	scene.add( group );
 	const camera = new THREE.PerspectiveCamera();
 	camera.coordinateSystem = renderer.coordinateSystem;
 	// One block's light and colour, read where it is shaded rather than carried from every vertex.
@@ -558,7 +562,7 @@ function createEngine( renderer ) {
 		const mesh = new THREE.Mesh( geometry, material );
 		mesh.name = 'Ring ice ' + l;
 		mesh.frustumCulled = false;
-		scene.add( mesh );
+		group.add( mesh );
 
 	} );
 
@@ -573,7 +577,7 @@ function createEngine( renderer ) {
 			return ready;
 
 		},
-		tileData, tileKeys, frustum, camera, args,
+		tileData, tileKeys, frustum, camera, args, group,
 		uniforms: { seed, phase, metres, camY, eye, light, focal, reach, ship, bubble, planes, sunlight, body, planet, gain },
 		// Upload a ring's table the first time it is drawn after another.
 		own( field, values ) {
@@ -593,8 +597,6 @@ function createEngine( renderer ) {
 			renderer.compute( reset );
 			if ( view > 0 ) renderer.compute( cull, view * TILE * TILE );
 			renderer.compute( clamp );
-			renderer.clearDepth();
-			renderer.render( scene, camera );
 
 		},
 		plan() {
@@ -638,7 +640,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 	const ringEye = new THREE.Vector3(), ringLight = new THREE.Vector3(), up = new THREE.Vector3( 0, 1, 0 );
 	const toRing = new THREE.Quaternion(), spin = new THREE.Quaternion(), turn = new THREE.Quaternion(), offset = new THREE.Vector3();
 	const trail = new THREE.Vector3(), back = new THREE.Quaternion();
-	const pixels = new THREE.Vector2(), walls = new Float64Array( 24 );
+	const pixels = new THREE.Vector2(), walls = new Float64Array( 24 ), worldTurn = new THREE.Quaternion();
 	let near = false, live = false, close = false, cells = 280, budget = 1, frames = 0, reading = false, sheet = null;
 	idle( () => shapes() );
 
@@ -673,8 +675,10 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		map.anisotropy = 4;
 		map.needsUpdate = true;
 		const rings = texture( map, vec2( 0 ) );
-		const here = uniform( new THREE.Vector3() ), sun = uniform( new THREE.Vector3( 0, 1, 0 ) ), anchor = uniform( new THREE.Vector2() );
-		const point = here.add( positionWorld.div( metres ) );
+		const here = uniform( new THREE.Vector3() ), sun = uniform( new THREE.Vector3( 0, 1, 0 ) ), anchor = uniform( new THREE.Vector2() ), drop = uniform( new THREE.Vector3() );
+		// From the eye in the ring's frame, in metres.
+		const rel = varying( positionGeometry.mul( PATCH ).add( drop ) );
+		const point = here.add( rel.div( metres ) );
 		const colour = giantRing( { rings, ringsSampler: sampler( rings ), point: vec3( point.x, point.z, 0 ), eye: here, light: sun, sunlight, body: uniform( body ) } );
 		const material = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, side: THREE.DoubleSide } );
 		material.name = 'Ring sheet near';
@@ -685,19 +689,22 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			return vec4( p.xy, p.w, p.w );
 
 		} )();
-		const d = positionWorld.length();
+		const d = rel.length();
 		const left = ringLeft( { d, reach: reach.mul( metres ), low, haze: float( HAZE ), dust: dustAt( vec2( point.x, point.z ).length() ) } );
-		const grain = ringGrain( { at: positionWorld, anchor } );
+		const grain = ringGrain( { at: rel, anchor } );
 		material.colorNode = colour.rgb.mul( grain.y ).mul( gain ?? 1 );
 		material.opacityNode = ringHalf( { alpha: colour.a, left: left.mul( grain.x ), d, radius: float( PATCH ), near: float( 1 ) } );
 		const geometry = new THREE.RingGeometry( 0, 1, 160, 48 ).rotateX( - Math.PI / 2 );
 		const mesh = new THREE.Mesh( geometry, material );
+		mesh.name = 'Ring sheet near';
 		mesh.frustumCulled = false;
 		mesh.scale.setScalar( PATCH );
-		const scene = new THREE.Scene();
-		scene.add( mesh );
-		const camera = new THREE.PerspectiveCamera();
-		return { scene, camera, mesh, here, sun, anchor, dispose() {
+		// Before any other see-through part of the ship, which it would cover.
+		mesh.renderOrder = - 1;
+		const group = new THREE.Group();
+		group.name = 'Ring sheet near';
+		group.add( mesh );
+		return { group, mesh, here, sun, anchor, drop, dispose() {
 
 			geometry.dispose();
 			material.dispose();
@@ -765,34 +772,49 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			const cx = ringEye.x * metres + offset.x, cy = ringEye.y * metres + offset.y, cz = ringEye.z * metres + offset.z;
 			turn.copy( toRing ).multiply( view.quaternion );
 			const cockpit = view.position.lengthSq() < 1;
-			const clear = renderer.autoClear;
-			renderer.autoClear = false;
-			const sheetDraw = () => {
+			// Everything here is drawn in the ship's own pass, in the frame of the
+			// scene that holds it: the ship at the origin and world axes.
+			const hull = view.parent;
+			worldTurn.copy( toRing ).invert();
+			const lend = [];
+			const place = group => {
 
-				if ( ! close ) return;
+				group.position.copy( view.position );
+				group.quaternion.copy( worldTurn );
+				group.updateMatrixWorld( true );
+				hull.add( group );
+				lend.push( group );
+
+			};
+
+			if ( close ) {
+
 				sheet ??= nearSheet();
-				const { scene, camera, mesh, here, sun, anchor } = sheet;
-				camera.fov = view.fov;
-				camera.aspect = view.aspect;
-				camera.zoom = view.zoom;
-				camera.near = 1;
-				camera.far = 2 * PATCH;
-				camera.updateProjectionMatrix();
-				camera.quaternion.copy( turn );
-				camera.updateMatrixWorld();
-				mesh.position.set( 0, - cy, 0 );
-				here.value.set( cx / metres, cy / metres, cz / metres );
-				sun.value.copy( ringLight );
-				anchor.value.set( ( cx % 4096 + 4096 ) % 4096, ( cz % 4096 + 4096 ) % 4096 );
-				renderer.render( scene, camera );
+				sheet.drop.value.set( 0, - cy, 0 );
+				sheet.here.value.set( cx / metres, cy / metres, cz / metres );
+				sheet.sun.value.copy( ringLight );
+				sheet.anchor.value.set( ( cx % 4096 + 4096 ) % 4096, ( cz % 4096 + 4096 ) % 4096 );
+				place( sheet.group );
+
+			}
+
+			// The lens reaches as far as the blocks, and in chase view starts a metre
+			// out: the hull is a hundred metres away, so depth keeps its precision.
+			const lens = { near: view.near, far: view.far };
+			const before = hull.onAfterRender;
+			hull.onAfterRender = function ( ...args ) {
+
+				for ( const group of lend ) hull.remove( group );
+				view.near = lens.near;
+				view.far = lens.far;
+				view.updateProjectionMatrix();
+				hull.onAfterRender = before;
+				before.apply( this, args );
 
 			};
 
 			if ( ! live ) {
 
-				renderer.clearDepth();
-				sheetDraw();
-				renderer.autoClear = clear;
 				field.cpu = performance.now() - began;
 				return;
 
@@ -899,8 +921,10 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			u.gain.value = gain ? gain.value : 1;
 			field.tiles = count;
 			engine.draw( count );
-			sheetDraw();
-			renderer.autoClear = clear;
+			place( engine.group );
+			view.near = cockpit ? view.near : 1;
+			view.far = Math.max( view.far, camera.far );
+			view.updateProjectionMatrix();
 			field.cpu = performance.now() - began;
 			// Pull the reach in before a level fills up, and let it out again slowly.
 			if ( count > 0.85 * MAX_TILES ) budget = Math.max( 0.3, budget * 0.95 );

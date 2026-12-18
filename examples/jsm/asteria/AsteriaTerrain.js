@@ -4,6 +4,7 @@ import { PERIOD, createGround } from './AsteriaGround.js';
 import { createRelief } from './AsteriaRelief.js';
 import { applyDistantWater } from './AsteriaWater.js';
 import { applyRivers, createBasin, findBanks } from './AsteriaRivers.js';
+import { applyShore, hasLiquidOcean } from './AsteriaShore.js';
 
 // X and Z are tangent-plane metres. Keep one absolute height function for
 // contact, vegetation, shoreline depth and all levels of the terrain mesh.
@@ -11,7 +12,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	const surface = planet.surface;
 	const ocean = surface === 'ocean';
-	const wet = surface === 'earth' || ocean;
+	const wet = hasLiquidOcean( surface );
 	const icy = surface === 'ice';
 	const desert = surface === 'desert' || surface === 'cloud';
 	const lava = surface === 'lava';
@@ -452,6 +453,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	}
 
 	const water = wet ? applyDistantWater( solid, radius, seed, clock ) : null;
+	if ( water ) applyShore( solid, { radius, seed, water, clock, ground } );
 	if ( basin ) applyRivers( solid, basin, radius, water, clock );
 	const material = solid.clone();
 	material.transparent = true;

@@ -532,9 +532,10 @@ fn ringSparkle(dir: vec3f, light: vec3f) -> f32 {
 // Where the floor meets the horizon it thins into separate grains instead of
 // ending in a line: cells of the sky about a pixel across, fixed to the ring,
 // which thin and vary the more the closer to the horizon they lie. s: how far
-// from the horizon, as a sine; span: from how far it starts. Returns cover and brightness.
+// from the horizon, as a sine; span: from how far it starts; fade: 1 to thin
+// to nothing at the horizon, as from the ring's shadowed side. Returns cover and brightness.
 const ringThin = wgslFn( `
-fn ringThin(dir: vec3f, s: f32, span: f32) -> vec2f {
+fn ringThin(dir: vec3f, s: f32, span: f32, fade: f32) -> vec2f {
 	let size = max(length(fwidth(dir))*1.15,1e-5);
 	let t = 1.0-smoothstep(0.003,span,s);
 	if (t <= 0.0) { return vec2f(1.0); }
@@ -543,7 +544,9 @@ fn ringThin(dir: vec3f, s: f32, span: f32) -> vec2f {
 	let g = ringHash((c.x*83492791u) ^ (c.y*73856093u) ^ 29u);
 	let u = f32(g >> 8u)/16777216.0;
 	let v = f32(g & 255u)/255.0;
-	return vec2f(1.0-t*(0.3+0.65*u),1.0+t*(0.5*v-0.15));
+	// Seen from the shadowed side fewer and fewer grains remain, none at the horizon itself.
+	let cover = mix(1.0-t*(0.3+0.65*u),smoothstep(1.2*t-0.1,1.2*t+0.1,u),fade);
+	return vec2f(cover,1.0+t*(0.5*v-0.15));
 }
 `, [ ringHash ] );
 
@@ -940,7 +943,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		// Seen from its shadowed side the ring's edge has no bright haze to merge
 		// into, so it thins out over a wider band, the planet showing between grains.
 		const below = select( drop.y.negate().mul( sun.y ).lessThan( 0 ), float( 1 ), float( 0 ) );
-		const thin = ringThin( { dir: rel.normalize(), s: rel.y.abs().div( d.max( 1e-3 ) ), span: mix( float( 0.06 ), float( 0.13 ), below ) } );
+		const thin = ringThin( { dir: rel.normalize(), s: rel.y.abs().div( d.max( 1e-3 ) ), span: mix( float( 0.06 ), float( 0.13 ), below ), fade: below } );
 		const day = colour.rgb.mul( grain.y ).mul( shade ).mul( thin.y );
 		material.colorNode = day.add( sunlight.mul( ringGlint( { at: rel, anchor, light: sun } ).mul( low ).mul( 9 ) ) ).mul( gain ?? 1 );
 		// Its grain thins it only where the ring is thin: never see stars through a dense one.

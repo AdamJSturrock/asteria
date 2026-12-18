@@ -550,6 +550,16 @@ export function createGround( { planet, radius, east, south, beds = 0 } ) {
 
 	}
 
-	return { apply, dispose, layers: list, gain, normal, sand: sandOut, grain: grainOut, update: set.update, bake: set.bake, ready: set.ready };
+	// Upload this frame's layer even while no ground is drawn yet, so the
+	// bake reaches the GPU during the approach, a layer a frame.
+	function prepare( renderer ) {
+
+		set.update();
+		renderer.initTexture?.( set.colour );
+		renderer.initTexture?.( set.normal );
+
+	}
+
+	return { apply, dispose, layers: list, gain, normal, sand: sandOut, grain: grainOut, update: set.update, prepare, bake: set.bake, ready: set.ready };
 
 }

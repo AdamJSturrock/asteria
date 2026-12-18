@@ -274,6 +274,80 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
+	// A shader is built the first time something is drawn, and that holds up
+	// the frame: a quarter of a second for the ground, more for everything lit.
+	// Build them while the view is still high and the ground is hidden, a few
+	// milliseconds a frame, so nothing new has to be built in the descent.
+	// The ship is drawn on its own above 4 km and in this scene below it.
+	// Some layers add meshes as their models arrive, so look again each frame.
+	const warmed = new WeakSet(), warming = [];
+	let computeWarmed = false, looked = 0, waited = 0;
+	function warm( renderer, high ) {
+
+		if ( ! renderer.compileAsync || unbuilt.length > 0 ) return;
+		// Let the first frames of the flight, which build the scene, pass first.
+		if ( ++ waited < 45 ) return;
+		if ( high ) terrain?.prepare?.( renderer );
+		if ( ! computeWarmed ) {
+
+			computeWarmed = true;
+			for ( const job of [ flora?.forest?.field, terrain?.water?.waves ] ) {
+
+				if ( job?.warm ) Promise.resolve( job.warm( renderer ) ).catch( () => {} );
+
+			}
+
+		}
+
+		// Low down, look again now and then for meshes that arrived late.
+		if ( warming.length === 0 && ( high || ++ looked % 30 === 0 ) ) {
+
+			for ( const layer of [ ...scene.children, ship.group ] ) {
+
+				if ( layer.isLight || layer === camera ) continue;
+				layer.traverse( object => {
+
+					if ( ( object.isMesh || object.isPoints || object.isLine || object.isSprite ) && ! warmed.has( object ) ) {
+
+						warmed.add( object );
+						warming.push( object );
+
+					}
+
+				} );
+
+			}
+
+		}
+
+		const start = performance.now();
+		while ( warming.length > 0 && performance.now() - start < 4 ) {
+
+			const object = warming.shift();
+			const changed = [];
+			for ( let o = object; o; o = o.parent ) {
+
+				if ( ! o.visible ) {
+
+					changed.push( o );
+					o.visible = true;
+
+				}
+
+			}
+
+			const culled = object.frustumCulled;
+			object.frustumCulled = false;
+			// The scene is projected before the first await, so the object is
+			// drawn as visible only for this call.
+			renderer.compileAsync( object, camera, scene ).catch( () => {} );
+			object.frustumCulled = culled;
+			for ( const o of changed ) o.visible = false;
+
+		}
+
+	}
+
 	// A soft contact shadow gives the landing gear a reference as it settles.
 	const contact = new Uint8Array( 4 * 64 * 64 );
 	for ( let i = 0; i < 4096; ++ i ) {
@@ -464,6 +538,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		}
 
 		if ( unbuilt.length > 0 ) build( altitude );
+		else warm( renderer, altitude > 90000 );
 		sky.update( x, z, altitude, time );
 		// Above the far range there is nothing near enough to shade. Measure from
 		// the ground, not the sea, or shadows on high land never move.

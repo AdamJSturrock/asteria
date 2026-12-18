@@ -425,6 +425,8 @@ export function createForestField( {
 			mesh.name = 'Distant forest ' + kind + '.' + l;
 			mesh.frustumCulled = false;
 			mesh.userData.shadow = !! part.shadow;
+			// Set now, as place() does, so shaders built ahead of time match.
+			mesh.castShadow = mesh.receiveShadow = mesh.userData.shadow;
 			mesh.userData.level = l;
 			group.add( mesh );
 			meshes.push( mesh );
@@ -712,8 +714,15 @@ export function createForestField( {
 
 	const middle = ( list ) => list.length ? [ ...list ].sort( ( a, b ) => a - b )[ list.length >> 1 ] : 0;
 
+	/** Build the search's compute shaders ahead of its first frame. */
+	function warm( renderer ) {
+
+		return renderer.compileComputeAsync?.( [ reset, blocksPass, aim, treesPass, everyPass, finish ] );
+
+	}
+
 	return {
-		group, uniforms: u, cells: N, setLadder, place, search, readCounts,
+		group, uniforms: u, cells: N, setLadder, place, search, readCounts, warm,
 		get cull() {
 
 			return cull;

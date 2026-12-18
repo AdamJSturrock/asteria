@@ -228,12 +228,20 @@ export function createOutpost( { scene, planet, seed, sun, terrain, natural } ) 
 
 	function update( x, z, altitude, time ) {
 
-		group.visible = Math.abs( altitude ) < 6000 && Math.hypot( x - east, z - north ) < 6000;
-		if ( ! group.visible ) return;
+		// The lamps stay in the scene and go dark when far. Adding or removing a
+		// light rebuilds the shader of everything lit, which froze the descent.
+		const near = Math.abs( altitude ) < 6000 && Math.hypot( x - east, z - north ) < 6000;
 		const night = 1 - THREE.MathUtils.smoothstep( sun.y, - 0.12, 0.25 );
+		for ( const child of group.children ) {
+
+			if ( child.isPointLight ) child.intensity = near ? 9 + 60 * night : 0;
+			else child.visible = near;
+
+		}
+
+		if ( ! near ) return;
 		lamp.color.setScalar( 1.12 + night * 0.65 );
 		signal.color.setScalar( 0.6 + 7 * Math.pow( Math.max( 0, Math.cos( time * 4 ) ), 12 ) );
-		for ( const child of group.children ) if ( child.isPointLight ) child.intensity = 9 + 60 * night;
 
 	}
 

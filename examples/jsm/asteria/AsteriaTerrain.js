@@ -529,6 +529,27 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// How much snow each sample gathers, from -1 to 1 (AsteriaWear.js).
 	const drifts = new Float32Array( count );
 
+	// Hidden stand-ins with a ring's vertex layout, one per material. The
+	// flight builds their shaders and uploads the ground textures from orbit,
+	// before the first ring exists, instead of in the frame the ground appears.
+	for ( const shader of [ material, solid ] ) {
+
+		const geometry = new THREE.BufferGeometry();
+		for ( const [ name, size ] of [ [ 'position', 3 ], [ 'color', 4 ], [ 'uv', 2 ], [ 'normal', 3 ], [ 'elevation', 1 ], [ 'cover', 4 ] ] ) {
+
+			geometry.setAttribute( name, new THREE.BufferAttribute( new Float32Array( 3 * size ), size ) );
+
+		}
+
+		geometry.setIndex( new THREE.BufferAttribute( new Uint16Array( 3 ), 1 ) );
+		const stand = new THREE.Mesh( geometry, shader );
+		stand.name = 'Ground shader warm-up';
+		stand.receiveShadow = true;
+		stand.visible = false;
+		group.add( stand );
+
+	}
+
 	function createLevel() {
 
 		const geometry = new THREE.BufferGeometry();
@@ -1108,7 +1129,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
-	return { setFade, update, survey, heightAt, riverAt, biomeAt, drynessAt, levelNear, landingMargin, water, dispose, ready: ground.ready, get revision() {
+	return { setFade, update, prepare: renderer => ground.prepare( renderer ), survey, heightAt, riverAt, biomeAt, drynessAt, levelNear, landingMargin, water, dispose, ready: ground.ready, get revision() {
 
 		return revision;
 

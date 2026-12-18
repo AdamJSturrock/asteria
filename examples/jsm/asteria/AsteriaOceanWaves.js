@@ -734,6 +734,8 @@ export function createOceanWaves( seed = 1337 ) {
 		lengths: CASCADE_LENGTHS,
 		maxMip: OCEAN_MAX_MIP,
 		step,
+		// Build the compute shaders ahead of the first step.
+		warm: renderer => renderer.compileComputeAsync?.( initPasses ),
 		dispose
 	};
 

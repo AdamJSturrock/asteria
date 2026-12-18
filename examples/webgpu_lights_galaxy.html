@@ -8493,7 +8493,10 @@
 					localLight.value.copy( lightOrigin ).sub( mesh.position ).normalize().applyQuaternion( planetInverse );
 					for ( const moon of moons ) {
 
-						if ( moon.days === undefined ) moon.days = days;
+						// Cap a moon's drawn speed only during the time-lapse. Outside it, and
+						// after a jump such as the Timeline, moons rejoin the real clock.
+						const jump = Math.abs( deltaDays ) > 4 * dt * planetary.timeRate + 1;
+						if ( moon.days === undefined || systemTimeBlend <= 0 || jump ) moon.days = days;
 						else moon.days = advanceMoonDays( moon.days, deltaDays, moon.period, dt );
 						positionAt( moon.mesh.position, moon, moon.days, moon.phase, moon.tilt, moon.d * size ).applyQuaternion( tilt ).add( mesh.position );
 						moon.worldSize = moon.size * body.worldSize;

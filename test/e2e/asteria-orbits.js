@@ -1,7 +1,10 @@
 // CPU regression checks. Run with node test/e2e/asteria-orbits.js.
 import assert from 'node:assert/strict';
 import { Vector3 } from 'three/webgpu';
-import { AU_KM, solarMoons, scaleSystem, positionAt, orbitalSpeedKmS } from '../../examples/jsm/asteria/AsteriaOrbits.js';
+import {
+	AU_KM, MOON_MIN_ORBIT_SECONDS, REALISTIC_DAYS_PER_SECOND, SYSTEM_MAX_DAYS_PER_SECOND, SYSTEM_MIN_ORBIT_SECONDS,
+	SYSTEM_ORBIT_SECONDS, advanceMoonDays, orbitalSpeedKmS, positionAt, scaleSystem, solarMoons, systemTimeRate
+} from '../../examples/jsm/asteria/AsteriaOrbits.js';
 
 function near( actual, expected, tolerance = 1e-10 ) {
 
@@ -58,3 +61,29 @@ for ( const day of [ 0, 1, 8, 23, 200 ] ) {
 	near( primary.addScaledVector( secondary, pair.ratio ).length(), 0 );
 
 }
+
+// System time-lapse rate and moon anti-aliasing cap.
+const solPeriods = [ 87.969, 224.701, 365.256, 686.98, 4332.59, 10755.7, 30687.2, 60190 ];
+const solRate = systemTimeRate( solPeriods );
+near( 87.969 / solRate, SYSTEM_ORBIT_SECONDS, 1e-9 );
+near( systemTimeRate( [ ...solPeriods ].reverse() ), solRate, 1e-12 );
+assert( 87.969 / solRate >= 30 && 87.969 / solRate <= 60, 'Sol inner orbit in 30-60 s' );
+near( 3 / systemTimeRate( [ 3, 25 ] ), SYSTEM_ORBIT_SECONDS, 1e-9 );
+const shortRate = systemTimeRate( [ 0.05 ] );
+assert( 0.05 / shortRate >= SYSTEM_MIN_ORBIT_SECONDS - 1e-9, 'Ultra-short inner planet does not strobe' );
+const outerRate = systemTimeRate( [ 30687.2, 60190 ] );
+near( outerRate, SYSTEM_MAX_DAYS_PER_SECOND, 1e-12 );
+assert( outerRate > REALISTIC_DAYS_PER_SECOND, 'Outer-giant-only system still moves' );
+const binaryRate = systemTimeRate( [ 600 ], 15 );
+assert( 15 / binaryRate >= SYSTEM_MIN_ORBIT_SECONDS - 1e-9, 'Close binary does not strobe' );
+near( systemTimeRate( [] ), REALISTIC_DAYS_PER_SECOND, 1e-12 );
+
+const dt = 0.5;
+const solStep = solRate * dt;
+near( advanceMoonDays( 10, 0, 0.3187, dt ), 10 );
+near( advanceMoonDays( 10, solStep, 27.322, dt ), 10 + solStep );
+const phobosNext = advanceMoonDays( 10, solStep, 0.3187, dt );
+near( ( phobosNext - 10 ) / dt, 0.3187 / MOON_MIN_ORBIT_SECONDS, 1e-12 );
+const ioNext = advanceMoonDays( 10, solStep, 1.769, dt );
+near( ( ioNext - 10 ) / dt, 1.769 / MOON_MIN_ORBIT_SECONDS, 1e-12 );
+near( advanceMoonDays( 10, solStep, 0.3187, 0 ), 10 + solStep );

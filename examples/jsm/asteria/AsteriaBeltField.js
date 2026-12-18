@@ -32,12 +32,13 @@ const FAR = 1.5e6;
 // evenly, and stays well under the brightness of a sunlit rock face. Rock is
 // paler than the true belt, softly shaded, lit from round about by the haze
 // and rimmed when backlit; far rock fades into the haze.
-const HAZE_BACK = 0.35, HAZE_FORWARD = 0.7, HAZE_EVEN = 0.45, HAZE_GAIN = 1.4, HAZE_TONE = 0.24;
-// Inside a belt, a thin layer of the field's own unresolved specks lies
-// along the plane in every direction, so the horizon glows all round.
-const LAYER = 0.9, LAYER_WIDTH = 0.22;
+const HAZE_BACK = 0.35, HAZE_FORWARD = 0.55, HAZE_EVEN = 0.45, HAZE_GAIN = 3.2, HAZE_TONE = 0.24;
+// Inside a belt, a layer of the field's own unresolved specks lies along
+// the plane in every direction, so the horizon glows all round, fading
+// gently above and below it.
+const LAYER = 0.75, LAYER_WIDTH = 0.42;
 const WRAP = 0.3, RIM = 0.9, SKY = 1.2, FOG = 0.45;
-const LIFT = 1.3, LIFT_FLOOR = 0.06, LIGHT_FLOOR = 0.7;
+const LIFT = 1.3, LIFT_FLOOR = 0.06, LIGHT_FLOOR = 0.7, ROCK_TONE = 0.22;
 
 const clamp = ( v, a, b ) => Math.max( a, Math.min( b, v ) );
 
@@ -399,11 +400,13 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	};
 
 	const layer = uniform( 1 ); // 1 inside the belt, 0 outside
+	const hazeGain = uniform( HAZE_GAIN );
 	const glowOf = ( depth, dir ) => {
 
 		const thick = depth.add( dir.y.div( LAYER_WIDTH ).pow2().negate().exp().mul( layer.mul( LAYER ) ) );
+		// Raised to 1.5, so the haze gathers along the plane without a hard edge.
 		const veil = thick.negate().exp().oneMinus();
-		return hazeColour.mul( sunlight ).mul( veil.mul( veil ) ).mul( phaseOf( dir ) ).mul( hazeLight.mul( HAZE_GAIN ) );
+		return hazeColour.mul( sunlight ).mul( veil.mul( veil.sqrt() ) ).mul( phaseOf( dir ) ).mul( hazeLight.mul( hazeGain ) );
 
 	};
 
@@ -556,15 +559,15 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		// haze changes fastest.
 		const clip = cameraProjectionMatrix.mul( vec4( modelViewMatrix.mul( vec4( positionGeometry, 0 ) ).xyz, 1 ) );
 		hazeMaterial.vertexNode = vec4( clip.xy, clip.w.mul( 0.9999999 ), clip.w );
-		// The haze follows how much of the belt the view runs through, squared
-		// so it gathers along the plane and the sky out of the plane stays dark.
+		// The haze follows how much of the belt the view runs through, so it
+		// gathers along the plane and the sky out of the plane stays darker.
 		// Worked out per vertex: it changes slowly across the sky.
 		const depth = hazeColumnGPU( eyeAU, positionGeometry.normalize(), shape, cloud ).mul( hazeScale );
 		hazeMaterial.colorNode = varying( glowOf( depth, positionGeometry.normalize() ) );
 
 	}
 
-	const haze = new THREE.Mesh( new THREE.SphereGeometry( 1, 72, 48 ), hazeMaterial );
+	const haze = new THREE.Mesh( new THREE.SphereGeometry( 1, 96, 64 ), hazeMaterial );
 	haze.frustumCulled = false;
 	haze.raycast = () => {};
 	haze.renderOrder = 0;
@@ -645,12 +648,23 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 	function setPalette( source ) {
 
+		// Paler than the true belt, the dark kinds most, so the field reads as
+		// sunlit rock; and a dark belt, such as the Trojans, is brightened as a
+		// whole to a set average, keeping its kinds' colours apart.
+		const lifted = source.palette.map( rgb => rgb.map( c => c * ( 1 + ( LIFT - 1 ) * tune.lift ) + LIFT_FLOOR * tune.lift ) );
+		let mean = 0, from = 0;
+		lifted.forEach( ( rgb, i ) => {
+
+			mean += ( 0.2126 * rgb[ 0 ] + 0.7152 * rgb[ 1 ] + 0.0722 * rgb[ 2 ] ) * ( source.cumulative[ i ] - from );
+			from = source.cumulative[ i ];
+
+		} );
+		const gain = Math.max( 1, ROCK_TONE * tune.lift / Math.max( mean, 1e-3 ) );
 		averaged.setRGB( 0, 0, 0 );
 		let before = 0;
 		for ( let i = 0; i < 8; i ++ ) {
 
-			// Paler than the true belt, the dark kinds most, so the field reads as sunlit rock.
-			const k = Math.min( i, source.palette.length - 1 ), rgb = source.palette[ k ].map( c => c * ( 1 + ( LIFT - 1 ) * tune.lift ) + LIFT_FLOOR * tune.lift );
+			const k = Math.min( i, source.palette.length - 1 ), rgb = lifted[ k ].map( c => c * gain );
 			palette.array[ i ].set( rgb[ 0 ], rgb[ 1 ], rgb[ 2 ], source.metal[ k ] ?? 0 );
 			const share = i < source.palette.length ? source.cumulative[ i ] - before : 0;
 			before = source.cumulative[ i ] ?? 1;
@@ -692,7 +706,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	}
 
 	// Gains for trying the look in a running page.
-	const tune = { haze: 1, crowd: 1, sky: 1, fog: 1, lift: 1, compute: true, specks: true, rocks: true, mist: true, proxies: true };
+	const tune = { haze: 1, glow: 1, crowd: 1, sky: 1, fog: 1, lift: 1, compute: true, specks: true, rocks: true, mist: true, proxies: true };
 
 	return {
 		root, tune,
@@ -800,6 +814,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			hazeLight.value = mist * tune.haze;
 			layer.value = inside ? 1 : 0;
 			skyGain.value = SKY * tune.sky;
+			hazeGain.value = HAZE_GAIN * tune.glow;
 			fogGain.value = FOG * tune.fog;
 			haze.visible = tune.mist;
 

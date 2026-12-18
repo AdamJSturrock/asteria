@@ -184,7 +184,7 @@ export function rockGeometry( seed, detail, { lobes = false, roughness = 0.32, c
  * such as sunlight scattered off the ring a chunk sits in. lift: 0 to 1, how
  * far towards the paler rock and field light of Stylised belts.
  */
-export function rockMaterial( albedo, light, sunlight, instanced = false, fill = null, lift = null ) {
+export function rockMaterial( albedo, light, sunlight, instanced = false, fill = null, lift = null, lifted = null ) {
 
 	const material = new THREE.MeshBasicNodeMaterial();
 	const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
@@ -196,7 +196,7 @@ export function rockMaterial( albedo, light, sunlight, instanced = false, fill =
 	let tone = uniform( albedo ), around = fill ?? vec3( 0.03, 0.04, 0.055 ), glow = float( 0 );
 	if ( lift ) {
 
-		tone = mix( tone, uniform( albedo.clone().multiplyScalar( 1.3 ).addScalar( 0.06 ) ), lift );
+		tone = mix( tone, uniform( lifted ?? albedo.clone().multiplyScalar( 1.3 ).addScalar( 0.06 ) ), lift );
 		around = mix( around, sunlight.mul( 0.16 ), lift );
 		// Backlit, dust on the rim glows, as on the crowded field's rocks.
 		const view = positionView.normalize();
@@ -227,6 +227,18 @@ const starlightAt = ( out, irradiance, luminosity, d, floor = 0.4 ) => out.copy(
 function createField( belt, anchor, { luminosity, irradiance, quality, tilt, styled } ) {
 
 	const data = rockField( belt, quality > 0.6 ? 1400 : 600 );
+	// Stylised rock, paler and with a dark belt brightened to a set average,
+	// as in the crowded field round it.
+	const paler = family => boost( family.surface.rgb, 1.1 ).multiplyScalar( 1.3 ).addScalar( 0.06 );
+	let mean = 0;
+	for ( const family of belt.families ) {
+
+		const { r, g, b } = paler( family );
+		mean += ( 0.2126 * r + 0.7152 * g + 0.0722 * b ) * family.share;
+
+	}
+
+	const lifted = family => paler( family ).multiplyScalar( Math.max( 1, 0.22 / Math.max( mean, 1e-3 ) ) );
 	const { hero } = data;
 	const group = new THREE.Group();
 	group.name = belt.name + ' up close';
@@ -237,7 +249,7 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt, sty
 	const km = 1 / AU_KM;
 	const shapes = [ 0, 1, 2, 3 ].map( i => rockGeometry( hero.seed + 17 + i * 101, 2, { craters: 6 } ) );
 	const heroMesh = new THREE.Mesh( rockGeometry( hero.seed, quality > 0.6 ? 6 : 5, { craters: 60, roughness: 0.3, round: THREE.MathUtils.smoothstep( hero.radius, 120, 320 ) } ),
-		rockMaterial( boost( hero.family.surface.rgb, 1.1 ), light, sunlight, false, null, styled ) );
+		rockMaterial( boost( hero.family.surface.rgb, 1.1 ), light, sunlight, false, null, styled, lifted( hero.family ) ) );
 	heroMesh.name = 'A ' + Math.round( hero.radius * 2 ) + ' km ' + hero.family.name.toLowerCase() + ' body';
 	heroMesh.scale.setScalar( hero.radius * km );
 	heroMesh.raycast = () => {};
@@ -255,7 +267,7 @@ function createField( belt, anchor, { luminosity, irradiance, quality, tilt, sty
 
 	const meshes = [ ...batches.values() ].map( batch => {
 
-		const mesh = new THREE.InstancedMesh( shapes[ batch.shape ], rockMaterial( boost( batch.family.surface.rgb, 1.1 ), light, sunlight, true, null, styled ), batch.rocks.length );
+		const mesh = new THREE.InstancedMesh( shapes[ batch.shape ], rockMaterial( boost( batch.family.surface.rgb, 1.1 ), light, sunlight, true, null, styled, lifted( batch.family ) ), batch.rocks.length );
 		mesh.instanceMatrix.setUsage( THREE.DynamicDrawUsage );
 		mesh.frustumCulled = false;
 		mesh.raycast = () => {};

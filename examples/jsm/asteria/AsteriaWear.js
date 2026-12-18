@@ -88,6 +88,8 @@ function hash( i, j, seed ) {
 // Stripes running down the fall line, from cells about size metres across.
 // Each cell has its own phase and the nearest cell leads, so the grooves
 // wander, fork and stop instead of running in ranks. -1..1, 1 in a groove.
+// Drawing gullies as stripes per cell follows the idea of Rune Skovbo
+// Johansen's erosion filter (2026). This is our own code, not a port.
 function grooves( u, v, ax, ay, size, seed ) {
 
 	const i = Math.floor( u / size ), j = Math.floor( v / size );

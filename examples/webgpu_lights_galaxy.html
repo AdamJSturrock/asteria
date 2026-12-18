@@ -287,6 +287,8 @@
 			#flight-vision[aria-pressed=true], #flight-chart[aria-pressed=true] { color:#062228; background:#b8f5e8 }
 			#flight-hud[data-mode=ascent] :is(#flight-chart,#flight-elements), #flight-elements[hidden] { display:none }
 			#flight-route[hidden], #flight-hud[data-mode=ascent] #flight-route { display:none }
+			#flight-hud[data-mode=micro] :is(#flight-chart,#flight-vision,#flight-route,#flight-projection) { display:none !important }
+			#flight-hud[data-mode=micro] #flight-status { color:#9ef5ea }
 			#flight-hud.cockpit #pilot-hint { display:none }
 			@media(min-width:781px) { #flight-hud.cockpit #flight-bar { bottom:10px } #flight-hud.cockpit #flight-actions { justify-content:space-between; width:96%; max-width:1440px } #flight-hud.cockpit #flight-actions #flight-camera { margin-right:auto } }
 			@media(max-width:780px) { #flight-hud.cockpit #instruments { display:none } #flight-hud.cockpit #flight-deck { bottom:max(110px,13vh) } #flight-hud.cockpit #flight-actions { max-width:350px } }
@@ -451,6 +453,47 @@
 				#planet-scanner .scan-fields { margin-top:4px }
 				#planet-scanner .scan-scroll { margin-bottom:4px }
 			}
+			#scale-ruler { position:fixed; z-index:4; top:178px; bottom:84px; right:max(10px,env(safe-area-inset-right)); width:44px; padding:12px 6px; border:1px solid #a7ceef38; border-radius:16px; background:#071022c8; color:#dce9fa; backdrop-filter:blur(14px); font:11px system-ui,sans-serif; font-variant-numeric:tabular-nums; user-select:none; touch-action:manipulation; transition:width .22s ease,background .2s ease,border-color .2s ease }
+			#scale-ruler:is(:hover,:focus-within,.expanded) { width:236px; z-index:5; background:#071022f0; border-color:#a7ceef5c }
+			#scale-ruler[hidden], body:is(.clean,.intro,.arriving) #scale-ruler, body:has(dialog[open],#begin:not([hidden])) #scale-ruler { display:none !important }
+			#scale-ruler .sr-track { position:relative; width:100%; height:100%; cursor:pointer }
+			#scale-ruler .sr-rail { position:absolute; top:0; bottom:0; right:11px; width:4px; border-radius:4px; background:linear-gradient(to bottom,#8fb8ff44,#b8f5e84d 44%,#8aa4c82b) }
+			#scale-ruler .sr-bands, #scale-ruler .sr-ticks, #scale-ruler .sr-landmarks { position:absolute; inset:0 }
+			#scale-ruler .sr-bands, #scale-ruler .sr-ticks { pointer-events:none }
+			#scale-ruler .sr-band { position:absolute; right:9px; width:8px; border-radius:4px }
+			#scale-ruler .sr-band-visible-light { min-height:5px; background:linear-gradient(to bottom,#ff3b30,#ff9500,#ffd60a,#34c759,#00c7be,#0a84ff,#5e5ce6,#bf5af2); box-shadow:0 0 8px #66d9ff70 }
+			#scale-ruler .sr-band-electron { background:#9eb2c64d; border:1px solid #b8c9dc44 }
+			#scale-ruler .sr-band-unexplored { background:repeating-linear-gradient(-45deg,#b6cce854 0 2px,#09122455 2px 5px); border:1px solid #9ab6d938 }
+			#scale-ruler .sr-band-planck { background:linear-gradient(to bottom,#7ad8e838,#b8f5e878); box-shadow:0 0 6px #8eece250 }
+			#scale-ruler .sr-band-label { position:absolute; right:16px; top:50%; transform:translateY(-50%); white-space:nowrap; font:600 9px ui-monospace,monospace; letter-spacing:.06em; text-transform:uppercase; color:#9cc5db; opacity:0; visibility:hidden; transition:opacity .16s ease }
+			#scale-ruler:is(:hover,:focus-within,.expanded) .sr-band-label { opacity:.82; visibility:visible }
+			#scale-ruler .sr-tick { position:absolute; left:0; right:9px; height:1px; transform:translateY(-50%) }
+			#scale-ruler .sr-tick::after { content:''; position:absolute; right:0; top:0; width:6px; height:1px; background:#a7ceef42 }
+			#scale-ruler .sr-tick.sr-major::after { width:10px; background:#b8f5e880 }
+			#scale-ruler .sr-unit { position:absolute; left:2px; top:50%; transform:translateY(-50%); font:10px/1 ui-monospace,monospace; color:#8ba6c4; white-space:nowrap; opacity:0; visibility:hidden; transition:opacity .16s ease }
+			#scale-ruler:is(:hover,:focus-within,.expanded) .sr-unit { opacity:.9; visibility:visible }
+			#scale-ruler .sr-landmark { position:absolute; right:0; left:0; height:14px; padding:0; border:0; border-radius:8px; background:transparent; color:#d2e2f7; transform:translateY(-50%); display:flex; align-items:center; justify-content:flex-end; pointer-events:auto }
+			#scale-ruler .sr-landmark:hover { background:transparent }
+			#scale-ruler .sr-dot { position:absolute; right:10px; width:6px; height:6px; border-radius:50%; background:#a8d5ec; border:1px solid #041022; transition:transform .14s ease,background .14s ease }
+			#scale-ruler .sr-landmark.sr-human .sr-dot { width:8px; height:8px; right:9px; background:#ffd68a; box-shadow:0 0 6px #ffd68a88 }
+			#scale-ruler .sr-label { position:relative; margin-right:23px; padding:1px 5px; border-radius:6px; font:11px/1.15 system-ui,sans-serif; white-space:nowrap; color:#d4e4f7; transform:translateY(var(--sr-shift,0px)); opacity:0; visibility:hidden; pointer-events:none; transition:opacity .16s ease,color .12s ease,background .12s ease }
+			#scale-ruler:is(:hover,:focus-within,.expanded) .sr-label { opacity:.92; visibility:visible; pointer-events:auto }
+			#scale-ruler .sr-landmark:is(:hover,:focus-visible) { z-index:3 }
+			#scale-ruler .sr-landmark:is(:hover,:focus-visible) .sr-dot { background:#b8f5e8; transform:scale(1.45); box-shadow:0 0 8px #b8f5e8 }
+			#scale-ruler .sr-landmark:is(:hover,:focus-visible) .sr-label { opacity:1; color:#05171a; background:#b8f5e8 }
+			#scale-ruler .sr-landmark:focus-visible { outline:none }
+			#scale-ruler .sr-marker { position:absolute; left:0; right:0; top:50%; transform:translateY(-50%); pointer-events:none; z-index:4 }
+			#scale-ruler .sr-pointer { position:absolute; right:4px; top:50%; width:18px; height:2px; border-radius:2px; transform:translateY(-50%); background:#b8f5e8; box-shadow:0 0 8px #8af7e8 }
+			#scale-ruler .sr-readout { position:absolute; right:calc(100% + 12px); top:50%; transform:translateY(-50%); padding:3px 8px; border:1px solid #9ff2e666; border-radius:10px; background:#071429e8; color:#b8f5e8; font:600 11px/1.2 ui-monospace,monospace; white-space:nowrap; box-shadow:0 2px 10px #0009 }
+			#scale-ruler .sr-readout:empty { display:none }
+			@media(pointer:coarse) { #flight-lift { right:56px } }
+			@media(max-height:650px) { #scale-ruler { top:130px; bottom:68px } }
+			@media(max-width:720px) {
+				#scale-ruler { top:144px; bottom:76px; right:max(6px,env(safe-area-inset-right)); width:38px }
+				#scale-ruler:is(:hover,:focus-within,.expanded) { width:min(228px,calc(100vw - 24px)) }
+				#scale-ruler .sr-readout { font-size:10px; padding:2px 6px; right:calc(100% + 8px) }
+			}
+			@media(prefers-reduced-motion:reduce) { #scale-ruler, #scale-ruler * { transition:none !important } }
 		</style>
 	</head>
 	<body>
@@ -487,13 +530,17 @@
 			<div id="flight-deck">
 				<div id="instruments">
 					<div><small id="height-label">Altitude</small><b id="flight-alt"></b></div>
-					<div><small>Speed</small><b id="flight-speed"></b></div>
+					<div><small id="speed-label">Speed</small><b id="flight-speed"></b></div>
 					<div id="flight-heat" hidden><span id="heat-level"></span>Atmospheric heating</div>
 				</div>
 				<div id="flight-bar">
 					<div id="pilot-hint"></div>
 					<div id="flight-actions">
 						<button id="disembark" class="burn">Exit ship</button>
+						<button id="shrink" aria-keyshortcuts="Z" title="Shrink into the ground (Z)" hidden>Shrink</button>
+						<button id="micro-down" aria-keyshortcuts="Z" title="Hold to shrink (Z)" hidden>▼ Shrink</button>
+						<button id="micro-up" aria-keyshortcuts="X" title="Hold to grow (X)" hidden>▲ Grow</button>
+						<button id="micro-full" class="burn" aria-keyshortcuts="G" title="Return to full size (G)" hidden>Full size</button>
 						<button id="board" class="burn">Board ship</button>
 						<button id="manual" class="burn">Take control</button>
 						<button id="touchdown" aria-keyshortcuts="L" title="Land (L)" class="burn">Land</button>
@@ -814,6 +861,7 @@
 			import { createPlanetScanner } from 'three/addons/asteria/AsteriaScanner.js';
 			import { createOrbitMap } from 'three/addons/asteria/AsteriaOrbitMap.js';
 			import { createFlight, canLand } from 'three/addons/asteria/AsteriaFlight.js';
+			import { createScaleRuler } from 'three/addons/asteria/AsteriaScaleRuler.js';
 			import { foliageOf } from 'three/addons/asteria/AsteriaPlants.js';
 			import { createGiant, createRings, isGiant } from 'three/addons/asteria/AsteriaCloudTops.js';
 			import { bakeWind, dressGiant, giantProfile, pigment, trace } from 'three/addons/asteria/AsteriaGasGiant.js';
@@ -1270,6 +1318,25 @@
 					flight( state ) {
 
 						flightAudio?.update( muted ? { mode: 'idle' } : state );
+
+					},
+					pop() {
+
+						if ( ! context || context.state !== 'running' || muted || document.hidden ) return;
+						const now = context.currentTime;
+						const osc = context.createOscillator();
+						const gain = context.createGain();
+						osc.type = 'sine';
+						osc.frequency.setValueAtTime( 520, now );
+						osc.frequency.exponentialRampToValueAtTime( 185, now + 0.085 );
+						gain.gain.setValueAtTime( 0.0001, now );
+						gain.gain.linearRampToValueAtTime( 0.055, now + 0.012 );
+						gain.gain.exponentialRampToValueAtTime( 0.0001, now + 0.11 );
+						osc.connect( gain );
+						gain.connect( master );
+						osc.onended = () => gain.disconnect();
+						osc.start( now );
+						osc.stop( now + 0.12 );
 
 					},
 					generate() {
@@ -5693,7 +5760,7 @@
 			function rememberVisit( data ) {
 
 				const params = new URLSearchParams( query );
-				for ( const key of [ 'benchmark', 'clean', 'zoom', 'web', 'intro', 'universe', 'fly', 'here', 'time', 'compare', 'visit', 'objects', 'horizon', 'scale', 'system', 'cinematic' ] ) params.delete( key );
+				for ( const key of [ 'benchmark', 'clean', 'zoom', 'web', 'intro', 'universe', 'fly', 'here', 'time', 'compare', 'visit', 'objects', 'horizon', 'scale', 'system', 'cinematic', 'shrink' ] ) params.delete( key );
 				const coords = [ ...camera.position, ...controls.target, seconds ];
 				const key = pick.galaxy !== undefined ? 'g-' + pick.galaxy : [ 's', currentGalaxy, catalogueSize, pick.id, pick.child || 0, pick.leaf || 0 ].join( '-' );
 				const saved = pick.galaxy !== undefined ? [ pick.galaxy ] : [ pick.id, pick.child || 0, pick.leaf || 0, ...pick.position, pick.time ];
@@ -6036,11 +6103,11 @@
 							Jupiter: [ null, [ 'H₂', 0.898 ], [ 'He', 0.102 ], [ 'CH₄', 0.003 ] ], Saturn: [ null, [ 'H₂', 0.963 ], [ 'He', 0.0325 ], [ 'CH₄', 0.0045 ] ],
 							Uranus: [ null, [ 'H₂', 0.825 ], [ 'He', 0.152 ], [ 'CH₄', 0.023 ] ], Neptune: [ null, [ 'H₂', 0.8 ], [ 'He', 0.19 ], [ 'CH₄', 0.015 ] ]
 						}[ name ];
-						const { makeup, layers, density, air } = inferPlanet( {
+						const { makeup, layers, carbide, density, air } = inferPlanet( {
 							...planet, blackbody: 278.3 / Math.sqrt( orbit ), volatiles: name === 'Earth' ? 0.33 : name === 'Venus' ? 0.12 : 0.2, life: name === 'Earth',
 							air: { pressure, mix: mix.map( ( [ name, share ] ) => ( { name, share } ) ), breathable: name === 'Earth', trace: name === 'Mercury' }
 						} );
-						const body = { ...planet, makeup, layers, density, air };
+						const body = { ...planet, makeup, layers, carbide, life: name === 'Earth', density, air };
 						return isGiant( body ) ? dressGiant( body ) : body;
 
 					} );
@@ -6143,7 +6210,7 @@
 					const planet = {
 						name, kind, radius, orbit, period, color, seed, rings,
 						surface, mass: planetMass, gravity, albedo, temperature, tilt, atmosphere, ringOpacity,
-						makeup, layers, density: matter.density, air, sky, foliage: life ? foliageOf( seed, star.temperature ) : null
+						makeup, layers, carbide: matter.carbide, life, density: matter.density, air, sky, foliage: life ? foliageOf( seed, star.temperature ) : null
 					};
 					planets.push( isGiant( planet ) ? dressGiant( planet ) : planet );
 					lastLarge = large;
@@ -6677,6 +6744,23 @@
 				interfaceState();
 
 			} );
+			const scaleRuler = createScaleRuler( document.body );
+			scaleRuler.onPick( ( s, landmark ) => {
+
+				if ( ! expedition.active ) return;
+				if ( expedition.mode !== 'landed' && expedition.mode !== 'micro' ) return;
+				if ( landmark?.id === 'human' || ( expedition.mode === 'micro' && s >= 0.2 ) ) {
+
+					if ( expedition.mode === 'micro' ) expedition.fullSize();
+					return;
+
+				}
+
+				if ( s < 0.2 ) expedition.shrink( s );
+
+			} );
+			const shrinkParam = query.has( 'shrink' ) ? Number( query.get( 'shrink' ) ) : NaN;
+			let pendingShrink = Number.isFinite( shrinkParam ) ? shrinkParam : null;
 			let launchRequest = null, descentArmed = true, transferPlanet = - 1, transferMoon = - 1;
 			const travelMenu = el( 'flight-route' );
 			let menuSource = null, menuIndex = - 2, menuMoon = - 1;
@@ -6743,13 +6827,13 @@
 
 			}
 
-			function launchShip( land, natural = false ) {
+			function launchShip( land, natural = false, instant = false ) {
 
 				const body = destinationBody();
 				if ( ! body || expedition.active ) return;
 				setCinema( false );
 				if ( body !== planetary.bodies[ planetary.selected ] ) moveToPlanet( planetary.bodies.indexOf( body ) );
-				launchRequest = { body, land, natural };
+				launchRequest = { body, land, natural, instant };
 
 			}
 
@@ -8984,7 +9068,7 @@
 
 				document.addEventListener( 'pointerdown', event => {
 
-					if ( ! event.target.closest?.( '#hud-toggle, #sound-toggle, #planet-scan, #planet-scanner' ) ) nucleusFlight = null;
+					if ( ! event.target.closest?.( '#hud-toggle, #sound-toggle, #planet-scan, #planet-scanner, #scale-ruler' ) ) nucleusFlight = null;
 
 				}, true );
 
@@ -9323,7 +9407,7 @@
 
 					if ( ! reliefReady( launchRequest ) ) return;
 
-					const { body, land, natural } = launchRequest;
+					const { body, land, natural, instant } = launchRequest;
 					launchRequest = null;
 					if ( planetary && planetary.bodies[ planetary.selected ] === body ) {
 
@@ -9332,7 +9416,14 @@
 						refreshRoutes();
 						controls.enabled = false;
 						body.atSite = ! natural;
-						expedition.launch( body, camera, camera.position.distanceTo( controls.target ), land, natural );
+						expedition.launch( body, camera, camera.position.distanceTo( controls.target ), land, natural, instant );
+						if ( pendingShrink !== null && expedition.mode === 'landed' ) {
+
+							const targetScale = pendingShrink;
+							pendingShrink = null;
+							expedition.shrink( targetScale, true );
+
+						}
 
 					}
 
@@ -9346,7 +9437,16 @@
 				const warp = ! frozen && ! intro && travelProgress < 1 ? Math.sin( Math.PI * travelProgress ) ** 2 : 0;
 				if ( expedition.update( dt, warp, camera ) ) {
 
+					if ( pendingShrink !== null && expedition.mode === 'landed' ) {
+
+						const targetScale = pendingShrink;
+						pendingShrink = null;
+						expedition.shrink( targetScale, true );
+
+					}
+
 					updateChart();
+					if ( expedition.viewScale !== null ) scaleRuler.set( expedition.viewScale );
 					return;
 
 				}
@@ -9677,6 +9777,18 @@
 
 				updateCounts();
 				followLabel();
+				if ( expedition.cruising && expedition.viewScale !== null ) {
+
+					scaleRuler.set( expedition.viewScale );
+
+				} else {
+
+					const spanDist = camera.position.distanceTo( controls.target );
+					const metresPerUnit = kmPerLightYear * 1e6 / scaleFactor.value;
+					const viewWidth = 2 * spanDist * metresPerUnit * Math.tan( THREE.MathUtils.degToRad( camera.fov * 0.5 ) ) * Math.max( 0.25, camera.aspect );
+					if ( viewWidth > 0 && Number.isFinite( viewWidth ) ) scaleRuler.set( Math.log10( viewWidth ) );
+
+				}
 
 			}
 
@@ -10469,8 +10581,17 @@
 					if ( planetary.bodies[ index ] ) {
 
 						moveToPlanet( index );
-						if ( query.has( 'land' ) ) launchShip( true );
-						else if ( query.has( 'loworbit' ) ) {
+						if ( query.has( 'land' ) ) {
+
+							launchShip( true, false, pendingShrink !== null );
+							if ( pendingShrink !== null ) {
+
+								systemFlight.duration = 0;
+								approachSystem();
+
+							}
+
+						} else if ( query.has( 'loworbit' ) ) {
 
 							// A low-orbit link opens at its destination. Interactive
 							// transfers still fly the full approach.
@@ -10505,13 +10626,26 @@
 					// Fixed-step captures can advance hours before the browser has
 					// decoded the first tile. Start their clock with the atlas ready.
 					if ( query.has( 'system' ) ) await Promise.all( [ earthAtlas.ready, earthAtlas.elevation.patch?.loading ] );
+					if ( pendingShrink !== null ) {
+
+						frame( 0 );
+						await expedition.ready;
+						frame( 0 );
+
+					}
+
 					window.galaxy = {
 						get system() {
 
 							return planetary;
 
 						},
-						orbitalCamera, scanWorlds, backdrop, stage: expedition.stage, debris, beltField, expedition,
+						orbitalCamera, scanWorlds, scaleRuler, backdrop, stage: expedition.stage, debris, beltField, expedition,
+						get micro() {
+
+							return expedition.micro;
+
+						},
 						get site() {
 
 							return expedition.site;

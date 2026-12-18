@@ -515,9 +515,9 @@ fn ringSparkle(dir: vec3f, light: vec3f) -> f32 {
 // below the horizon, as a sine. Returns cover and brightness.
 const ringThin = wgslFn( `
 fn ringThin(dir: vec3f, s: f32) -> vec2f {
+	let size = max(length(fwidth(dir))*1.15,1e-5);
 	let t = 1.0-smoothstep(0.003,0.045,s);
 	if (t <= 0.0) { return vec2f(1.0); }
-	let size = max(length(fwidth(dir))*1.15,1e-5);
 	let a = vec2f(atan2(dir.z,dir.x),asin(clamp(dir.y,-1.0,1.0)));
 	let c = bitcast<vec2u>(vec2i(floor(a/size)));
 	let g = ringHash((c.x*83492791u) ^ (c.y*73856093u) ^ 29u);
@@ -650,7 +650,7 @@ function createEngine( renderer ) {
 				const seen = ringSeen( { p, radius: size.mul( 0.6 ), a: planes.element( 0 ), b: planes.element( 1 ), c: planes.element( 2 ), d: planes.element( 3 ), e: planes.element( 4 ), f: planes.element( 5 ) } );
 				// Blocks deep behind others in a dense ring are hidden anyway.
 				const hidden = depth.min( 6 ).mul( ringPath( { start: camY, end: camY.add( p.y ), span: d } ) );
-				If( grow.greaterThan( 0.01 ).and( seen.greaterThan( 0.5 ) ).and( hidden.lessThan( 3.3 ) ), () => {
+				If( grow.greaterThan( 0.01 ).and( seen.greaterThan( 0.5 ) ).and( hidden.lessThan( 3.0 ) ), () => {
 
 					const pixels = size.mul( grow ).mul( focal ).div( d.max( 0.01 ) );
 					const choice = ringLevel( { pixels } ).toVar();
@@ -1073,7 +1073,8 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 				sheet.haze.visible = Math.abs( cy ) < 8 * HALO_HEIGHT;
 				sheet.flip.value = cy >= 0 ? 1 : - 1;
 				sheet.haze.scale.set( 1000, 1000 * sheet.flip.value, 1000 );
-				field.height = cy;
+				// For measurements.
+				field.debug = { height: cy, side: side.value, dim: dim.value, light: ringLight.toArray(), sheet: sheet.group, haze: sheet.haze };
 				sheet.wide.value.set( ( cx % 4194304 + 4194304 ) % 4194304, ( cz % 4194304 + 4194304 ) % 4194304 );
 				place( sheet.group );
 
@@ -1120,7 +1121,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 			engine.plan();
 			const focal = renderer.getDrawingBufferSize( pixels ).y * camera.projectionMatrix.elements[ 5 ] / 2;
 			// Fewer cells on a smaller budget. A larger picture needs more to keep blocks below two pixels where they grow in.
-			const sharp = THREE.MathUtils.lerp( 4.5, 2.3, THREE.MathUtils.clamp( ( field.detail - 0.32 ) / 0.68, 0, 1 ) );
+			const sharp = THREE.MathUtils.lerp( 4.5, 2.5, THREE.MathUtils.clamp( ( field.detail - 0.32 ) / 0.68, 0, 1 ) );
 			cells = THREE.MathUtils.clamp( 0.58 * focal / sharp * budget, 40, 340 );
 
 			// Tiles near enough to hold a block that could be seen. Plain numbers

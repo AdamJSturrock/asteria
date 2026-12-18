@@ -382,14 +382,16 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	let depth = clamp(surface.z*0.85+0.45*(a.y-0.5)+0.3*(c.x-0.5)*coarse+0.25*(b.z-0.5)*crack,0.0,1.0);
 	let pale = vec3f(0.6,0.86,0.98);
 	let mid = vec3f(0.26,0.6,0.93);
-	let dark = mix(vec3f(0.06,0.27,0.68),vec3f(0.13,0.4,0.82),tint);
+	let dark = mix(vec3f(0.09,0.34,0.76),vec3f(0.16,0.46,0.86),tint);
 	let deep = mix(mix(pale,mid,smoothstep(0.0,0.45,depth)),dark,smoothstep(0.35,1.0,depth))*(0.6+0.55*dot(tone.rgb,vec3f(0.333)));
 	// Sunlight that entered elsewhere on the block and scattered through the
 	// ice lights even a face in shade, most where the ice is thin.
-	let within = sunlight*rim*(extra.x*lit.x)*(0.18+0.55*(1.0-depth)*(1.0-depth));
+	let within = sunlight*rim*(extra.x*lit.x)*(0.32+0.6*(1.0-depth)*(1.0-depth));
 	let glow = vec3f(0.2,0.55,1.0)*(through*(0.06+2.2*thin)+0.12*clamp(-nl,0.0,1.0));
 	let ice = deep*(solar*clamp(nl*0.8+0.2,0.0,1.0)*(1.0-0.3*hollow)+around)+solar*(glow*deep*2.2+vec3f(gloss))+within*mix(vec3f(0.25,0.62,0.95),pale,1.0-depth)*0.9
-		+(solar*0.55+around*2.0+within)*vec3f(0.8,0.92,1.0)*line;
+		+(solar*0.55+around*2.0+within)*vec3f(0.8,0.92,1.0)*line
+		// Clear ice mirrors the bright ring round it, most at a glancing angle.
+		+(around*3.0+solar*0.12)*(0.03+0.5*pow(1.0-abs(dot(n,v)),5.0))*vec3f(0.92,0.97,1.0);
 	// Glints off single crystals of frost, while they are no smaller than a pixel.
 	var flash = 0.0;
 	if (detail > 0.5 && span < 0.083) {

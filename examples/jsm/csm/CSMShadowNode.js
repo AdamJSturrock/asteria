@@ -334,15 +334,21 @@ class CSMShadowNode extends ShadowBaseNode {
 
 			let squaredBBWidth = point1.distanceTo( point2 );
 
-			if ( this.fade ) {
+			// Asteria: the last cascade fades out inside its own far edge, so only the
+			// others need room for the blend past theirs. Measure the margin over the
+			// same depth range as the shader, which stops at maxFar; a far camera plane
+			// (hundreds of kilometres in flight) would otherwise shrink it to nothing.
+			// The blend runs half a margin deeper, and the far corners spread out with
+			// it as well as forwards, so allow a margin on each side.
+			if ( this.fade && i < frustums.length - 1 ) {
 
 				// expand the shadow extents by the fade margin if fade is enabled.
 				const camera = this.camera;
-				const far = Math.max( camera.far, this.maxFar );
+				const far = Math.min( camera.far, this.maxFar );
 				const linearDepth = frustum.vertices.far[ 0 ].z / ( far - camera.near );
 				const margin = 0.25 * Math.pow( linearDepth, 2.0 ) * ( far - camera.near );
 
-				squaredBBWidth += margin;
+				squaredBBWidth += 2 * margin;
 
 			}
 
@@ -598,6 +604,9 @@ class CSMShadowNode extends ShadowBaseNode {
 			}
 
 		}
+
+		// Asteria: also free each cascade's shadow map.
+		for ( const node of this._shadowNodes ) node.dispose();
 
 		super.dispose();
 

@@ -35,8 +35,10 @@ const COCKPIT = [ 5, 0, 0 ], CHASE = [ 14, 88, 34 ];
 const HAZE = 2000;
 // The field draws the sheet itself out to this far from the eye, in metres.
 const PATCH = 2e6;
-// It does so only while the eye is within this many metres of the ring's material.
-const CLOSE = 20000;
+// It does so while the eye is within this many metres of the ring's material,
+// which also keeps the planets' near plane far enough out for their depth to
+// hold: with it a few kilometres out, the planet draws over its own ring.
+const CLOSE = 0.6 * PATCH;
 
 const ringHash = wgslFn( `
 fn ringHash(v: u32) -> u32 {

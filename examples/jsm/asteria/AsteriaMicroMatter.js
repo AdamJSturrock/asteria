@@ -31,8 +31,8 @@ const QUARK_SPARK_COUNT = 44;
 const PLANCK_PEARL_COUNT = 160;
 
 const DEFAULT_SPANS = {
-	molecule: { top: - 8.3, bottom: - 9.7 },
-	atom: { top: - 9.7, bottom: - 11.3 },
+	molecule: { top: - 8.3, bottom: - 9.3 },
+	atom: { top: - 9.3, bottom: - 11.3 },
 	'electron-cloud': { top: - 11.3, bottom: - 13.7 },
 	nucleus: { top: - 13.7, bottom: - 14.8 },
 	nucleon: { top: - 14.8, bottom: - 16.5 },
@@ -325,12 +325,15 @@ function describeOrbitals( Z ) {
 	}
 
 	const nShells = groups.length;
-	// Pin the outermost shell's peak at 0.94 * rAtom so its visible outer glow
-	// lands on the empirical radius (atomRadius / 100 Å), while keeping 1s at
-	// its exact Slater radius and relaxing intermediate shells smoothly in log
-	// space so core sizes stay physically honest.
-	const rOuterTarget = rAtom * 0.94;
-	const scaleRatio = rOuterTarget / Math.max( groups[ nShells - 1 ].r, 1e-4 );
+	const outerGroup = groups[ nShells - 1 ];
+	const outerHasOpenP = outerGroup.pCount > 0 && outerGroup.pCount < 6;
+	// Pin the outermost shell to the empirical radius (atomRadius / 100 Å) so
+	// p-orbital outer contours land right on the real radius (peak at 0.62 R)
+	// and spherical s-only shells peak at 0.94 R, while keeping 1s at its exact
+	// Slater radius and interpolating intermediate shells smoothly in log space.
+	const rOuterTarget = outerHasOpenP ? rAtom : rAtom * 0.94;
+	const scaleRatio = rOuterTarget / Math.max( outerGroup.r, 1e-4 );
+	const hasOpenD = groups.some( g => g.kind === 'd' && g.dCount > 0 && g.dCount < 10 );
 	const shellData = [];
 
 	for ( let i = 0; i < MAX_ATOM_SHELLS; i ++ ) {
@@ -355,29 +358,32 @@ function describeOrbitals( Z ) {
 		const pAmt = openP ? 1 : 0;
 		const dAmt = openD ? 1 : 0;
 
-		// The 1s core is the brightest point of any atom; an s-only valence
-		// shell (Na, Mg, Ca, Fe 4s) is wide and dilute, so it glows faintly.
-		let weight = i === 0 ? 1.0 : 0.45;
-		if ( openP || openD ) weight = 1.0;
-		else if ( isOuter && i > 0 ) weight = 0.42;
+		// 1s is the brightest core; closed inner shells glow as clear radial
+		// bands around dark gaps; open p/d shells lead the whole-atom view;
+		// wide s-only valence shells (Na, Mg, Ca, Fe 4s) stay gentler.
+		let weight = i === 0 ? 1.15 : 0.82;
+		if ( openP || openD ) weight = 1.05;
+		else if ( isOuter && i > 0 ) weight = hasOpenD ? 0.30 : 0.48;
 
 		shellData.push( { r, weight, pAmt, dAmt } );
 
 	}
 
 	// Electrons per p orbital by Hund's rule (fill each of px, py, pz singly,
-	// then pair), so carbon shows two dumbbells, nitrogen three equal ones
-	// and oxygen three with one twice as bright. The first entry is the
-	// fullest and lies across the screen, where the frame is widest.
-	const outerPCount = groups[ nShells - 1 ].pCount || 0;
+	// then pair), so carbon and silicon show two clean perpendicular dumbbells
+	// (pz truly empty), nitrogen three equal ones, and oxygen/sulfur one paired
+	// brighter dumbbell across the screen plus two singly occupied perpendiculars.
+	const outerPCount = outerGroup.pCount || 0;
 	const occ = [ 0, 0, 0 ];
 	for ( let e = 0; e < Math.min( outerPCount, 6 ); e ++ ) occ[ e % 3 ] += 1;
 	const occMax = Math.max( 1, occ[ 0 ] );
-	const pOcc = occ.map( n => Math.max( 0.16, n / occMax ) );
+	const pOcc = [
+		occ[ 0 ] / occMax,
+		occ[ 1 ] / occMax,
+		( occ[ 2 ] / occMax ) * 0.44
+	];
 	const hasD = shellData.some( sh => sh.dAmt > 0 );
-	// A d clover reads best facing the viewer; p dumbbells are seen down the
-	// diagonal between their axes, so none points at the lens.
-	const frame = hasD ? 'cross' : 'flower';
+	const frame = hasD ? 'cross' : 'p-axes';
 
 	return { rAtom, nShells, pOcc, frame, shells: shellData };
 
@@ -443,14 +449,15 @@ fn atomVolume(
 	let nShells = max( viewState.z, 1.0 );
 	let lastIdx: i32 = i32( nShells + 0.5 ) - 1i;
 
-	// Soften raw CPK label colours so lobes glow rather than look painted.
+	// Soften raw CPK label colours slightly while keeping element hues vibrant
+	// so lobes and inner shell bands glow clearly on dark space.
 	let rawLuma = dot( baseCol, vec3f( 0.2126, 0.7152, 0.0722 ) );
-	let rawSoft = mix( vec3f( rawLuma * 0.6 + 0.12 ), baseCol, 0.62 );
+	let rawSoft = mix( vec3f( rawLuma * 0.55 + 0.10 ), baseCol, 0.74 );
 	let peakC = max( rawSoft.x, max( rawSoft.y, rawSoft.z ) );
-	let softTint = rawSoft * ( 0.95 / max( peakC, 0.35 ) );
+	let softTint = rawSoft * ( 0.96 / max( peakC, 0.35 ) );
 	let lobeTint = softTint;
-	let midTint = mix( softTint, vec3f( 0.80, 0.90, 1.0 ), 0.55 );
-	let coreTint = mix( softTint, vec3f( 0.96, 0.98, 1.0 ), 0.72 );
+	let midTint = mix( softTint, vec3f( 0.84, 0.92, 1.0 ), 0.38 );
+	let coreTint = mix( softTint, vec3f( 0.96, 0.98, 1.0 ), 0.62 );
 
 	var shellTable: array<vec4f, 5> = array<vec4f, 5>( s0, s1, s2, s3, s4 );
 	var acc = vec3f( 0.0 );
@@ -466,44 +473,57 @@ fn atomVolume(
 		let dAmt = sh.w;
 		let lobed = pAmt > 0.001 || dAmt > 0.001;
 		let isCore = k == 0i;
-		let isOuter = k == lastIdx;
 
-		// The frame's half height spans about 0.57 radians. A shell's glow
-		// reaches about 1.4 R, so spheres are gone by ratio 0.36, before
-		// their edge can lie across the top and bottom of the view; lobes
-		// are separate petals with dark gaps and may grow until they too
-		// would spill over the edges. Seen from inside, lobes only ever
-		// wash the view, so they never linger once the camera is in them.
-		let flower = occ.w > 0.5;
-		let sphereFade = select( smoothstep( 0.20, 0.36, ratio ), smoothstep( 0.16, 0.30, ratio ), isCore );
-		let lobeFade = select( smoothstep( 0.70, 1.10, ratio ), smoothstep( 0.70, 1.05, ratio ), flower );
+		// Screen half-height spans tan(32.5 deg) ~= 0.637 * dEye. Spherical
+		// shells have dark interiors and tight outer cutoffs, so fading them
+		// over ratio 0.34..0.50 clears each band just before it can spill over
+		// the top/bottom edges. Lobes fade as their outer contour reaches the
+		// viewport height so near-camera petals never flood the view.
+		let sphereFade = select( smoothstep( 0.34, 0.50, ratio ), smoothstep( 0.32, 0.48, ratio ), isCore );
+		let lobeFade = select( smoothstep( 0.48, 0.72, ratio ), smoothstep( 0.54, 0.76, ratio ), pAmt > 0.001 );
 		var vis = 1.0 - select( sphereFade, lobeFade, lobed );
-		// Nested inner shells that have shrunk to a few pixels would pile
-		// into one white blob at the centre; keep them as a modest core.
-		vis = vis * mix( 0.30, 1.0, smoothstep( 0.012, 0.10, ratio ) );
+		// Keep tiny inner cores bright and compact when viewed from afar while
+		// gently tempering nested shells that shrink to a few pixels.
+		let tinyAtten = select(
+			mix( 0.35, 1.0, smoothstep( 0.012, 0.08, ratio ) ),
+			mix( 0.65, 1.0, smoothstep( 0.008, 0.045, ratio ) ),
+			isCore
+		);
+		vis = vis * tinyAtten;
 		if ( vis < 0.002 ) { continue; }
 
 		let beta2 = b2 / ( R * R );
+		let beta = sqrt( beta2 );
 		let shellFrac = select( 0.0, f32( k ) / max( nShells - 1.0, 1.0 ), nShells > 1.5 );
-		let sphereTint = select( mix( midTint, softTint, shellFrac * 0.6 ), coreTint, isCore );
+		let sphereTint = select( mix( midTint, softTint, shellFrac * 0.55 ), coreTint, isCore );
 
 		if ( ! lobed ) {
 
 			var column = 0.0;
 			if ( isCore ) {
 
-				// 1s: e^-2r/a is brightest at the nucleus; a Gaussian ball of
-				// matching width projects to a Gaussian disc.
-				column = exp( - beta2 / 0.30 ) + 0.08 * exp( - beta2 );
+				// 1s: reads as a compact luminous core from afar, then opens into
+				// the radial probability band P(r) ~ r^2 e^(-2r/a) around the dark
+				// central cavity and bright nuclear speck as the camera dives in.
+				let openUp = smoothstep( 0.03, 0.11, ratio );
+				let db = beta - 1.0;
+				let wCore = select( 0.22, 0.24, db > 0.0 );
+				let ring1s = exp( - ( db * db ) / ( wCore * wCore ) ) * ( 1.0 - smoothstep( 1.20, 1.48, beta ) );
+				let ball1s = exp( - beta2 / 0.45 );
+				let innerGlow = 0.12 * exp( - beta2 / 0.22 ) * ( 1.0 - 0.78 * openUp );
+				column = mix( ball1s, ring1s * 0.92 + innerGlow, openUp );
 
 			} else {
 
-				// rho = (r/R)^8 exp( -4 (r/R)^2 ) peaks on the shell radius and
-				// projects exactly to the polynomial below times exp( -4 b^2 ): a
-				// filled disc whose rim is half again as bright as its middle and
-				// whose edge ends near 1.4 R instead of trailing across the view.
-				let b4 = beta2 * beta2;
-				column = ( b4 * b4 + 0.5 * b4 * beta2 + 0.28125 * b4 + 0.1172 * beta2 + 0.0256 ) * exp( - 4.0 * beta2 ) * 25.0;
+				// Closed inner and s-valence shells: soft luminous radial bands
+				// peaking at the Slater radius with genuine dark radial gaps inside
+				// and a clean dark cutoff outside so the background stays black.
+				let db = beta - 1.0;
+				let wShell = select( 0.18, 0.21, db > 0.0 );
+				let band = exp( - ( db * db ) / ( wShell * wShell ) );
+				let innerVeil = 0.04 * ( 1.0 - smoothstep( 0.45, 1.05, beta ) ) * smoothstep( 0.15, 0.70, beta );
+				let outerCut = 1.0 - smoothstep( 1.16, 1.40, beta );
+				column = ( band * 0.92 + innerVeil ) * outerCut;
 
 			}
 
@@ -514,24 +534,15 @@ fn atomVolume(
 
 		}
 
-		// The valence s pair of a p-block atom: a faint sphere behind the
-		// lobes, gone like any sphere before it can frame the view.
-		if ( pAmt > 0.001 ) {
-
-			let b4 = beta2 * beta2;
-			let sCol = ( b4 * b4 + 0.5 * b4 * beta2 + 0.28125 * b4 + 0.1172 * beta2 + 0.0256 ) * exp( - 4.0 * beta2 ) * 5.0;
-			acc = acc + midTint * ( sCol * ( 1.0 - smoothstep( 0.20, 0.36, ratio ) ) );
-
-		}
-
-		let rOut = min( boundR * 0.98, R * 2.6 );
+		let rMult = select( 1.52, 1.28, pAmt > 0.001 );
+		let rOut = min( boundR * 0.98, R * rMult );
 		if ( b2 >= rOut * rOut ) { continue; }
 		let halfChord = sqrt( rOut * rOut - b2 );
 		let t0 = max( 0.0, tClose - halfChord );
 		let t1 = min( tBack, tClose + halfChord );
 		if ( t1 <= t0 ) { continue; }
 
-		let steps = 26;
+		let steps = 28;
 		let dt = ( t1 - t0 ) / f32( steps );
 		var sum = 0.0;
 		for ( var j: i32 = 0i; j < steps; j = j + 1i ) {
@@ -539,7 +550,7 @@ fn atomVolume(
 			let t = t0 + ( f32( j ) + 0.5 ) * dt;
 			let q = ro + rd * t;
 			let r = max( length( q ), 1e-6 );
-			let x = r / R;
+			let u = r / R;
 			let dir = q / r;
 			let ux = dot( dir, e1 );
 			let uy = dot( dir, e2 );
@@ -547,37 +558,42 @@ fn atomVolume(
 			let ux2 = ux * ux;
 			let uy2 = uy * uy;
 			let uz2 = uz * uz;
-			let tailFade = 1.0 - smoothstep( 1.9, 2.6, x );
 
 			var dens = 0.0;
 			if ( pAmt > 0.001 ) {
 
-				// 2p peaks on the shell radius and pinches to a node at the
-				// nucleus. The radial profile is tighter than the true r^2 e^-r
-				// and cos^4 replaces cos^2, so each petal is a distinct shape
-				// instead of a haze filling the frame.
-				let xx = x * x;
-				let radial = xx * xx * exp( 2.0 * ( 1.0 - xx ) );
-				let ang = occ.x * ux2 * ux2 + occ.y * uy2 * uy2 + occ.z * uz2 * uz2;
-				dens = radial * ang * 0.9;
+				// Valence p dumbbells: peak at 0.58 R so the visible outer tip
+				// sits right on the real empirical radius R, pinching cleanly to
+				// a dark node at the nucleus with cos^10 separation between axes.
+				let qp = u / 0.58;
+				let qq = qp * qp;
+				let radial = qq * qq * qq * exp( 3.0 * ( 1.0 - qq ) );
+				let tailFade = 1.0 - smoothstep( 0.95, 1.25, u );
+				let ux4 = ux2 * ux2;
+				let uy4 = uy2 * uy2;
+				let uz4 = uz2 * uz2;
+				let ang = occ.x * ux4 * ux4 * ux2 + occ.y * uy4 * uy4 * uy2 + occ.z * uz4 * uz4 * uz2;
+				dens = radial * tailFade * ang * 3.8;
 
 			} else {
 
-				// 3d: a tight shell around the radius, with the clover facing
-				// the viewer strongest and the two through the view axis fainter.
-				let xx = x * x;
-				let radial = xx * xx * xx * exp( 3.0 * ( 1.0 - xx ) );
+				// Open 3d four-leaf clover: tight shell around the 3d Slater radius
+				// with crisp nodal planes between the four diagonal petals.
+				let qd = u / 0.78;
+				let qq = qd * qd;
+				let radial = qq * qq * qq * exp( 3.0 * ( 1.0 - qq ) );
+				let tailFade = 1.0 - smoothstep( 1.18, 1.50, u );
 				let cXY = 4.0 * ux2 * uy2;
 				let cYZ = 4.0 * uy2 * uz2;
 				let cZX = 4.0 * uz2 * ux2;
-				dens = radial * ( cXY * cXY + 0.22 * ( cYZ * cYZ + cZX * cZX ) ) * 1.0;
+				dens = radial * tailFade * ( cXY * cXY + 0.16 * ( cYZ * cYZ + cZX * cZX ) ) * 2.4;
 
 			}
 
 			// Nothing glows right against the lens.
-			let nearCam = smoothstep( 0.18 * dEye, 0.5 * dEye, t );
-			let shimmer = 0.94 + 0.06 * sin( x * 5.0 - tClock * 0.9 + ux * 2.3 + uy * 1.7 );
-			sum = sum + dens * tailFade * nearCam * shimmer * dt;
+			let nearCam = smoothstep( 0.18 * dEye, 0.45 * dEye, t );
+			let shimmer = 0.94 + 0.06 * sin( u * 5.0 - tClock * 0.9 + ux * 2.3 + uy * 1.7 );
+			sum = sum + dens * nearCam * shimmer * dt;
 
 		}
 
@@ -1033,7 +1049,7 @@ function createMoleculeLayer( shared ) {
 
 	const uTime = uniform( 0 );
 	const uWeight = uniform( 0 );
-	const uCloseFade = uniform( new THREE.Vector3( 1, 1, 1 ) ); // coreFade, bondFade, haloFade
+	const uCloseFade = uniform( new THREE.Vector4( 1, 1, 1, 1 ) ); // restCore, bond, halo, centre
 	const uThermal = uniform( 0 );
 	const uHot = uniform( 0 );
 	const uLabels = uniform( 1 );
@@ -1078,21 +1094,35 @@ function createMoleculeLayer( shared ) {
 		const aTint = attribute( 'aTint', 'vec4' );
 		const centre = aAtom.xyz.add( thermalOffset( aTint.w, uTime, uThermal ) );
 
-		// Measure depth along the camera's optical axis in view-width units so
-		// atoms approaching the near plane shrink and vanish instead of looming
-		// over the focal lattice, while deep layers recede gently into dark space.
+		// Measure depth along the camera's optical axis and projected apparent
+		// screen radius. Keeping the depth clip gentle lets planar rings (S8
+		// crowns, porphyrin) stay intact into the foreground, while apparent-
+		// size clipping shrinks and fades large atoms (such as liquid water
+		// oxygens) before they can loom over the lens and wash the frame.
 		const worldPos = modelWorldMatrix.mul( vec4( centre, 1 ) ).xyz;
 		const zView = worldPos.sub( uCamWorld ).dot( uCamAxis.xyz );
 		const zRatio = zView.div( uCamAxis.w );
 		const dzView = zView.sub( uCamAxis.w );
-		const nearScale = smoothstep( float( 0.72 ), float( 0.82 ), zRatio );
-		const nearFade = smoothstep( float( 0.72 ), float( 0.86 ), zRatio );
+		const appR = aAtom.w.mul( uScale ).div( zView.max( float( 0.005 ) ).mul( float( 0.637 ) ) );
+		const zNearScale = smoothstep( float( 0.36 ), float( 0.50 ), zRatio );
+		const zNearFade = smoothstep( float( 0.36 ), float( 0.56 ), zRatio );
+		const sizeScale = smoothstep( float( 0.24 ), float( 0.38 ), appR ).oneMinus();
+		const sizeFade = smoothstep( float( 0.18 ), float( 0.34 ), appR ).oneMinus();
+		const nearScale = zNearScale.mul( sizeScale );
+		const nearFade = zNearFade.mul( sizeFade );
 		const farFade = smoothstep( float( 0.45 ), float( 1.65 ), dzView ).oneMinus();
 		const depthShade = farFade.mul( 0.78 ).add( 0.22 );
 
-		// Collapse clipped atoms to zero radius in the vertex stage so they emit
-		// no fragments and never write depth-buffer cutouts over bonds behind them.
-		const radius = aAtom.w.mul( nearScale );
+		// Fade the centred target atom earlier than its neighbours so the
+		// atom layer's orbital lobes replace the solid ball cleanly by s = -9.3.
+		const originDist = worldPos.length().div( uScale.max( 1e-6 ) );
+		const isCentre = smoothstep( float( 0.30 ), float( 0.65 ), originDist ).oneMinus();
+		const atomClose = mix( uCloseFade.x, uCloseFade.w, isCentre );
+		const closeScale = smoothstep( float( 0.005 ), float( 0.04 ), atomClose );
+
+		// Collapse clipped or faded atoms to zero radius in the vertex stage so
+		// they emit no fragments and never write depth-buffer cutouts.
+		const radius = aAtom.w.mul( nearScale ).mul( closeScale );
 		coreMat.positionNode = centre.add( uBillboard.mul( positionGeometry ).mul( radius ) );
 
 		const radial = vec2( worldPos.x, worldPos.z ).div( uScale.max( 1e-6 ) ).length();
@@ -1100,7 +1130,7 @@ function createMoleculeLayer( shared ) {
 
 		const vTint = varying( aTint.rgb );
 		const vShade = varying( depthShade );
-		const vEdge = varying( edgeFade.mul( nearFade ).mul( farFade ) );
+		const vEdge = varying( edgeFade.mul( nearFade ).mul( farFade ).mul( atomClose ) );
 
 		const r2 = uv().dot( uv() );
 		const nz = sqrt( max( float( 0 ), float( 1 ).sub( r2 ) ) );
@@ -1120,7 +1150,7 @@ function createMoleculeLayer( shared ) {
 			.add( vec3( 0.30, 0.10, 0.02 ).mul( uHot ).mul( nz.mul( 0.5 ).add( 0.5 ) ) );
 
 		coreMat.colorNode = finalCol.mul( vShade );
-		coreMat.opacityNode = disc.mul( vEdge ).mul( uWeight ).mul( uCloseFade.x );
+		coreMat.opacityNode = disc.mul( vEdge ).mul( uWeight );
 
 	}
 
@@ -1141,12 +1171,20 @@ function createMoleculeLayer( shared ) {
 		const zView = worldPos.sub( uCamWorld ).dot( uCamAxis.xyz );
 		const zRatio = zView.div( uCamAxis.w );
 		const dzView = zView.sub( uCamAxis.w );
-		const nearFade = smoothstep( float( 0.76 ), float( 0.90 ), zRatio );
+		const appR = aAtom.w.mul( uScale ).div( zView.max( float( 0.005 ) ).mul( float( 0.637 ) ) );
+		const zNearScale = smoothstep( float( 0.42 ), float( 0.56 ), zRatio );
+		const zNearFade = smoothstep( float( 0.42 ), float( 0.62 ), zRatio );
+		const sizeScale = smoothstep( float( 0.20 ), float( 0.34 ), appR ).oneMinus();
+		const sizeFade = smoothstep( float( 0.16 ), float( 0.30 ), appR ).oneMinus();
+		const nearFade = zNearFade.mul( sizeFade );
 		const farFade = smoothstep( float( 0.30 ), float( 1.20 ), dzView ).oneMinus();
+		const originDist = worldPos.length().div( uScale.max( 1e-6 ) );
+		const isCentre = smoothstep( float( 0.30 ), float( 0.65 ), originDist ).oneMinus();
+		const haloClose = mix( uCloseFade.z, uCloseFade.w, isCentre );
 
 		// Sit slightly behind the atom's own core billboard so the glow wraps the
 		// rim cleanly instead of washing out the sphere shading or foreground atoms.
-		const radius = aAtom.w.mul( 1.85 ).mul( smoothstep( float( 0.74 ), float( 0.84 ), zRatio ) );
+		const radius = aAtom.w.mul( 1.85 ).mul( zNearScale ).mul( sizeScale ).mul( smoothstep( float( 0.005 ), float( 0.04 ), haloClose ) );
 		const haloOrigin = centre.sub( uViewForward.mul( aAtom.w.mul( 0.15 ) ) );
 		haloMat.positionNode = haloOrigin.add( uBillboard.mul( positionGeometry ).mul( radius ) );
 
@@ -1154,13 +1192,13 @@ function createMoleculeLayer( shared ) {
 		const edgeFade = smoothstep( uOuterR.mul( 0.62 ), uOuterR, radial ).oneMinus();
 
 		const vTint = varying( aTint.rgb );
-		const vFade = varying( edgeFade.mul( nearFade ).mul( farFade ) );
+		const vFade = varying( edgeFade.mul( nearFade ).mul( farFade ).mul( haloClose ) );
 
 		const r2 = uv().dot( uv() );
 		const soft = exp( r2.mul( - 3.6 ) ).mul( smoothstep( 0.72, 1.0, r2 ).oneMinus() );
 		const mono = vec3( uBulkLuma.max( 0.24 ) );
 		const col = mix( mono, vTint, uLabels );
-		haloMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( soft ).mul( vFade ).mul( uWeight ).mul( uCloseFade.z ).mul( 0.085 );
+		haloMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( soft ).mul( vFade ).mul( uWeight ).mul( 0.085 );
 
 	}
 
@@ -1190,8 +1228,9 @@ function createMoleculeLayer( shared ) {
 		const fallback = uBillboard.mul( vec3( 1, 0, 0 ) );
 		const sideways = sideLen.greaterThan( 0.002 ).select( rawSide.div( sideLen.max( 0.002 ) ), fallback );
 
-		// Clip any bond whose nearer endpoint approaches the camera so no white
-		// flare streaks or orphaned half-bonds ever cross the viewport.
+		// Clip any bond whose nearer endpoint gets close enough to flare across
+		// the viewport, while keeping planar foreground rings (like S8 crowns)
+		// intact; also fade bonds attached to the centred atom early with it.
 		const worldA = modelWorldMatrix.mul( vec4( pA, 1 ) ).xyz;
 		const worldB = modelWorldMatrix.mul( vec4( pB, 1 ) ).xyz;
 		const zA = worldA.sub( uCamWorld ).dot( uCamAxis.xyz );
@@ -1200,15 +1239,21 @@ function createMoleculeLayer( shared ) {
 		const zMid = zA.add( zB ).mul( 0.5 );
 		const zRatioMin = zMin.div( uCamAxis.w );
 		const dzMid = zMid.sub( uCamAxis.w );
-		const nearFade = smoothstep( float( 0.76 ), float( 0.90 ), zRatioMin );
+		const appBondW = float( 0.112 ).mul( uScale ).div( zMin.max( float( 0.005 ) ).mul( float( 0.637 ) ) );
+		const appBondFade = smoothstep( float( 0.08 ), float( 0.16 ), appBondW ).oneMinus();
+		const nearFade = smoothstep( float( 0.36 ), float( 0.56 ), zRatioMin ).mul( appBondFade );
 		const farFade = smoothstep( float( 0.30 ), float( 1.25 ), dzMid ).oneMinus();
+		const minOriginDist = worldA.length().min( worldB.length() ).div( uScale.max( 1e-6 ) );
+		const isCentreBond = smoothstep( float( 0.30 ), float( 0.65 ), minOriginDist ).oneMinus();
+		const bondClose = mix( uCloseFade.y, uCloseFade.w, isCentreBond );
 
 		// Negative aBondCol.w marks ice Ih hydrogen-bond bridges, rendered slimmer
 		// and softly beaded so they read distinctly from covalent O-H bonds.
 		const isHBond = float( 0 ).greaterThan( aBondCol.w );
 		const bondStrength = aBondCol.w.abs();
 		const halfWidth = isHBond.select( float( 0.088 ), float( 0.112 ) )
-			.mul( smoothstep( float( 0.74 ), float( 0.82 ), zRatioMin ) );
+			.mul( smoothstep( float( 0.36 ), float( 0.50 ), zRatioMin ) )
+			.mul( smoothstep( float( 0.005 ), float( 0.04 ), bondClose ) );
 
 		const pos = mix( pA, pB, along ).add( sideways.mul( across ).mul( halfWidth ) );
 		bondMat.positionNode = pos;
@@ -1222,7 +1267,7 @@ function createMoleculeLayer( shared ) {
 		const vAcross = varying( across );
 		const vCol = varying( aBondCol.rgb );
 		const vKind = varying( isHBond.select( float( 1 ), float( 0 ) ) );
-		const vFade = varying( edgeFade.mul( nearFade ).mul( farFade ).mul( foreshorten ).mul( bondStrength ) );
+		const vFade = varying( edgeFade.mul( nearFade ).mul( farFade ).mul( foreshorten ).mul( bondStrength ).mul( bondClose ) );
 
 		const profile = exp( vAcross.mul( vAcross ).mul( - 6.0 ) );
 		const endCap = smoothstep( 0.0, 0.14, vAlong ).mul( smoothstep( 0.86, 1.0, vAlong ).oneMinus() );
@@ -1231,7 +1276,7 @@ function createMoleculeLayer( shared ) {
 		const mono = vec3( uBulkLuma.mul( 0.55 ).add( 0.45 ) );
 		const labelCol = mix( vCol, vec3( 0.92, 0.96, 1.0 ), mix( float( 0.32 ), float( 0.18 ), vKind ) );
 		const col = mix( mono, labelCol, uLabels );
-		bondMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( profile ).mul( endCap ).mul( dash ).mul( vFade ).mul( uWeight ).mul( uCloseFade.y ).mul( 0.54 );
+		bondMat.colorNode = mix( col, mono, uGrey.mul( uLabels.oneMinus() ) ).mul( profile ).mul( endCap ).mul( dash ).mul( vFade ).mul( uWeight ).mul( 0.54 );
 
 	}
 
@@ -1351,10 +1396,11 @@ function createMoleculeLayer( shared ) {
 				// stay larger than O, C and H without visually swallowing covalent bonds.
 				let radius = THREE.MathUtils.clamp( Math.pow( ( atomRadius( Z ) || 70 ) / 100, 0.72 ) * 0.35, 0.16, 0.50 );
 				// Liquid water has no lattice to show its density, so ball-and-stick
-				// sizes leave it looking like a gas. Near space-filling sizes (about
-				// 0.4 of the van der Waals and ionic radii) let the molecules touch
-				// as they do, with Cl- clearly larger than Na+.
-				if ( latticeKind === 'liquid' ) radius = Z === 1 ? 0.36 : Z === 8 ? 0.66 : Z === 11 ? 0.58 : Z === 17 ? 0.86 : radius;
+				// sizes leave it looking like a gas. Compact space-filling sizes let
+				// molecules touch with Cl- clearly larger than Na+, without looming
+				// as oversized red spheres near the camera.
+				if ( latticeKind === 'liquid' ) radius = Z === 1 ? 0.30 : Z === 8 ? 0.50 : Z === 11 ? 0.48 : Z === 17 ? 0.68 : radius;
+				if ( latticeKind === 'rings' ) radius = 0.28;
 				const base = i * 4;
 				atomPosData[ base ] = x;
 				atomPosData[ base + 1 ] = y;
@@ -1530,12 +1576,15 @@ function createMoleculeLayer( shared ) {
 			uGrey.value = col.grey ?? 0;
 			uScale.value = scale;
 
-			// Dissolve solid billiard-ball cores, bonds and halos cleanly as the
-			// volumetric atom cloud takes over below s = -9.32, leaving s = -9 untouched.
-			const coreFade = THREE.MathUtils.smoothstep( frame.s, - 9.76, - 9.32 );
-			const bondFade = THREE.MathUtils.smoothstep( frame.s, - 9.78, - 9.34 );
-			const haloFade = THREE.MathUtils.smoothstep( frame.s, - 9.80, - 9.36 );
-			uCloseFade.value.set( coreFade, bondFade, haloFade );
+			// Dissolve the centred billiard-ball atom and its bonds cleanly before
+			// s = -9.3 so the atom layer's glowing lobes become the subject on a
+			// dark ground; power-curve the surrounding lattice so gamma lift never
+			// leaves bright neighbour balls competing with the orbitals at -9.3.
+			const centreFade = THREE.MathUtils.smoothstep( frame.s, - 9.24, - 9.02 );
+			const coreFade = Math.pow( THREE.MathUtils.smoothstep( frame.s, - 9.38, - 9.04 ), 1.6 );
+			const bondFade = Math.pow( THREE.MathUtils.smoothstep( frame.s, - 9.36, - 9.02 ), 1.6 );
+			const haloFade = Math.pow( THREE.MathUtils.smoothstep( frame.s, - 9.32, - 9.00 ), 1.6 );
+			uCloseFade.value.set( coreFade, bondFade, haloFade, centreFade );
 
 			cameraInLocal( frame.camera, group, scale, _tmpVec, uBillboard.value, uViewForward.value );
 			if ( frame.camera ) {
@@ -1569,7 +1618,7 @@ function createMoleculeLayer( shared ) {
 
 			const ox = _rayOrigin.x, oy = _rayOrigin.y, oz = _rayOrigin.z;
 			const dx = _rayDir.x, dy = _rayDir.y, dz = _rayDir.z;
-			const nearCut = Math.hypot( ox, oy, oz ) * 0.74;
+			const nearCut = Math.hypot( ox, oy, oz ) * 0.45;
 			const px = frame.pan?.x ?? 0;
 			const pz = frame.pan?.z ?? 0;
 
@@ -1667,6 +1716,7 @@ function createAtomLayer( shared ) {
 	const uColourState = uniform( new THREE.Vector4( 0, 1, 0.45, 0.8 ) ); // grey, labels, bulkLuma, speckVis
 	const uViewState = uniform( new THREE.Vector4( 1, 0, 2, 0.99 ) ); // invScale, unused, nShells, boundR
 	const uBillboard = uniform( new THREE.Matrix3() );
+	const uCamFwd = uniform( new THREE.Vector3( 0, - 1, 0 ) );
 	const uNbrFade = uniform( 0.35 );
 	const uWeight = uniform( 0 );
 	const uLabels = uniform( 1 );
@@ -1726,9 +1776,15 @@ function createAtomLayer( shared ) {
 		const centre = aNbrPos.xyz.add( uCenter );
 		nbrMat.positionNode = centre.add( uBillboard.mul( positionGeometry ).mul( aNbrPos.w ) );
 
-		// Fade out neighbours that drift right up against the camera lens.
-		const camDist = centre.sub( uEye ).length().div( uViewState.x.max( 1e-6 ) );
-		const nearClip = smoothstep( float( 0.6 ), float( 1.2 ), camDist );
+		// Fade out neighbours in front of the central atom or large enough on
+		// screen to wash the view (such as nearby water/ice oxygens).
+		const focus = uEye.length().max( 1e-4 );
+		const zView = centre.sub( uEye ).dot( uCamFwd );
+		const zRatio = zView.div( focus );
+		const appR = aNbrPos.w.div( zView.max( float( 0.05 ) ).mul( float( 0.637 ) ) );
+		const zNear = smoothstep( float( 0.80 ), float( 1.05 ), zRatio );
+		const sizeClip = smoothstep( float( 0.18 ), float( 0.32 ), appR ).oneMinus();
+		const nearClip = zNear.mul( sizeClip );
 
 		const vCol = varying( aNbrCol.rgb );
 		const vPhase = varying( aNbrCol.w );
@@ -1785,11 +1841,11 @@ function createAtomLayer( shared ) {
 
 		const orb = describeOrbitals( currentZ );
 		currentAtomR = orb.rAtom;
-		// Wide enough to hold the p lobes' tails (2.6 shell radii) unclipped.
-		currentBoundR = orb.rAtom * 2.6;
+		// Wide enough to hold the p and 3d lobe tails unclipped without wasted rays.
+		currentBoundR = orb.rAtom * 1.85;
 		orbitalFrame = orb.frame;
 		aligned = false;
-		uOcc.value.set( orb.pOcc[ 0 ], orb.pOcc[ 1 ], orb.pOcc[ 2 ], orb.frame === 'flower' ? 1 : 0 );
+		uOcc.value.set( orb.pOcc[ 0 ], orb.pOcc[ 1 ], orb.pOcc[ 2 ], orb.frame === 'p-axes' ? 1 : 0 );
 		uParams.value.x = currentBoundR;
 		uParams.value.y = orb.rAtom;
 		for ( let i = 0; i < MAX_ATOM_SHELLS; i ++ ) {
@@ -1929,14 +1985,17 @@ function createAtomLayer( shared ) {
 			// Refresh if molecule.pick() updated the centred atom while hidden.
 			if ( shared.atom.Z !== builtZ || shared.atom.index !== builtIdx || shared.lattice.version !== builtVersion ) {
 
-				if ( frame.s > - 9.95 ) configureAtom( shared.atom.Z, shared.atom.A, shared.atom.index );
+				if ( frame.s > - 9.55 ) configureAtom( shared.atom.Z, shared.atom.A, shared.atom.index );
 
 			}
 
 			const scale = 10 ** ( unitLog - frame.s );
 			const invScale = 10 ** ( frame.s - unitLog );
 			const col = readColour( frame );
-			const w = frame.weight ?? 1;
+			// Hold the atom cloud quiet at s = -9 so molecules stay crisp, then
+			// bring the orbital lobes up cleanly as the centre ball fades by -9.3.
+			const atomEnter = 1 - THREE.MathUtils.smoothstep( frame.s, - 9.30, - 9.04 );
+			const w = ( frame.weight ?? 1 ) * atomEnter;
 
 			// Wrap pan cleanly on a wide cell so drifting visits neighbours without runaway offsets.
 			const px = wrap( frame.pan?.x ?? 0, 12 );
@@ -1956,14 +2015,17 @@ function createAtomLayer( shared ) {
 			// Crossfade this layer's nuclear speck out as the electron-cloud
 			// layer's matching speck fades in over [bottom, bottom + 0.6].
 			const ecIn = 1 - THREE.MathUtils.smoothstep( frame.s, layer.bottom, layer.bottom + 0.6 );
-			const speckBase = 0.55 + 0.55 * ( 1 - THREE.MathUtils.smoothstep( frame.s, - 10.6, - 9.6 ) );
+			const speckBase = 0.32 + 0.78 * ( 1 - THREE.MathUtils.smoothstep( frame.s, - 10.5, - 9.5 ) );
 			uColourState.value.w = speckBase * ( 1 - ecIn );
 			uViewState.value.x = invScale;
-			// Show neighbouring lattice clouds around s = -9.8, then fade them cleanly
-			// before s = -10.3 so they never smudge the inside of the central atom.
-			uNbrFade.value = 0.48 * THREE.MathUtils.smoothstep( frame.s, - 10.18, - 9.62 );
+			// Bring faint neighbouring lattice clouds up only after the molecule
+			// layer dissolves, then clear them before -10.1 so inner shells stay dark.
+			const nbrIn = 1 - THREE.MathUtils.smoothstep( frame.s, - 9.48, - 9.20 );
+			const nbrOut = THREE.MathUtils.smoothstep( frame.s, - 10.12, - 9.60 );
+			uNbrFade.value = 0.34 * nbrIn * nbrOut;
 
-			cameraInLocal( frame.camera, group, scale, uEye.value, uBillboard.value, null );
+			cameraInLocal( frame.camera, group, scale, uEye.value, uBillboard.value, uCamFwd.value );
+			uCamFwd.value.negate();
 
 			// Line the orbitals up with the view each time the atom comes into
 			// sight, then hold them fixed in space so looking around shows
@@ -1979,20 +2041,26 @@ function createAtomLayer( shared ) {
 				const rx = m[ 0 ], ry = m[ 1 ], rz = m[ 2 ];
 				const ux = m[ 3 ], uy = m[ 4 ], uz = m[ 5 ];
 				const bx = m[ 6 ], by = m[ 7 ], bz = m[ 8 ];
-				if ( orbitalFrame === 'flower' ) {
+				if ( orbitalFrame === 'p-axes' ) {
 
-					// Look down the diagonal between the three p axes: each
-					// dumbbell is equally foreshortened, none points at the lens,
-					// and the fullest one lies flat across the screen.
-					const a = Math.sqrt( 2 / 3 ), c = 1 / Math.sqrt( 3 ), d = 1 / Math.sqrt( 6 ), e = Math.SQRT1_2;
-					uAxisB.value.set( rx * a + bx * c, ry * a + by * c, rz * a + bz * c );
-					uAxis.value.set( bx * c - rx * d - ux * e, by * c - ry * d - uy * e, bz * c - rz * d - uz * e );
+					// Rotate px and py ~31 deg in the screen plane so all four
+					// dumbbell petals clear the ship's nose, tilted ~20 deg out of
+					// the screen so 3D depth shows clearly when looking around.
+					uAxis.value.set(
+						bx * 0.945 - rx * 0.24 - ux * 0.22,
+						by * 0.945 - ry * 0.24 - uy * 0.22,
+						bz * 0.945 - rz * 0.24 - uz * 0.22
+					);
+					uAxisB.value.set(
+						rx * 0.82 + ux * 0.50 + bx * 0.27,
+						ry * 0.82 + uy * 0.50 + by * 0.27,
+						rz * 0.82 + uz * 0.50 + bz * 0.27
+					);
 
 				} else {
 
-					// Two dumbbells or a d clover facing the viewer, tipped back a
-					// little so the third axis still shows depth.
-					const ct = Math.cos( 0.42 ), st = Math.sin( 0.42 ), cr = Math.cos( 0.17 ), sr = Math.sin( 0.17 );
+					// Open 3d clover facing the viewer, tipped back slightly so depth reads.
+					const ct = Math.cos( 0.35 ), st = Math.sin( 0.35 ), cr = Math.cos( 0.10 ), sr = Math.sin( 0.10 );
 					uAxis.value.set( bx * ct + ux * st, by * ct + uy * st, bz * ct + uz * st );
 					uAxisB.value.set( rx * cr + ux * sr, ry * cr + uy * sr, rz * cr + uz * sr );
 
@@ -2093,6 +2161,7 @@ function createElectronCloudLayer( shared ) {
 	const uNucColor = uniform( new THREE.Color( '#c25b58' ) );
 	const uNucCenter = uniform( new THREE.Vector3( 0, 0, 0 ) );
 	const uNucRadii = uniform( new THREE.Vector3( 0.01, 0.03, 1.0 ) ); // realR, drawnR, glint
+	const uSpeckFade = uniform( 1 );
 	const uDrift = uniform( new THREE.Vector3( 0, 0, 0 ) );
 	const uBillboard = uniform( new THREE.Matrix3() );
 
@@ -2205,7 +2274,7 @@ function createElectronCloudLayer( shared ) {
 		const hot = mix( uNucColor, vec3( 1.0, 0.96, 0.94 ), float( 0.65 ) );
 		const base = hot.mul( core.mul( 1.35 ) ).add( uNucColor.mul( aura.add( cross ) ) );
 		const luma = base.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
-		speckMat.colorNode = mix( vec3( luma ), base, uLabels ).mul( edge ).mul( uWeight );
+		speckMat.colorNode = mix( vec3( luma ), base, uLabels ).mul( edge ).mul( uWeight ).mul( uSpeckFade );
 
 	}
 
@@ -2305,6 +2374,9 @@ function createElectronCloudLayer( shared ) {
 			const drawnR = Math.max( nucRadiusLocal * 3.8, invScale * 0.028 );
 			const glint = THREE.MathUtils.smoothstep( frame.s, - 13.3, - 11.7 );
 			uNucRadii.value.set( nucRadiusLocal, drawnR, glint );
+			// Crossfade the unresolved nuclear speck out as the 3D nucleus layer
+			// resolves around s = -13.7 so it does not cast a bright disc behind it.
+			uSpeckFade.value = THREE.MathUtils.smoothstep( frame.s, - 13.95, - 13.45 );
 
 		},
 		pick() {
@@ -2337,7 +2409,7 @@ function createNucleusLayer( shared ) {
 
 	const uTime = uniform( 0 );
 	const uWeight = uniform( 0 );
-	const uNucHandover = uniform( new THREE.Vector2( 1, 1 ) ); // sphereFade, glowFade
+	const uNucHandover = uniform( new THREE.Vector3( 1, 1, 1 ) ); // sphereFade, glowFade, auraFade
 	const uLabels = uniform( 1 );
 	const uGrey = uniform( 0 );
 	const uPan = uniform( new THREE.Vector3( 0, 0, 0 ) );
@@ -2346,18 +2418,31 @@ function createNucleusLayer( shared ) {
 	const uAuraRadius = uniform( 5.0 );
 	const uAuraColor = uniform( new THREE.Color( '#b8565b' ) );
 	const uEye = uniform( new THREE.Vector3( 0, 2, 0 ) );
+	const uCamFwd = uniform( new THREE.Vector3( 0, - 1, 0 ) );
+	const uClusterClip = uniform( 1 );
 
-	// The camera sits inside a medium nucleus at s = -14.3, so a nucleon
-	// between it and the focus would fill the frame as a flat band. Compare
-	// each nucleon's distance with the focus distance and let the ones in
-	// front go: they fade, then shrink to nothing so they never write depth
-	// over the nucleons behind them. The focus nucleon and those beyond it
-	// stay whole.
+	// At s = -14.3 the camera sits inside the nuclear radius, so nucleons
+	// between the lens and the focal plane would loom across the whole frame.
+	// Measure signed depth along the camera's forward axis so off-axis
+	// foreground nucleons clip just as cleanly as on-axis ones, while leaving
+	// the whole nucleus intact when viewed from outside (s >= -13.9).
 	function nearCamera( centre, radius ) {
 
 		const focus = uEye.length().max( 1e-4 );
-		const near = centre.sub( uEye ).length().div( focus );
-		return vec2( smoothstep( 0.50, 0.64, near ), smoothstep( 0.62, 0.92, near ) );
+		const zView = centre.sub( uEye ).dot( uCamFwd );
+		const zRatio = zView.div( focus );
+
+		// Fade and collapse any nucleon ahead of or right on the near focal
+		// plane when close enough to loom large on screen, plus anything
+		// against or behind the lens. Whole clusters viewed from outside
+		// (s >= -13.7 where zView > 4.2 fm) and 1-2 nucleon drops stay whole.
+		const inFront = smoothstep( float( 0.98 ), float( 1.22 ), zRatio ).oneMinus();
+		const tooClose = smoothstep( radius.mul( 3.2 ), radius.mul( 5.0 ), zView ).oneMinus();
+		const frontVis = inFront.mul( tooClose ).mul( uClusterClip ).oneMinus();
+		const lensVis = smoothstep( radius.mul( 0.80 ), radius.mul( 1.30 ), zView );
+		const vis = frontVis.mul( lensVis );
+		const radScale = smoothstep( float( 0.05 ), float( 0.55 ), vis );
+		return vec2( radScale, vis );
 
 	}
 
@@ -2376,7 +2461,7 @@ function createNucleusLayer( shared ) {
 		const glow = exp( r2.mul( - 3.1 ) ).mul( smoothstep( 0.72, 1.0, r2 ).oneMinus() );
 		const pulse = sin( uTime.mul( 1.6 ) ).mul( 0.08 ).add( 0.92 );
 		const luma = uAuraColor.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
-		auraMat.colorNode = mix( vec3( luma ), uAuraColor, uLabels ).mul( glow ).mul( pulse ).mul( uWeight ).mul( uNucHandover.y ).mul( 0.42 );
+		auraMat.colorNode = mix( vec3( luma ), uAuraColor, uLabels ).mul( glow ).mul( pulse ).mul( uWeight ).mul( uNucHandover.z ).mul( 0.09 );
 
 	}
 
@@ -2404,7 +2489,7 @@ function createNucleusLayer( shared ) {
 		).mul( 0.045 );
 		const centre = aNucPos.xyz.add( jiggle ).add( uPan );
 		const near = nearCamera( centre, aNucPos.w );
-		bindMat.positionNode = centre.add( uBillboard.mul( positionGeometry ).mul( aNucPos.w.mul( 1.85 ).mul( near.x ) ) );
+		bindMat.positionNode = centre.add( uBillboard.mul( positionGeometry ).mul( aNucPos.w.mul( 1.38 ).mul( near.x ) ) );
 		const vNear = varying( near.y );
 
 		const vProton = varying( aNucMeta.x );
@@ -2414,7 +2499,7 @@ function createNucleusLayer( shared ) {
 		const nCol = vec3( 0.48, 0.64, 0.86 );
 		const col = mix( nCol, pCol, vProton );
 		const luma = col.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
-		bindMat.colorNode = mix( vec3( luma ), col, uLabels ).mul( glow ).mul( vNear ).mul( uWeight ).mul( uNucHandover.y ).mul( 0.14 );
+		bindMat.colorNode = mix( vec3( luma ), col, uLabels ).mul( glow ).mul( vNear ).mul( uWeight ).mul( uNucHandover.y ).mul( 0.085 );
 
 	}
 
@@ -2434,6 +2519,7 @@ function createNucleusLayer( shared ) {
 		transparent: true,
 		depthWrite: true,
 		depthTest: true,
+		alphaTest: 0.02,
 		fog: false
 	} );
 	{
@@ -2468,7 +2554,7 @@ function createNucleusLayer( shared ) {
 
 		const base = mix( nCore, pCore, vProton );
 		const edge = mix( nRim, pRim, vProton );
-		const body = base.mul( facing.mul( 0.62 ).add( 0.34 ) ).mul( churn ).add( edge.mul( rim.mul( 0.68 ) ) );
+		const body = base.mul( facing.mul( 0.72 ).add( 0.22 ) ).mul( churn ).add( edge.mul( rim.mul( 0.62 ) ) );
 
 		const luma = body.dot( vec3( 0.2126, 0.7152, 0.0722 ) );
 		const mono = vec3( luma );
@@ -2487,6 +2573,7 @@ function createNucleusLayer( shared ) {
 	let nucleonCount = 1;
 	let clusterRadius = 2.0;
 	let lastLayoutKey = '';
+	const focusOffset = new THREE.Vector3();
 
 	function buildNucleus( Z, A, seed ) {
 
@@ -2501,8 +2588,9 @@ function createNucleusLayer( shared ) {
 		const protons = layout?.protons || new Uint8Array( [ 1 ] );
 		nucleonCount = Math.min( Math.max( 1, protons.length ), Math.floor( pos.length / 3 ) || 1, MAX_NUCLEONS );
 
-		// Shift the drop slightly so its nearest-to-origin nucleon sits right at
-		// (0, 0, 0) and transitions seamlessly into the nucleon layer.
+		// Keep the drop centred on its true centre of mass at nuclear scales so
+		// half the nucleus is never shifted straight into the camera lens; save
+		// the nearest-to-origin nucleon so update() can glide onto it below -14.4.
 		let centreIdx = 0, bestD2 = Infinity;
 		for ( let i = 0; i < nucleonCount; i ++ ) {
 
@@ -2517,18 +2605,16 @@ function createNucleusLayer( shared ) {
 
 		}
 
-		const ox = pos[ centreIdx * 3 ] || 0;
-		const oy = pos[ centreIdx * 3 + 1 ] || 0;
-		const oz = pos[ centreIdx * 3 + 2 ] || 0;
+		focusOffset.set( pos[ centreIdx * 3 ] || 0, pos[ centreIdx * 3 + 1 ] || 0, pos[ centreIdx * 3 + 2 ] || 0 );
 
 		const rand = seeded( ( seed ^ ( zVal * 7919 + aVal * 104729 ) ) >>> 0 );
 		let meanX = 0, meanY = 0, meanZ = 0;
 		let protonTotal = 0;
 		for ( let i = 0; i < nucleonCount; i ++ ) {
 
-			const x = ( pos[ i * 3 ] || 0 ) - ox;
-			const y = ( pos[ i * 3 + 1 ] || 0 ) - oy;
-			const z = ( pos[ i * 3 + 2 ] || 0 ) - oz;
+			const x = pos[ i * 3 ] || 0;
+			const y = pos[ i * 3 + 1 ] || 0;
+			const z = pos[ i * 3 + 2 ] || 0;
 			meanX += x;
 			meanY += y;
 			meanZ += z;
@@ -2540,7 +2626,7 @@ function createNucleusLayer( shared ) {
 			nucPosData[ o ] = x;
 			nucPosData[ o + 1 ] = y;
 			nucPosData[ o + 2 ] = z;
-			nucPosData[ o + 3 ] = 0.85;
+			nucPosData[ o + 3 ] = 0.72;
 
 			nucMetaData[ o ] = isP;
 			nucMetaData[ o + 1 ] = rand() * TAU;
@@ -2550,8 +2636,9 @@ function createNucleusLayer( shared ) {
 		}
 
 		clusterRadius = Math.max( 1.2, 1.2 * Math.cbrt( nucleonCount ) );
+		uClusterClip.value = nucleonCount > 2 ? 1 : 0;
 		uAuraCenter.value.set( meanX / nucleonCount, meanY / nucleonCount, meanZ / nucleonCount );
-		uAuraRadius.value = clusterRadius * 2.35 + 1.2;
+		uAuraRadius.value = clusterRadius * 1.35 + 0.4;
 
 		const pFrac = protonTotal / nucleonCount;
 		uAuraColor.value.setRGB(
@@ -2598,17 +2685,21 @@ function createNucleusLayer( shared ) {
 			uGrey.value = col.grey ?? 0;
 
 			// Dissolve nuclear binding glow and neighbouring spheres cleanly before
-			// nucleon scale so they never cast a pink wash over the quarks; leaves s = -14.3 untouched.
+			// nucleon scale; fade the outer drop aura by -14.3 so the cluster sits
+			// on a dark ground instead of a muddy pink screen wash.
 			const sphereFade = THREE.MathUtils.smoothstep( frame.s, - 15.22, - 14.72 );
 			const glowFade = THREE.MathUtils.smoothstep( frame.s, - 15.12, - 14.62 );
-			uNucHandover.value.set( sphereFade, glowFade );
+			const auraFade = THREE.MathUtils.smoothstep( frame.s, - 14.32, - 13.75 ) * glowFade;
+			uNucHandover.value.set( sphereFade, glowFade, auraFade );
 
 			const limit = clusterRadius + 1.8;
-			const px = THREE.MathUtils.clamp( frame.pan?.x ?? 0, - limit, limit );
-			const pz = THREE.MathUtils.clamp( frame.pan?.z ?? 0, - limit, limit );
-			uPan.value.set( - px, 0, - pz );
+			const lockIn = 1 - THREE.MathUtils.smoothstep( frame.s, - 14.82, - 14.42 );
+			const px = THREE.MathUtils.clamp( frame.pan?.x ?? 0, - limit, limit ) * ( 1 - lockIn );
+			const pz = THREE.MathUtils.clamp( frame.pan?.z ?? 0, - limit, limit ) * ( 1 - lockIn );
+			uPan.value.set( - focusOffset.x * lockIn - px, - focusOffset.y * lockIn, - focusOffset.z * lockIn - pz );
 
-			cameraInLocal( frame.camera, group, scale, uEye.value, uBillboard.value, null );
+			cameraInLocal( frame.camera, group, scale, uEye.value, uBillboard.value, uCamFwd.value );
+			uCamFwd.value.negate();
 
 		},
 		pick( frame ) {
@@ -2619,7 +2710,9 @@ function createNucleusLayer( shared ) {
 
 			const ox = _rayOrigin.x, oy = _rayOrigin.y, oz = _rayOrigin.z;
 			const dx = _rayDir.x, dy = _rayDir.y, dz = _rayDir.z;
-			const px = uPan.value.x, pz = uPan.value.z;
+			const focus = Math.hypot( ox, oy, oz );
+			const nearCut = nucleonCount > 2 && focus < 3.6 ? focus * 0.98 : 0;
+			const px = uPan.value.x, py = uPan.value.y, pz = uPan.value.z;
 
 			let hitIdx = - 1, hitDist = Infinity;
 			let nearIdx = - 1, nearSin2 = Infinity;
@@ -2628,13 +2721,13 @@ function createNucleusLayer( shared ) {
 
 				const o = i * 4;
 				const nx = nucPosData[ o ] + px;
-				const ny = nucPosData[ o + 1 ];
+				const ny = nucPosData[ o + 1 ] + py;
 				const nz = nucPosData[ o + 2 ] + pz;
 				const r = nucPosData[ o + 3 ];
 
 				const vx = nx - ox, vy = ny - oy, vz = nz - oz;
 				const t = vx * dx + vy * dy + vz * dz;
-				if ( t <= 0 ) continue;
+				if ( t <= nearCut ) continue;
 				const v2 = vx * vx + vy * vy + vz * vz;
 				const perp2 = Math.max( 0, v2 - t * t );
 				if ( perp2 <= r * r ) {

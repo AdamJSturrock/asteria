@@ -178,7 +178,10 @@ function checkPlanShape( plan, label ) {
 	}
 
 	const mol = plan.steps[ 4 ];
+	const atom = plan.steps[ 5 ];
 	assert( mol.structure && mol.formula && mol.name, label + ': molecule metadata' );
+	assert.equal( mol.bottom, - 9.3, label + ': molecule bottom at -9.3' );
+	assert.equal( atom.top, - 9.3, label + ': atom top at -9.3' );
 	for ( let i = 5; i < plan.steps.length; i ++ ) {
 
 		const st = plan.steps[ i ];

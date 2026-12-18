@@ -1,11 +1,22 @@
+// Curved-planet ocean surface: 3-cascade GPU iFFT waves, depth-aware Snell
+// refraction, per-channel Beer-Lambert absorption, LEAN / Cox-Munk specular
+// glint, craft splash rings, spray and shore foam.
+// Refraction, absorption and LEAN / Cox-Munk specular adapted from
+// gelatin-ultra-water-native, MIT, Copyright (c) 2026 Humpalumps,
+// and Gelatin, MIT, Copyright (c) 2026 Ian Cadle / Gelatin Contributors.
 import * as THREE from 'three/webgpu';
 import {
-	attribute, cameraPosition, cameraWorldMatrix, cos, frontFacing, fwidth, materialOpacity, mix, positionGeometry,
-	positionWorld, refract, sin, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4
+	attribute, cameraFar, cameraNear, cameraPosition, cameraWorldMatrix, cos, dFdx, dFdy, float,
+	frontFacing, fwidth, materialOpacity, mix, perspectiveDepthToViewZ, positionGeometry, positionView,
+	positionWorld, refract, screenUV, sin, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4,
+	viewportDepthTexture, viewportSharedTexture
 } from 'three/tsl';
+import {
+	BEER_LAMBERT_ABSORPTION, CASCADE_LENGTHS, OCEAN_MAX_MIP, createOceanWaves
+} from './AsteriaOceanWaves.js';
 
-// Integer wave vectors give a seamless square tile. Store surface derivatives
-// alongside the height so distant ripples filter out in the same mip chain.
+// Integer wave vectors give a seamless square tile. Retained for AsteriaRivers
+// and close-range capillary / foam breakup.
 function createRipples( seed ) {
 
 	const n = 128;
@@ -210,11 +221,44 @@ function createSpray( scene, seed, sea, terrain, impact ) {
 
 }
 
-// The same long-wave field spans the detailed mesh and the terrain rings.
-// Its mip-filtered blue channel carries signed height, the other two slope.
-function seaSwell( ripples, p, clock ) {
+// Sample the 3-cascade GPU iFFT LEAN slope pyramid and compute resolved slope,
+// sub-pixel LEAN variance and unresolved Cox-Munk capillary variance.
+function sampleWaveSlopes( waves, p, seaState, storm, dist ) {
 
-	return texture( ripples, p.mul( 0.00083 ).sub( clock.mul( vec2( 0.0016, 0.0051 ) ) ) ).rgb.sub( 0.502 );
+	const s0 = texture( waves.slopeTex, p.mul( 1 / CASCADE_LENGTHS[ 0 ] ) ).depth( 0 );
+	const s1 = texture( waves.slopeTex, p.mul( 1 / CASCADE_LENGTHS[ 1 ] ) ).depth( 1 );
+	const s2 = texture( waves.slopeTex, p.mul( 1 / CASCADE_LENGTHS[ 2 ] ) ).depth( 2 );
+
+	// Top mip (1x1) holds the tile-mean second moments for each cascade.
+	const m0 = texture( waves.slopeTex, vec2( 0.5 ) ).depth( 0 ).level( OCEAN_MAX_MIP );
+	const m1 = texture( waves.slopeTex, vec2( 0.5 ) ).depth( 1 ).level( OCEAN_MAX_MIP );
+	const m2 = texture( waves.slopeTex, vec2( 0.5 ) ).depth( 2 ).level( OCEAN_MAX_MIP );
+
+	// Beyond ~3-5 tile widths, transfer each cascade's resolved slope smoothly
+	// into its unbiased tile-mean LEAN variance so periodic tile banding never
+	// appears at kilometre range while specular glint energy stays conserved.
+	const f0 = smoothstep( 1050, 2600, dist );
+	const f1 = smoothstep( 260, 780, dist );
+	const f2 = smoothstep( 55, 165, dist );
+	const e0 = mix( s0, vec4( 0, 0, m0.z, m0.w ), f0 );
+	const e1 = mix( s1, vec4( 0, 0, m1.z, m1.w ), f1 );
+	const e2 = mix( s2, vec4( 0, 0, m2.z, m2.w ), f2 );
+
+	const slope = e0.xy.add( e1.xy ).add( e2.xy ).mul( seaState );
+	const v0 = e0.zw.sub( e0.xy.mul( e0.xy ) ).max( 0 );
+	const v1 = e1.zw.sub( e1.xy.mul( e1.xy ) ).max( 0 );
+	const v2 = e2.zw.sub( e2.xy.mul( e2.xy ) ).max( 0 );
+	const state2 = seaState.pow2();
+	const leanVar = v0.x.add( v0.y ).add( v1.x ).add( v1.y ).add( v2.x ).add( v2.y ).mul( state2 );
+
+	const resolvedTotal = m0.z.add( m0.w ).add( m1.z ).add( m1.w ).add( m2.z ).add( m2.w ).mul( state2 );
+
+	// Cox-Munk (1954) total slope variance sigma^2 = 0.003 + 0.00512 * U_10.
+	const windSpeed = storm.mul( 10.5 ).add( 6.8 );
+	const targetVar = windSpeed.mul( 0.00512 ).add( 0.003 );
+	const unresolvedCM = targetVar.sub( resolvedTotal ).max( 0 );
+
+	return { slope, leanVar, unresolvedCM };
 
 }
 
@@ -222,42 +266,70 @@ function seaSwell( ripples, p, clock ) {
 // Depth decreases towards land, so adding elapsed time rolls surf onshore.
 function spillingFoam( depth, clock, grain ) {
 
-	const band = smoothstep( 0.28, 3.6, depth ).oneMinus();
-	const phase = depth.mul( 3.2 ).add( clock.mul( 1.65 ) ).add( grain.mul( 4.4 ) );
+	const band = smoothstep( 0.25, 3.2, depth ).oneMinus();
+	const phase = depth.mul( 3.1 ).add( clock.mul( 1.6 ) ).add( grain.mul( 4.2 ) );
 	const resolve = smoothstep( 0.65, 3, fwidth( phase ) ).oneMinus();
-	const roller = smoothstep( 0.42, 0.98, sin( phase ) );
-	return band.mul( mix( 0.22, roller, resolve ) );
+	const roller = smoothstep( 0.45, 0.98, sin( phase ) );
+	return band.mul( mix( 0.18, roller, resolve ) );
 
 }
 
-export function oceanColour( shallows, normal, up, light, view, eye, storm, compression, tint = null ) {
+// Roughness-aware dielectric Fresnel, sky reflection and energy-conserving
+// GGX sun glint driven by LEAN + Cox-Munk + Kaplanyan variance.
+function shadeOceanSurface( body, normal, up, light, view, storm, alpha, specWeight = float( 1 ) ) {
 
-	const body = tint ?? mix( vec3( 0.005, 0.047, 0.088 ), vec3( 0.044, 0.36, 0.31 ), shallows );
-	const diffuse = body.mul( normal.dot( light ).max( 0 ).mul( 0.61 ).add( 0.66 ) );
+	const NoV = normal.dot( view ).clamp( 1e-4, 1 );
+	const NoL = normal.dot( light ).max( 0 );
 
-	// The reflected sky is analytic, with a broad aureole and much narrower
-	// sun glitter. Mip-filtered gradients keep subpixel waves from sparkling.
-	const facing = normal.dot( view ).clamp( 0, 1 );
-	const reflection = normal.mul( facing.mul( 2 ) ).sub( view );
-	const spec = reflection.dot( light ).clamp( 0, 1 );
+	// Polarised air-water Fresnel with rough-surface grazing attenuation.
+	const eta = 0.75;
+	const cosT = float( 1 ).sub( float( eta * eta ).mul( float( 1 ).sub( NoV.pow2() ) ) ).max( 0 ).sqrt();
+	const f0 = 0.02;
+	const f90 = float( 1 ).sub( alpha.sqrt().mul( 0.65 ) ).max( f0 );
+	const rs = float( eta ).mul( NoV ).sub( cosT ).div( float( eta ).mul( NoV ).add( cosT ).max( 1e-4 ) );
+	const rp = NoV.sub( float( eta ).mul( cosT ) ).div( NoV.add( float( eta ).mul( cosT ) ).max( 1e-4 ) );
+	const fExact = rs.pow2().add( rp.pow2() ).mul( 0.5 );
+	const fresnel = float( f0 ).add( f90.sub( f0 ).mul( fExact.sub( f0 ).div( 1 - f0 ).clamp( 0, 1 ) ) );
+
+	// Analytic sky reflection softened by surface roughness and occluded on steep wave backs.
+	const reflection = normal.mul( NoV.mul( 2 ) ).sub( view );
+	const specAlign = reflection.dot( light ).clamp( 0, 1 );
 	const elevation = reflection.dot( up ).clamp( 0, 1 );
-	const horizon = mix( vec3( 0.39, 0.60, 0.77 ), vec3( 1.36, 0.80, 0.43 ), spec.pow( 5 ) );
-	const sky = mix( mix( horizon, vec3( 0.045, 0.21, 0.46 ), elevation.sqrt() ),
-		vec3( 0.14, 0.19, 0.25 ), storm.mul( 0.82 ) );
-	// Water-air reflectance at normal incidence. Widen and dim the
-	// solar glint as its footprint falls below the ripple mip chain.
-	const f0 = ( ( 1.333 - 1 ) / ( 1.333 + 1 ) ) ** 2;
-	const fresnel = facing.oneMinus().pow( 5 ).mul( 1 - f0 ).add( f0 );
-	const blur = smoothstep( 24, 290, eye.length() ).mul( 4 ).add( storm.mul( 1.8 ) ).add( 1 );
-	const glitter = spec.pow( blur.reciprocal().mul( 880 ) ).mul( 4.8 ).div( blur ).add( spec.pow( 88 ).mul( 0.25 ) )
-		.mul( storm.mul( 0.9 ).oneMinus() );
+	const roughMix = alpha.mul( 1.35 ).clamp( 0, 0.72 );
+	const horizon = mix( vec3( 0.39, 0.60, 0.77 ), vec3( 1.28, 0.80, 0.46 ), specAlign.pow( 5 ).mul( roughMix.oneMinus() ) );
+	const clearSky = mix( horizon, vec3( 0.045, 0.21, 0.46 ), mix( elevation.sqrt(), float( 0.45 ), roughMix ) );
+	const sky = mix( clearSky, vec3( 0.14, 0.19, 0.25 ), storm.mul( 0.82 ) );
+	const skyView = smoothstep( alpha.negate().sub( 0.18 ), alpha.add( 0.04 ), reflection.dot( up ) );
+	const refl = mix( body, sky, skyView );
 
-	// Thin crests transmit blue-green light most strongly when backlit.
-	// Attenuate this lobe under cloud and keep the reflected sky intact.
-	const crest = smoothstep( 0.018, 0.15, compression );
-	const through = view.dot( light ).negate().clamp( 0, 1 ).pow2().mul( 0.78 ).add( 0.22 );
-	const scatter = vec3( 0.008, 0.23, 0.19 ).mul( crest ).mul( through ).mul( storm.mul( 0.72 ).oneMinus() );
-	return mix( diffuse.add( scatter ), sky, fresnel ).add( vec3( 1, 0.84, 0.66 ).mul( glitter ) );
+	// Energy-conserving GGX solar specular lobe.
+	const H = light.add( view ).normalize();
+	const NoH = normal.dot( H ).clamp( 0, 1 );
+	const VoH = view.dot( H ).clamp( 0, 1 );
+	const aS = alpha.max( 0.018 );
+	const a2 = aS.pow2();
+	const dDenom = NoH.pow2().mul( a2.sub( 1 ) ).add( 1 );
+	const D = a2.div( dDenom.pow2().mul( Math.PI ).max( 1e-6 ) );
+	const gv = NoL.mul( NoV.pow2().mul( a2.oneMinus() ).add( a2 ).sqrt() );
+	const gl = NoV.mul( NoL.pow2().mul( a2.oneMinus() ).add( a2 ).sqrt() );
+	const vis = float( 0.5 ).div( gv.add( gl ).max( 1e-5 ) );
+	const fSpec = float( f0 ).add( float( 1 - f0 ).mul( VoH.oneMinus().pow( 5 ) ) );
+	const sunVis = storm.mul( 0.88 ).oneMinus().mul( smoothstep( - 0.02, 0.14, light.dot( up ) ) );
+	const glitter = D.mul( vis ).mul( fSpec ).mul( NoL ).mul( Math.PI * 3.6 ).min( 16 ).mul( sunVis ).mul( specWeight );
+
+	return mix( body, refl, fresnel.mul( specWeight ) ).add( vec3( 1.0, 0.87, 0.70 ).mul( glitter ) );
+
+}
+
+export function oceanColour( shallows, normal, up, light, view, eye, storm, compression, tint = null, roughness = null ) {
+
+	const body = tint ?? mix( vec3( 0.005, 0.047, 0.088 ), vec3( 0.014, 0.13, 0.15 ), shallows );
+	const diffuse = body.mul( normal.dot( light ).max( 0 ).mul( 0.55 ).add( 0.68 ) );
+	const crest = smoothstep( 0.04, 0.22, compression );
+	const through = view.dot( light ).negate().clamp( 0, 1 ).pow( 3 ).mul( 0.82 ).add( 0.18 );
+	const scatter = vec3( 0.008, 0.18, 0.15 ).mul( crest ).mul( through ).mul( storm.mul( 0.72 ).oneMinus() );
+	const alpha = roughness ?? smoothstep( 24, 320, eye.length() ).mul( 0.11 ).add( storm.mul( 0.07 ) ).add( 0.045 );
+	return shadeOceanSurface( diffuse.add( scatter ), normal, up, light, view, storm, alpha );
 
 }
 
@@ -274,39 +346,65 @@ export function applyDistantWater( material, radius, seed, clock ) {
 	const distance = cameraPosition.sub( sea ).length();
 	// Raise only the submerged part of the rendered grid. The physical
 	// seabed remains in place for diving, collision and the nearby waves.
-	// Leave the far surface below mean sea level inside the blend.
-	// Otherwise its triangles fight the fading wave grid for depth.
-	const clearance = smoothstep( 520, 700, distance ).oneMinus().mul( 1.5 );
-	const lift = smoothstep( 240, 360, distance ).mul( above ).mul( depth.sub( clearance ).max( 0 ) );
+	// Leave the far surface 14 m below mean sea level inside the overlap so the
+	// near water's depth-buffer refraction sees true shallows (0..14 m) without
+	// triggering false shallow rings or foam over lifted deep ocean.
+	const clearance = smoothstep( 520, 720, distance ).oneMinus().mul( 14 );
+	const lift = smoothstep( 300, 420, distance ).mul( above ).mul( depth.sub( clearance ).max( 0 ) );
 	material.positionNode = positionGeometry.add( vec3( 0, lift, 0 ) );
 
 	const eye = cameraPosition.sub( positionWorld );
+	const dist = eye.length().max( 1e-4 );
+	const view = eye.div( dist );
 	const up = positionWorld.add( vec3( 0, radius, 0 ) ).normalize();
 	const sunUp = smoothstep( - 0.06, 0.21, light.dot( up ) );
 	const width = fwidth( depth ).max( 0.015 );
 	const wet = smoothstep( width.mul( - 0.5 ), width.mul( 0.5 ), depth );
-	const ocean = wet.mul( smoothstep( 240, 350, eye.length() ) ).mul( above );
+	const ocean = wet.mul( smoothstep( 300, 410, dist ) ).mul( above );
 	const column = depth.max( 0 );
-	const shallows = column.mul( - 0.16 ).exp().mul( 0.68 ).add( column.mul( - 0.028 ).exp().mul( 0.32 ) );
-	// Sample larger swells beyond the wave mesh. The existing slope
-	// texture has a mip chain, so the highlights soften into the horizon.
+
+	// Shared GPU iFFT wave spectrum + LEAN slope variance for seamless transition from 350 m to orbit.
 	const ripples = createRipples( seed >>> 0 );
+	const waves = createOceanWaves( seed >>> 0 );
 	const p = positionWorld.xz;
-	const swell = seaSwell( ripples, p, clock );
-	const wind = texture( ripples, p.yx.mul( 0.0061 ).add( swell.xy.mul( 0.16 ) ).sub( clock.mul( vec2( 0.009, 0.022 ) ) ) ).rgb.sub( 0.502 );
-	const slope = swell.xy.mul( 0.11 ).add( wind.yx.mul( 0.18 ) ).mul( storm.mul( 0.5 ).add( 1 ) );
+	const seaState = storm.mul( 0.62 ).add( 0.68 );
+	const { slope, leanVar, unresolvedCM } = sampleWaveSlopes( waves, p, seaState, storm, dist );
 	const normal = up.sub( vec3( slope.x, 0, slope.y ) ).normalize();
-	const water = oceanColour( shallows, normal, up, light, eye.normalize(), eye, storm, swell.z.mul( 0.32 ) );
-	const grain = swell.z.mul( 0.48 ).add( wind.z );
-	const wash = smoothstep( 0, 0.6, column ).oneMinus().mul( 0.46 );
-	const foam = spillingFoam( column, clock, grain ).mul( smoothstep( - 0.23, 0.14, grain ) );
-	const surf = wash.max( foam ).div( width.mul( 2 ).add( 1 ) );
-	const caps = smoothstep( 0.29, 0.47, grain ).mul( storm.mul( 0.31 ).add( 0.17 ) );
-	const colour = mix( water, vec3( 0.86, 0.96, 0.95 ), surf.max( caps ) ).mul( sunUp.mul( 0.97 ).add( 0.03 ) );
-	material.colorNode = material.colorNode.mul( ocean.oneMinus() );
+	const dndx = dFdx( normal );
+	const dndy = dFdy( normal );
+	const geoVar = dndx.dot( dndx ).add( dndy.dot( dndy ) ).mul( 0.25 ).min( 0.18 );
+	const alpha = float( 0.018 * 0.018 ).add( unresolvedCM ).add( leanVar ).add( geoVar ).clamp( 1e-5, 0.48 ).sqrt();
+
+	// Per-channel Beer-Lambert absorption over the terrain's own seabed colour
+	// replaces the flat turquoise coastal halo on distant islands.
+	const seabedAlbedo = material.colorNode;
+	const bedLit = seabedAlbedo.rgb.mul( up.dot( light ).max( 0 ).mul( 0.65 ).add( 0.35 ) );
+	const viewSlope = view.dot( up ).max( 0.16 );
+	const opticalCol = column.div( viewSlope );
+	const absorption = vec3( BEER_LAMBERT_ABSORPTION[ 0 ], BEER_LAMBERT_ABSORPTION[ 1 ], BEER_LAMBERT_ABSORPTION[ 2 ] );
+	const trans = absorption.negate().mul( opticalCol.min( 80 ) ).exp();
+	const shelf = smoothstep( 1.2, 16, column ).oneMinus();
+	const scatterCol = mix( vec3( 0.005, 0.047, 0.088 ), vec3( 0.011, 0.115, 0.135 ), shelf );
+	const inscatter = scatterCol.mul( normal.dot( light ).max( 0 ).mul( 0.52 ).add( 0.68 ) );
+	const body = bedLit.mul( trans ).add( inscatter.mul( trans.oneMinus() ) );
+	const water = shadeOceanSurface( body, normal, up, light, view, storm, alpha );
+
+	// Subtle shoreline surf attenuated by screen footprint; no periodic whitecap grids at km range.
+	const t0 = texture( waves.dispTex, p.mul( 1 / CASCADE_LENGTHS[ 0 ] ) ).depth( 0 ).w;
+	const t1 = texture( waves.dispTex, p.mul( 1 / CASCADE_LENGTHS[ 1 ] ) ).depth( 1 ).w;
+	const jac = t0.add( t1 ).sub( 1 );
+	const grain = texture( ripples, p.mul( 0.019 ).sub( clock.mul( vec2( 0.006, 0.011 ) ) ) ).b.sub( 0.502 );
+	const wash = smoothstep( 0, 0.55, column ).oneMinus().mul( 0.36 );
+	const foam = spillingFoam( column, clock, grain ).mul( smoothstep( - 0.18, 0.18, grain ) );
+	const surf = wash.max( foam ).div( width.mul( 2.4 ).add( 1 ) );
+	const capRange = smoothstep( 500, 1400, dist ).oneMinus();
+	const caps = smoothstep( 0.14, - 0.42, jac ).mul( smoothstep( - 0.10, 0.26, grain ) )
+		.mul( storm.mul( 0.48 ).add( 0.16 ) ).mul( capRange );
+	const colour = mix( water, vec3( 0.86, 0.95, 0.94 ), surf.max( caps ) ).mul( sunUp.mul( 0.97 ).add( 0.03 ) );
+	material.colorNode = seabedAlbedo.mul( ocean.oneMinus() );
 	material.emissiveNode = mix( material.emissiveNode, colour, ocean );
 
-	return { storm, light, above, ripples };
+	return { storm, light, above, ripples, waves };
 
 }
 
@@ -315,7 +413,7 @@ export function createWater( { scene, radius, seed, sun, terrain } ) {
 	if ( ! terrain.water ) return { update() {}, dispose() {} };
 
 	const clock = uniform( 0 );
-	const { storm, light, above: aerial, ripples } = terrain.water;
+	const { storm, light, above: aerial, ripples, waves } = terrain.water;
 	// Share the vector. The sun keeps moving while the ship is down.
 	light.value = sun;
 	const centre = uniform( new THREE.Vector2() );
@@ -379,35 +477,33 @@ export function createWater( { scene, radius, seed, sun, terrain } ) {
 	const point = positionGeometry.xz.add( centre );
 	const d2 = point.dot( point );
 	const sea = d2.negate().div( d2.negate().add( radius * radius ).max( 0 ).sqrt().add( radius ) );
+	const basePos = vec3( point.x, sea, point.y );
+	const upV = basePos.add( vec3( 0, radius, 0 ) ).normalize();
+
 	// The sky and collision tests use mean sea level. Let the geometry
 	// meet it beneath the eye, retaining the refractive normal at the seam.
 	const range = positionGeometry.xz.length();
 	const line = smoothstep( 2.6, 9, range );
-	const fade = smoothstep( 82, 128, range ).oneMinus();
-	const phase = ( seed >>> 0 ) / 4294967296 * Math.PI * 2;
+	const farFade = smoothstep( 240, 440, range ).oneMinus();
+	const seaState = storm.mul( 0.62 ).add( 0.68 );
 
-	// The wind follows the cloud layer. Store the two analytic slopes
-	// together with displacement, so changing wavelength keeps both in sync.
-	function wave( dx, dz, wavelength, amplitude, shift ) {
+	// Damp vertex waves on dry/ankle-deep beaches inside the rolling depth window.
+	const deltaV = point.sub( centre ).abs();
+	const coastV = smoothstep( 110, 140, deltaV.x.max( deltaV.y ) ).oneMinus();
+	const shoreDepthV = texture( shore, point.div( width * spacing ).add( 0.5 / width ) ).level( 0 ).r.mul( 255 / 12 ).sub( 2 );
+	const bedV = mix( 20, shoreDepthV, coastV );
+	const shoreDamp = smoothstep( 0.25, 3.2, bedV );
 
-		const k = 2 * Math.PI / wavelength;
-		const direction = vec2( dx, dz ).mul( k / Math.hypot( dx, dz ) );
-		const angle = point.dot( direction ).sub( clock.mul( Math.sqrt( 9.81 * k ) ) ).add( phase + shift );
-		const h = sin( angle );
-		const steepness = storm.mul( 0.09 ).add( 0.1 );
-		const slope = cos( angle ).mul( h.mul( steepness ).mul( 2 ).add( 1 ) );
-		// w accumulates the first-order horizontal compression k A sin(phase).
-		// A short wave can break on a swell even where absolute height is low.
-		return vec4( direction.mul( slope ), h.add( h.pow2().sub( 0.5 ).mul( steepness ) ), h.mul( k ) ).mul( amplitude );
+	// Sample the 3-cascade GPU iFFT displacement in the local tangent plane and
+	// displace along radial up (with tangent-projected Gerstner choppiness).
+	const disp0 = texture( waves.dispTex, point.mul( 1 / CASCADE_LENGTHS[ 0 ] ) ).depth( 0 ).level( 0 );
+	const disp1 = texture( waves.dispTex, point.mul( 1 / CASCADE_LENGTHS[ 1 ] ) ).depth( 1 ).level( 0 );
+	const disp2 = texture( waves.dispTex, point.mul( 1 / CASCADE_LENGTHS[ 2 ] ) ).depth( 2 ).level( 0 );
+	const w1 = smoothstep( 120, 260, range ).oneMinus();
+	const w2 = smoothstep( 45, 115, range ).oneMinus();
+	const fftDisp = disp0.xyz.add( disp1.xyz.mul( w1 ) ).add( disp2.xyz.mul( w2 ) ).mul( seaState ).mul( farFade ).mul( shoreDamp );
 
-	}
-
-	const swellFade = smoothstep( 135, 230, range ).oneMinus();
-	const waves = wave( 0.94, 0.34, 49, 0.32, 0.4 ).mul( swellFade )
-		.add( wave( 0.83, 0.56, 19, 0.19, 2.7 ).add( wave( 0.99, - 0.17, 10, 0.079, 1.4 ) )
-			.add( wave( 0.36, 0.933, 6, 0.032, 4.7 ) ).mul( fade ) )
-		.mul( storm.mul( 0.85 ).add( 1 ) );
-	// A decaying wave packet travels away from the original contact point.
+	// A decaying craft splash wave packet travels away from the contact point.
 	const age = impact.z;
 	const reach = age.mul( 14 ).add( 29 );
 	const offset = point.sub( impact.xy );
@@ -415,82 +511,181 @@ export function createWater( { scene, radius, seed, sun, terrain } ) {
 	const force = smoothstep( 0, 0.26, age ).mul( smoothstep( 0.52, 5.2, age ).oneMinus() ).mul( impact.w );
 	const crest = ring.mul( 0.062 ).pow2().negate().exp().mul( force );
 	const swell = cos( ring.mul( 0.28 ) ).mul( crest ).mul( 1.7 );
-	const displacement = waves.z.add( swell ).mul( line );
-	material.positionNode = vec3( point.x, sea.add( displacement ), point.y );
+	const dispY = fftDisp.y.add( swell ).mul( line );
+	const horizRaw = vec3( fftDisp.x, 0, fftDisp.z ).mul( line ).mul( 0.72 );
+	const horizTangent = horizRaw.sub( upV.mul( horizRaw.dot( upV ) ) );
+	material.positionNode = basePos.add( upV.mul( dispY ) ).add( horizTangent );
 
-	const p = positionWorld.xz;
-	const eye = cameraPosition.sub( positionWorld );
-	const view = eye.normalize();
-	const coarse = texture( ripples, p.yx.mul( 0.036 ).sub( clock.mul( vec2( 0.017, 0.054 ) ) ) ).rgb.sub( 0.502 );
-	const fine = texture( ripples, p.mul( 0.156 ).sub( clock.mul( vec2( 0.069, 0.023 ) ) ).add( coarse.xy.mul( 0.047 ) ) ).rgb.sub( 0.502 );
-	const capillary = texture( ripples, p.yx.mul( 0.57 ).sub( clock.mul( vec2( - 0.05, 0.087 ) ) ) ).rg.sub( 0.502 );
-	const wind = coarse.yx.mul( 0.28 ).add( fine.xy.mul( 0.20 ) ).add( capillary.yx.mul( 0.12 ) )
-		.mul( storm.mul( 0.5 ).add( 1 ) );
-	const up = positionWorld.add( vec3( 0, radius, 0 ) ).normalize();
 	const packetSlope = sin( ring.mul( 0.28 ) ).mul( crest ).mul( - 0.476 ).sub( ring.mul( swell ).mul( 2 * 0.062 ** 2 ) );
 	const radial = offset.div( offset.length().max( 1 ) ).mul( packetSlope );
-	const longWave = seaSwell( ripples, p, clock );
-	const resolved = varying( fade );
-	const slope = varying( waves.xy );
-	const tangent = slope.add( varying( radial ) ).add( wind ).add( longWave.xy.mul( resolved.oneMinus().mul( 0.11 ) ) );
-	const normal = up.sub( vec3( tangent.x, 0, tangent.y ) ).normalize();
+	const vUndisp = varying( point );
+	const vWaveH = varying( dispY );
+	const vRadial = varying( radial );
 
-	// Treat shallow sand and deeper water separately. The sample window
-	// fades to open ocean before its wrapped edges enter the image.
+	// --- Fragment: curved-planet view geometry & opaque scene depth ---
+	const p = positionWorld.xz;
+	const eye = cameraPosition.sub( positionWorld );
+	const dist = eye.length().max( 1e-4 );
+	const view = eye.div( dist );
+	const up = positionWorld.add( vec3( 0, radius, 0 ) ).normalize();
+	const sunUp = smoothstep( - 0.06, 0.21, light.dot( up ) );
+
+	// Copy the opaque scene colour and depth once per frame before drawing water.
+	const sceneColorBase = viewportSharedTexture( screenUV );
+	const sceneDepthBase = viewportDepthTexture( screenUV );
+	const sampleSceneDepth = coord => {
+
+		const s = sceneDepthBase.sample( coord );
+		s.updateBeforeType = THREE.NodeUpdateType.NONE;
+		return s;
+
+	};
+
+	const sampleSceneColor = coord => {
+
+		const s = sceneColorBase.sample( coord );
+		s.updateBeforeType = THREE.NodeUpdateType.NONE;
+		return s;
+
+	};
+
+	// True view-ray distance to the opaque seabed behind this water fragment.
+	const waterViewZ = positionView.z.negate().max( 0.01 );
+	const viewCos = waterViewZ.div( dist ).clamp( 0.06, 1 );
+	const viewSlope = view.dot( up ).max( 0.03 );
+	const rawSceneD = sceneDepthBase.r;
+	const hasBed = rawSceneD.lessThan( 0.99999 );
+	const sceneViewZ = hasBed.select( perspectiveDepthToViewZ( rawSceneD, cameraNear, cameraFar ).negate(), cameraFar );
+	const rawThick = sceneViewZ.sub( waterViewZ ).max( 0 ).div( viewCos );
+
+	// --- Fragment: 3-cascade iFFT slopes + LEAN / Cox-Munk roughness ---
+	const { slope: fftSlope, leanVar, unresolvedCM } = sampleWaveSlopes( waves, vUndisp, seaState, storm, dist );
+	const footprint = fwidth( vUndisp ).length();
+	const microResolve = smoothstep( 0.012, 0.085, footprint ).oneMinus();
+	const capDetail = texture( ripples, vUndisp.mul( 0.41 ).sub( clock.mul( vec2( - 0.04, 0.07 ) ) ) ).rg.sub( 0.502 );
+	const filmCalm = smoothstep( 0.0, 0.9, rawThick ).mul( 0.62 ).add( 0.38 );
+	const totalSlope = fftSlope.mul( filmCalm ).add( vRadial ).add( capDetail.mul( microResolve.mul( 0.08 ) ) );
+	const normal = up.sub( vec3( totalSlope.x, 0, totalSlope.y ) ).normalize();
+	const dndx = dFdx( normal );
+	const dndy = dFdy( normal );
+	const geoVar = dndx.dot( dndx ).add( dndy.dot( dndy ) ).mul( 0.25 ).min( 0.18 );
+	const alpha = float( 0.018 * 0.018 ).add( unresolvedCM ).add( leanVar ).add( geoVar ).clamp( 1e-5, 0.48 ).sqrt();
+
+	// --- Depth-aware Snell refraction with foreground & depth-error rejection ---
+	const NoV = normal.dot( view ).clamp( 1e-4, 1 );
+	const eta = 0.75;
+	const cosT = float( 1 ).sub( float( eta * eta ).mul( float( 1 ).sub( NoV.pow2() ) ) ).max( 0 ).sqrt();
+	const bend = cosT.sub( NoV.mul( eta ) );
+	const normalUp = normal.dot( up ).max( 0 );
+	const waveTilt = normal.sub( up.mul( normalUp ) );
+	const camRight = cameraWorldMatrix.mul( vec4( 1, 0, 0, 0 ) ).xyz;
+	const camUp = cameraWorldMatrix.mul( vec4( 0, 1, 0, 0 ) ).xyz;
+	const nScreen = vec2( waveTilt.dot( camRight ), waveTilt.dot( camUp ).negate() );
+	const refractScale = rawThick.mul( 0.34 ).clamp( 0, 2.0 ).mul( bend.add( 0.22 ) ).div( waterViewZ.mul( 0.045 ).add( 0.42 ) );
+	const shift = nScreen.mul( refractScale ).mul( 0.32 );
+	const maxShift = float( 0.045 );
+	const shiftLimited = shift.mul( maxShift.div( maxShift.pow2().add( shift.dot( shift ) ).sqrt() ) );
+	const ruv = screenUV.add( shiftLimited ).clamp( vec2( 0.002 ), vec2( 0.998 ) );
+
+	const rawHitD = sampleSceneDepth( ruv ).r;
+	const hitHasBed = rawHitD.lessThan( 0.99999 );
+	const hitViewZ = hitHasBed.select( perspectiveDepthToViewZ( rawHitD, cameraNear, cameraFar ).negate(), cameraFar );
+	// Reject any refracted sample hitting foreground rocks/cliffs above the water or a large depth jump.
+	const behindWater = smoothstep( 0.02, 0.14, hitViewZ.sub( waterViewZ ) );
+	const spread = rawThick.max( 0.5 );
+	const depthErr = hitViewZ.sub( sceneViewZ ).abs();
+	const depthAgree = smoothstep( spread.mul( 0.25 ).add( 0.15 ), spread.mul( 0.85 ).add( 0.60 ), depthErr ).oneMinus();
+	const edgeOk = smoothstep( 0.46, 0.50, ruv.x.sub( 0.5 ).abs().max( ruv.y.sub( 0.5 ).abs() ) ).oneMinus();
+	const keep = behindWater.mul( depthAgree ).mul( edgeOk ).mul( hitHasBed.select( float( 1 ), float( 0 ) ) );
+
+	const baseCol = sceneColorBase.rgb;
+	const refrCol = sampleSceneColor( ruv ).rgb;
+	const refracted = mix( baseCol, refrCol, keep );
+
+	const hitThick = hitViewZ.sub( waterViewZ ).max( 0 ).div( viewCos );
+	const snellFactor = viewSlope.div( float( eta ).mul( viewSlope ).add( bend.mul( normalUp ) ).max( 0.12 ) ).clamp( 0.55, 1 );
+	const opticalPath = mix( rawThick, hitThick, keep ).mul( mix( float( 1 ), snellFactor, smoothstep( 0.18, 0.65, viewSlope ) ) );
+	const vertDepth = opticalPath.mul( viewSlope );
+
+	// Per-channel Beer-Lambert RGB absorption: red vanishes first, then green, then blue.
+	const absorption = vec3( BEER_LAMBERT_ABSORPTION[ 0 ], BEER_LAMBERT_ABSORPTION[ 1 ], BEER_LAMBERT_ABSORPTION[ 2 ] );
+	const trans = absorption.negate().mul( opticalPath.min( 80 ) ).exp();
+
+	// Sunlit water volume inscatter + backlit wave-crest subsurface scattering.
+	const t0 = texture( waves.dispTex, vUndisp.mul( 1 / CASCADE_LENGTHS[ 0 ] ) ).depth( 0 ).w;
+	const t1 = texture( waves.dispTex, vUndisp.mul( 1 / CASCADE_LENGTHS[ 1 ] ) ).depth( 1 ).w;
+	const t2 = texture( waves.dispTex, vUndisp.mul( 1 / CASCADE_LENGTHS[ 2 ] ) ).depth( 2 ).w;
+	const jac = t0.add( t1 ).add( t2 ).sub( 2 );
+
+	const shelf = smoothstep( 1.2, 16, vertDepth ).oneMinus();
+	const scatterCol = mix( vec3( 0.005, 0.047, 0.088 ), vec3( 0.011, 0.115, 0.135 ), shelf );
+	const inscatter = scatterCol.mul( normal.dot( light ).max( 0 ).mul( 0.52 ).add( 0.68 ) );
+	const crestH = vWaveH.max( 0 );
+	const backSun = light.dot( view.negate() ).clamp( 0, 1 );
+	const backThin = float( 0.5 ).sub( normal.dot( light ).mul( 0.5 ) ).clamp( 0, 1 );
+	const crestComp = smoothstep( 0.12, 0.68, jac ).oneMinus().mul( smoothstep( 0.04, 0.45, crestH ) );
+	const sss = vec3( 0.010, 0.16, 0.14 )
+		.mul( crestH.mul( backSun.pow( 4 ) ).mul( backThin.pow( 2.5 ) ).mul( 1.5 )
+			.add( crestComp.mul( backSun.pow( 3 ).mul( 0.55 ).add( 0.06 ) ) ) )
+		.mul( storm.mul( 0.75 ).oneMinus() );
+
+	// refracted is already lit in the opaque pass; scale water emission by sunUp.
+	const litScale = sunUp.mul( 0.97 ).add( 0.03 );
+	const body = refracted.mul( trans ).add( inscatter.add( sss ).mul( litScale ).mul( trans.oneMinus() ) );
+	const shoreSpec = smoothstep( 0.0, 0.28, vertDepth );
+	const litSurface = shadeOceanSurface( body, normal, up, light, view, storm, alpha, shoreSpec );
+	// Scale only the added reflection/glint by sunUp while keeping refracted seabed brightness intact.
+	const surface = mix( body, litSurface, litScale );
+
+	// --- Shore foam, craft splash wake and organic Jacobian whitecaps ---
 	const delta = p.sub( centre ).abs();
 	const coast = smoothstep( 110, 140, delta.x.max( delta.y ) ).oneMinus()
-		.mul( smoothstep( 450, 850, eye.length() ).oneMinus() );
+		.mul( smoothstep( 450, 850, dist ).oneMinus() );
 	const seabed = texture( shore, p.div( width * spacing ).add( 0.5 / width ) ).r.mul( 255 / 12 ).sub( 2 );
-	const depth = mix( 20, seabed.add( varying( displacement ) ), coast ).max( 0 );
-	const shallows = depth.mul( - 0.23 ).exp();
-	const sunUp = smoothstep( - 0.06, 0.21, light.dot( up ) );
-	const compression = varying( waves.w );
-	const ridges = mix( longWave.z.mul( 0.32 ), compression, resolved );
-	const surface = oceanColour( shallows, normal, up, light, view, eye, storm, ridges );
+	const shoreDepth = mix( 20, seabed.add( vWaveH ), coast ).max( 0 );
+	// Pixel-accurate water depth from the depth buffer drives shore foam everywhere within view.
+	const foamDepth = hasBed.select( vertDepth.min( shoreDepth.add( 1.5 ) ), shoreDepth );
 
-	// Move the breaker towards the beach as time advances. A second
-	// irregular strand remains at the waterline when the wave retreats.
-	const froth = coarse.z.mul( 0.68 ).add( fine.z.mul( 0.47 ) );
-	const swash = spillingFoam( depth, clock, froth );
-	const wash = smoothstep( 0.095, 0.55, depth.add( froth.mul( 0.44 ) ) ).oneMinus();
-	const bubbles = smoothstep( - 0.26, 0.11, froth );
-	const foam = wash.max( swash.mul( 0.8 ) ).mul( bubbles ).mul( 0.94 );
+	const fA = texture( ripples, vUndisp.mul( 0.053 ).sub( clock.mul( vec2( 0.014, 0.029 ) ) ) ).b.sub( 0.502 );
+	const fB = texture( ripples, vUndisp.yx.mul( 0.173 ).add( clock.mul( vec2( 0.037, - 0.021 ) ) ) ).b.sub( 0.502 );
+	const froth = fA.mul( 0.62 ).add( fB.mul( 0.52 ) );
+	const swash = spillingFoam( foamDepth, clock, froth );
+	const wash = smoothstep( 0.03, 0.28, foamDepth.add( froth.mul( 0.24 ) ) ).oneMinus();
+	const bubbles = smoothstep( - 0.20, 0.16, froth );
+	const foam = wash.max( swash.mul( 0.52 ) ).mul( bubbles ).mul( 0.78 ).mul( smoothstep( 0.0, 0.04, opticalPath ) );
 	const wavefront = p.sub( impact.xy ).length().sub( reach ).add( froth.mul( 11 ) );
 	const wake = wavefront.mul( 0.096 ).pow2().negate().exp().mul( force ).mul( bubbles )
-		.mul( smoothstep( 0.1, 2, depth ) );
-	// Reconstruct a short-lived foam trail without a screen-space history
-	// buffer. The slope along the wind approximates the cosine quadrature
-	// of compression, so shifting phase back by ~0.8 rad leaves a pale wake.
-	const trail = compression.mul( 0.7 ).add( slope.dot( vec2( 0.9, 0.436 ) ).mul( 0.714 ) );
-	const breakup = froth.mul( 0.19 );
-	const fresh = smoothstep( 0.095, 0.191, compression.add( breakup ) );
-	const faded = smoothstep( 0.10, 0.183, trail.add( breakup ) ).mul( 0.42 );
-	const whitecaps = fresh.max( faded ).mul( bubbles ).mul( storm.mul( 0.35 ).add( 0.49 ) );
+		.mul( smoothstep( 0.1, 2, foamDepth ) );
+	const capResolve = smoothstep( 0.4, 2.2, footprint ).oneMinus();
+	// Suppress open-ocean whitecaps in sheltered shallow water so refracted seabeds stay clear.
+	const openWater = smoothstep( 1.4, 6.0, foamDepth );
+	const whitecaps = smoothstep( 0.14, - 0.42, jac ).mul( bubbles ).mul( openWater )
+		.mul( storm.mul( 0.52 ).add( 0.20 ) ).mul( mix( 0.18, 1.0, capResolve ) );
 	const whitewater = foam.max( wake ).max( whitecaps );
-	const above = mix( surface, vec3( 0.86, 0.96, 0.95 ), whitewater );
+	const above = mix( surface, vec3( 0.86, 0.96, 0.95 ).mul( litScale ), whitewater );
 
-	// Snell's window: rays outside the water-to-air critical angle return
-	// into the sea. Sample an analytic sky through the moving wave normals.
+	// --- Seen from below: Snell's window + Total Internal Reflection ---
 	const transmitted = refract( view.negate(), normal.negate(), 1.333 );
 	const skyWindow = smoothstep( 0.6615, 0.76, normal.dot( view ).negate() );
 	const sunlight = transmitted.dot( light ).clamp( 0, 1 );
 	const zenith = transmitted.dot( up ).clamp( 0, 1 );
 	const dome = mix( vec3( 0.47, 0.83, 0.84 ), vec3( 0.095, 0.47, 0.75 ), zenith.sqrt() )
 		.add( vec3( 1, 0.93, 0.66 ).mul( sunlight.pow( 420 ).mul( 7 ).add( sunlight.pow( 14 ).mul( 0.66 ) ) ) );
-	const reflected = mix( vec3( 0.003, 0.066, 0.088 ), vec3( 0.055, 0.28, 0.21 ), shallows )
+	const underShallows = shoreDepth.mul( - 0.23 ).exp();
+	const reflected = mix( vec3( 0.003, 0.066, 0.088 ), vec3( 0.055, 0.28, 0.21 ), underShallows )
 		.mul( froth.mul( 0.74 ).add( 1 ) );
-	// Align the underside of the window with the volume shafts. Red
-	// attenuates fastest along the path back to the submerged observer.
-	const path = eye.length();
-	const transmission = vec3( - 0.008, - 0.0022, - 0.0012 ).mul( path ).exp();
+	const transmission = vec3( - 0.008, - 0.0022, - 0.0012 ).mul( dist ).exp();
 	const refractedSky = dome.mul( transmission ).mul( storm.mul( 0.66 ).oneMinus() );
-	const below = mix( mix( reflected, refractedSky, skyWindow ), vec3( 0.49, 0.89, 0.81 ).mul( transmission ), whitewater.mul( 0.53 ) );
-	const colour = frontFacing.select( above, below ).mul( sunUp.mul( 0.97 ).add( 0.03 ) );
-	material.colorNode = vec4( colour, smoothstep( 0, 0.32, depth ) );
+	const below = mix( mix( reflected, refractedSky, skyWindow ), vec3( 0.49, 0.89, 0.81 ).mul( transmission ), whitewater.mul( 0.53 ) )
+		.mul( litScale );
+
+	const colour = frontFacing.select( above, below );
+	const waterline = frontFacing.select( smoothstep( 0, 0.035, opticalPath ), smoothstep( 0, 0.32, shoreDepth ) );
+	material.colorNode = vec4( colour, waterline );
 
 	// Fade the wave mesh into the common terrain surface. Below water
 	// retain the underside of the ocean out to the fog limit.
-	const distant = smoothstep( 360, 520, eye.length() ).mul( aerial );
+	const distant = smoothstep( 360, 520, dist ).mul( aerial );
 	const edge = smoothstep( 1150, 1750, p.sub( centre ).length() );
 	material.opacityNode = materialOpacity.mul( distant.oneMinus() ).mul( edge.oneMinus() );
 	material.alphaTest = 0.0001;
@@ -501,9 +696,24 @@ export function createWater( { scene, radius, seed, sun, terrain } ) {
 	scene.add( ocean );
 
 	let inRange = true;
+	let fadeAmount = 1;
+	let lastDt = 0.016;
+
+	// Run the GPU iFFT compute passes right before the scene draws both distant
+	// terrain water and the near wave mesh. Skip when faded out in deep orbit.
+	const prevBeforeRender = scene.onBeforeRender;
+	const runWaveCompute = function ( renderer, targetScene, camera, renderTarget ) {
+
+		if ( fadeAmount > 0 ) waves.step( renderer, clock.value, storm.value, lastDt );
+		if ( prevBeforeRender ) prevBeforeRender.call( this, renderer, targetScene, camera, renderTarget );
+
+	};
+
+	scene.onBeforeRender = runWaveCompute;
 
 	function setFade( amount ) {
 
+		fadeAmount = amount;
 		ocean.visible = amount > 0 && inRange;
 		material.opacity = amount;
 
@@ -512,6 +722,7 @@ export function createWater( { scene, radius, seed, sun, terrain } ) {
 	function update( x, z, altitude, time, craft, weather = 0 ) {
 
 		const dt = THREE.MathUtils.clamp( craft?.dt ?? time - clock.value, 0, 0.1 );
+		lastDt = dt;
 		spray.update( craft, dt );
 		clock.value = time;
 		storm.value = weather;
@@ -523,11 +734,13 @@ export function createWater( { scene, radius, seed, sun, terrain } ) {
 
 	function dispose() {
 
+		if ( scene.onBeforeRender === runWaveCompute ) scene.onBeforeRender = prevBeforeRender;
 		spray.dispose();
 		ocean.removeFromParent();
 		geometry.dispose();
 		material.dispose();
 		shore.dispose();
+		waves.dispose();
 
 	}
 

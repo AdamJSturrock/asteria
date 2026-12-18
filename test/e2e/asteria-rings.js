@@ -1,6 +1,10 @@
 // CPU checks for the blocks of ice inside a ring. Run with node test/e2e/asteria-rings.js.
 import assert from 'node:assert/strict';
-import { ringProfile } from '../../examples/jsm/asteria/AsteriaGasGiant.js';
+import * as THREE from 'three/webgpu';
+import { uniform } from 'three/tsl';
+import { RING_INNER, RING_OUTER, ringProfile } from '../../examples/jsm/asteria/AsteriaGasGiant.js';
+import { createRings, ringShadeAt } from '../../examples/jsm/asteria/AsteriaCloudTops.js';
+import { detachRings, ringCameraFar } from '../../examples/jsm/asteria/AsteriaFlight.js';
 import {
 	CAP, DUST, OCTAVES, PERIOD, SHAPES, SPACING, TILE, bandFill, blockAt, blockShapes, column, fill, octave, resolved, ringExtent, tileAt, tileOf
 } from '../../examples/jsm/asteria/AsteriaRingBlocks.js';
@@ -213,6 +217,106 @@ for ( let d = 1; d < 1e5; d *= 1.3 ) assert( resolved( d * 1.3, 50 ) <= resolved
 		}
 
 	}
+
+}
+
+// Flight rings detach from the globe so hiding or recessing it below 2 km leaves them in the sky.
+{
+
+	const rocky = {
+		name: 'Ringed Earth', kind: 'Earth-like world', surface: 'earth', radius: 1,
+		temperature: 288, color: '#488ddd', seed: 42, rings: true, ringOpacity: 0.85
+	};
+	const radius = rocky.radius * 6371000;
+	const bodyMesh = new THREE.Mesh( new THREE.SphereGeometry( 1, 8, 6 ), new THREE.MeshBasicNodeMaterial() );
+	const rim = new THREE.Mesh( new THREE.SphereGeometry( 1, 8, 6 ), new THREE.MeshBasicNodeMaterial() );
+	rim.name = 'Orbital air';
+	bodyMesh.add( rim );
+	const created = createRings( {
+		planet: rocky,
+		light: uniform( new THREE.Vector3( 0, 0.3, 0.95 ).normalize() ),
+		eye: uniform( new THREE.Vector3( 0, 1, 0 ) ),
+		sunlight: uniform( new THREE.Color( 0xffffff ) )
+	} );
+	bodyMesh.add( created.mesh );
+
+	const bare = new THREE.Mesh( new THREE.SphereGeometry( 1, 8, 6 ), new THREE.MeshBasicNodeMaterial() );
+	assert.equal( detachRings( bare, radius ), null );
+
+	const scene = new THREE.Scene();
+	const globe = bodyMesh.clone();
+	globe.quaternion.setFromEuler( new THREE.Euler( 0.35, - 0.7, 0.41, 'YXZ' ) );
+	globe.position.set( 0, - radius, 0 );
+	globe.scale.setScalar( radius );
+	const rings = detachRings( globe, radius );
+	assert.ok( rings, 'Expected a detached flight rings group' );
+	scene.add( globe, rings );
+
+	assert.equal( globe.getObjectByName( 'Rings' ), undefined, 'Rings stayed attached to the flight globe' );
+	assert.ok( globe.getObjectByName( 'Orbital air' ), 'Orbital air should stay on the flight globe' );
+	const ringMesh = rings.getObjectByName( 'Rings' );
+	assert.ok( ringMesh, 'Detached group is missing the ring mesh' );
+	assert.equal( ringMesh.frustumCulled, false );
+	assert( ringMesh.renderOrder > - 1000 && ringMesh.renderOrder < 0, 'Ring draws after sky and before terrain/clouds' );
+
+	// Low flight and ground view hide and recess the globe. The ring stays visible at full radius.
+	globe.visible = false;
+	globe.scale.setScalar( radius - 2300 );
+	scene.updateMatrixWorld( true );
+
+	let shown = true;
+	for ( let node = ringMesh; node; node = node.parent ) shown &&= node.visible;
+	assert.equal( shown, true, 'Ring vanished when the flight globe hid' );
+
+	const worldScale = new THREE.Vector3();
+	const worldPosition = new THREE.Vector3();
+	const worldQuaternion = new THREE.Quaternion();
+	rings.getWorldScale( worldScale );
+	rings.getWorldPosition( worldPosition );
+	rings.getWorldQuaternion( worldQuaternion );
+	assert( Math.abs( worldScale.x - radius ) < 1e-3 && Math.abs( worldScale.y - radius ) < 1e-3 && Math.abs( worldScale.z - radius ) < 1e-3, 'Ring scale recessed with globe' );
+	assert( worldPosition.distanceTo( globe.position ) < 1e-6 );
+	assert( Math.abs( Math.abs( worldQuaternion.dot( globe.quaternion ) ) - 1 ) < 1e-6 );
+
+	const sample = new THREE.Vector3( RING_INNER, 0, 0 ).applyMatrix4( ringMesh.matrixWorld );
+	assert( Math.abs( sample.distanceTo( globe.position ) - RING_INNER * radius ) < 1e-2 );
+
+	created.mesh.geometry.dispose();
+	created.mesh.material.dispose();
+
+}
+
+// Camera far plane keeps the entire ring arc inside the frustum from the ground and low flight.
+{
+
+	for ( const radius of [ 2440000, 6371000, metres ] ) {
+
+		for ( const altitude of [ 0, 300, 1500, 2500, 100000 ] ) {
+
+			const maxRingDistance = radius + altitude + RING_OUTER * radius;
+			assert( ringCameraFar( altitude, radius ) > maxRingDistance, 'Far plane clips the far edge of the ring' );
+
+		}
+
+	}
+
+}
+
+// CPU ring shadow on the ground matches the ring profile across dense bands, gaps and edges.
+{
+
+	const light = { x: 0, y: 0.5, z: Math.sqrt( 0.75 ) };
+	assert.equal( ringShadeAt( table, { x: 0, y: 0.5, z: Math.sqrt( 0.75 ) }, light ), 1 );
+	assert.equal( ringShadeAt( table, { x: 0, y: - 0.01, z: 0.99995 }, light ), 1 );
+	assert.equal( ringShadeAt( table, { x: 0, y: - 0.7, z: Math.sqrt( 0.51 ) }, { x: 0, y: 0.2, z: Math.sqrt( 0.96 ) } ), 1 );
+	assert.equal( ringShadeAt( table, { x: 0, y: 0, z: 0 }, light ), 1 );
+
+	const bRing = ringShadeAt( table, { x: 0, y: - 0.5, z: Math.sqrt( 0.75 ) }, light );
+	const cassini = ringShadeAt( table, { x: 0, y: - 0.78683, z: 0.61717 }, light );
+	const equinox = ringShadeAt( table, { x: 0, y: - 0.02, z: 1 }, { x: 0, y: 0, z: 1 } );
+	assert( bRing >= 0 && bRing < 0.35, 'B-ring shadow is too weak: ' + bRing.toFixed( 3 ) );
+	assert( cassini > 0.5 && cassini > bRing + 0.3, 'Cassini Division should pass more light than the B ring' );
+	assert( Number.isFinite( equinox ) && equinox >= 0 && equinox <= 1 );
 
 }
 

@@ -22,6 +22,7 @@ export function createBackdrop( { renderer, scene, prepare } ) {
 	// Columns turn a point on screen into a ray from the eye.
 	const lens = uniform( new THREE.Matrix3() );
 	const rotation = new THREE.Matrix4();
+	const spinMatrix = new THREE.Matrix4();
 	const ndc = screenUV.mul( 2 ).sub( 1 );
 	const ray = lens.mul( vec3( ndc.x, ndc.y.negate(), 1 ) );
 	const picture = cubeTexture( new THREE.CubeTexture(), ray );
@@ -97,10 +98,11 @@ export function createBackdrop( { renderer, scene, prepare } ) {
 			return face === 6;
 
 		},
-		aim( camera ) {
+		aim( camera, spin = 0 ) {
 
 			const { elements: p } = camera.projectionMatrix;
 			rotation.extractRotation( camera.matrixWorld );
+			if ( spin ) rotation.premultiply( spinMatrix.makeRotationY( - spin ) );
 			lens.value.setFromMatrix4( rotation );
 			const { elements: e } = lens.value;
 			for ( let i = 0; i < 3; i ++ ) {

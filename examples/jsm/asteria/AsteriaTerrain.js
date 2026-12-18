@@ -4,6 +4,8 @@ import { PERIOD, createGround } from './AsteriaGround.js';
 import { createRelief } from './AsteriaRelief.js';
 import { applyDistantWater } from './AsteriaWater.js';
 import { applyRivers, createBasin, findBanks } from './AsteriaRivers.js';
+import { applyShore, hasLiquidOcean } from './AsteriaShore.js';
+import { wearOf } from './AsteriaWear.js';
 
 // X and Z are tangent-plane metres. Keep one absolute height function for
 // contact, vegetation, shoreline depth and all levels of the terrain mesh.
@@ -11,7 +13,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	const surface = planet.surface;
 	const ocean = surface === 'ocean';
-	const wet = surface === 'earth' || ocean;
+	const wet = hasLiquidOcean( surface );
 	const icy = surface === 'ice';
 	const desert = surface === 'desert' || surface === 'cloud';
 	const lava = surface === 'lava';
@@ -62,9 +64,14 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
+	let px2 = 0, py2 = 0, pz2 = 0;
 	function locate( x, z ) {
 
 		point.set( x, Math.sqrt( Math.max( 0, radius * radius - x * x - z * z ) ), z ).applyMatrix3( axes );
+		const inv = 1 / Math.max( 1e-6, point.x * point.x + point.y * point.y + point.z * point.z );
+		px2 = point.x * point.x * inv;
+		py2 = point.y * point.y * inv;
+		pz2 = point.z * point.z * inv;
 
 	}
 
@@ -102,9 +109,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// most where it is tangent to the sphere, including at either pole.
 	function planetNoise( period ) {
 
-		const x = point.x / period, y = point.y / period, z = point.z / period;
-		return ( x * x * noise( y + 41, z ) + y * y * noise( z + 73, x ) + z * z * noise( x + 17, y ) ) /
-			( x * x + y * y + z * z );
+		const inv = 1 / period, x = point.x * inv, y = point.y * inv, z = point.z * inv;
+		return px2 * noise( y + 41, z ) + py2 * noise( z + 73, x ) + pz2 * noise( x + 17, y );
 
 	}
 
@@ -259,16 +265,19 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
-	// Rivers wear their valleys into that ground once a survey is ready.
+	// Rivers wear their valleys into that ground once a survey is ready. Dry
+	// worlds keep the valleys, fans and screes of old floods and slides.
 	// Every caller reads the worn height: mesh, hull, plants and walker.
-	const basin = wet ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, 700 ), margin: landingMargin } ) : null;
-	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity };
+	const wear = wearOf( planet );
+	const frost = wet || icy || ( planet.temperature ?? 300 ) < 255 && ( planet.air?.pressure ?? 0 ) > 1e-4;
+	const basin = wear ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, wear.limit ), margin: landingMargin, wear, frost } ) : null;
+	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity, drift: 0, orig: 0 };
 	let revision = 0, refresh = 0, woods = false;
 
 	function elevation( x, z, limit = 0 ) {
 
-		const h = original( x, z, limit );
-		return basin ? basin.shape( x, z, h, river ) : h;
+		const h = river.orig = original( x, z, limit );
+		return basin ? basin.shape( x, z, h, river, limit ) : h;
 
 	}
 
@@ -428,11 +437,11 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// The ground is drawn by two copies of one material. The solid one lets
 	// the depth buffer reject hidden pixels early. The other dissolves into
 	// the globe, and only ever covers the rings that are still fading.
-	const ground = createGround( { planet, radius, natural,
+	const ground = createGround( { planet, radius, natural, beds: wear?.beds ?? 0,
 		east: natural ? frame.east.clone().applyMatrix3( inward ) : new THREE.Vector3( 1, 0, 0 ),
 		south: natural ? frame.south.clone().applyMatrix3( inward ) : new THREE.Vector3( 0, 0, 1 ) } );
 	const solid = new THREE.MeshStandardNodeMaterial( { name: 'Planet ground' } );
-	ground.apply( solid, basin ? findBanks( basin, radius ).edge : null );
+	ground.apply( solid, basin && wear.liquid === 'water' ? findBanks( basin, radius ).edge : null );
 
 	const clock = TSL.uniform( 0 );
 	let tile = null;
@@ -478,7 +487,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	}
 
 	const water = wet ? applyDistantWater( solid, radius, seed, clock ) : null;
-	if ( basin ) applyRivers( solid, basin, radius, water, clock );
+	if ( water ) applyShore( solid, { radius, seed, water, clock, ground } );
+	if ( basin && wear.liquid === 'water' ) applyRivers( solid, basin, radius, water, clock );
 	const material = solid.clone();
 	material.transparent = true;
 	// Dissolve the tangent patch into the parent globe well before even
@@ -516,6 +526,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// spare arrays receive the shifted copy, then trade places with the ring's.
 	const spare = { samples: new Float32Array( count * SAMPLE ), projected: new Float32Array( count * 2 ), known: new Uint8Array( count ) };
 	const traits = new Float32Array( count * 4 );
+	// How much snow each sample gathers, from -1 to 1 (AsteriaWear.js).
+	const drifts = new Float32Array( count );
 
 	function createLevel() {
 
@@ -546,27 +558,91 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
-	let changed = false;
+	// Height above the sea of one sample, with what it is made of, its river,
+	// its drift and its place on the ground texture, written at index k.
+	const heights = new Float32Array( count );
+	let spent = 0;
+	function measure( wx, wz, step, k, height, trait, drift, uv ) {
+
+		spent ++;
+		if ( relief ) relief.traits.rough = relief.traits.sand = relief.traits.melt = 0;
+		// Leave out bands too fine for this ring to draw.
+		const h = height[ k ] = elevation( wx, wz, 2 * step );
+		trait[ k * 4 ] = relief ? relief.traits.rough : 0;
+		trait[ k * 4 + 1 ] = relief ? relief.traits.sand : 0;
+		// Wet worlds carry no melt; reuse slot 2 for unworn elevation so inland
+		// flats cut near sea level never turn into pale coastal beach sand.
+		trait[ k * 4 + 2 ] = wet ? river.orig : relief ? relief.traits.melt : 0;
+		// Past the banks, the distance to the river's middle.
+		trait[ k * 4 + 3 ] = Number.isFinite( river.edge ) ? river.edge : river.valley;
+		drift[ k ] = river.drift;
+		if ( natural ) {
+
+			// mappedElevation has already located this point on the globe.
+			uv[ k * 2 ] = point.dot( frame.east ) - origin.x;
+			uv[ k * 2 + 1 ] = point.dot( frame.south ) - origin.y;
+
+		} else {
+
+			uv[ k * 2 ] = wx;
+			uv[ k * 2 + 1 ] = wz;
+
+		}
+
+		return h;
+
+	}
+
+	// When new ground arrives, a ring works out its new samples over several
+	// frames, then shows them all at once. Rebuilding a whole ring in one
+	// frame took longer than the frame. Returns what is left of the budget.
+	function prefetch( level, budget ) {
+
+		const { x, z, step } = level;
+		let cache = level.cache;
+		if ( ! cache || cache.revision !== revision || cache.x !== x || cache.z !== z || cache.step !== step ) {
+
+			cache = level.cache ??= { heights: new Float32Array( count ), traits: new Float32Array( count * 4 ), drifts: new Float32Array( count ), projected: new Float32Array( count * 2 ) };
+			Object.assign( cache, { revision, x, z, step, done: 0 } );
+
+		}
+
+		for ( ; cache.done < count && budget > 0; cache.done ++, budget -- ) {
+
+			const k = cache.done, i = k % row, j = ( k - i ) / row;
+			measure( x + ( i - cells / 2 ) * step, z + ( j - cells / 2 ) * step, step, k, cache.heights, cache.traits, cache.drifts, cache.projected );
+
+		}
+
+		return budget;
+
+	}
+
 	function updateLevel( level, x, z, step, inner ) {
 
 		const geometry = level.mesh.geometry;
 		const { position } = geometry.attributes;
 		const holeX = inner ? ( inner.x - x ) / step + cells / 4 : - cells;
 		const holeZ = inner ? ( inner.z - z ) / step + cells / 4 : - cells;
-		const worn = level.revision !== revision && refresh > 0;
+		const cache = level.cache, ready = !! cache && cache.done === count && cache.revision === revision && cache.x === x && cache.z === z && cache.step === step;
+		// New ground replaces a ring once its samples are ready, unless every
+		// ring must change at once.
+		const worn = level.revision !== revision && refresh > 0 && ( ready || refresh === Infinity );
 		const moved = worn || level.x !== x || level.z !== z || step !== level.step;
 		if ( ! moved && holeX === level.holeX && holeZ === level.holeZ ) return;
 		const { samples: raw, projected, known } = spare;
 		if ( moved ) {
 
-			const same = level.step === step && level.revision === revision;
-			if ( level.revision !== revision ) {
+			// A ring still waiting for new ground slides with the eye on the
+			// samples it has, and takes the new ground once it is ready.
+			const same = level.step === step && ! worn;
+			if ( level.revision !== revision && ( worn || level.step !== step ) ) {
 
 				level.revision = revision;
 				if ( level.step > 0 ) {
 
 					refresh --;
-					changed = true;
+					level.rebuilt = true;
 
 				}
 
@@ -593,6 +669,16 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			level.samples = raw;
 			level.projected = projected;
 
+			if ( ready ) {
+
+				// Shading the new ring costs about a third of working it out.
+				spent += count / 3;
+				traits.set( cache.traits );
+				drifts.set( cache.drifts );
+				projected.set( cache.projected );
+
+			}
+
 			let lift = 0;
 			level.weights.fill( - 1 );
 			for ( let j = 0, k = 0; j <= cells; j ++ ) {
@@ -604,28 +690,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 					if ( ! known[ k ] ) {
 
 						const r2 = wx * wx + wz * wz;
-						if ( relief ) relief.traits.rough = relief.traits.sand = relief.traits.melt = 0;
-						// Leave out bands too fine for this ring to draw.
-						const h = elevation( wx, wz, 2 * step );
+						const h = ready ? cache.heights[ k ] : measure( wx, wz, step, k, heights, traits, drifts, projected );
 						raw[ n ] = h - r2 / ( radius + Math.sqrt( Math.max( 0, radius * radius - r2 ) ) );
 						raw[ n + 1 ] = h;
-						traits[ k * 4 ] = relief ? relief.traits.rough : 0;
-						traits[ k * 4 + 1 ] = relief ? relief.traits.sand : 0;
-						traits[ k * 4 + 2 ] = relief ? relief.traits.melt : 0;
-						// Past the banks, the distance to the river's middle.
-						traits[ k * 4 + 3 ] = Number.isFinite( river.edge ) ? river.edge : river.valley;
-						if ( natural ) {
-
-							// mappedElevation has already located this point on the globe.
-							projected[ k * 2 ] = point.dot( frame.east ) - origin.x;
-							projected[ k * 2 + 1 ] = point.dot( frame.south ) - origin.y;
-
-						} else {
-
-							projected[ k * 2 ] = wx;
-							projected[ k * 2 + 1 ] = wz;
-
-						}
 
 						raw[ n + 13 ] = woods ? woodland( wx, wz, h, step ) : 0;
 
@@ -686,13 +753,17 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 			if ( known[ k ] ) continue;
 			const n = k * SAMPLE;
-			const dx = raw[ k % row ? n - SAMPLE : n ] - raw[ k % row < cells ? n + SAMPLE : n ];
-			const dz = raw[ k >= row ? n - row * SAMPLE : n ] - raw[ k < count - row ? n + row * SAMPLE : n ];
+			const hasL = k % row > 0, hasR = k % row < cells, hasU = k >= row, hasD = k < count - row;
+			const dx = raw[ hasL ? n - SAMPLE : n ] - raw[ hasR ? n + SAMPLE : n ];
+			const dz = raw[ hasU ? n - row * SAMPLE : n ] - raw[ hasD ? n + row * SAMPLE : n ];
 			const inv = 1 / Math.sqrt( dx * dx + dz * dz + 4 * step * step );
 			raw[ n + 2 ] = dx * inv;
 			raw[ n + 3 ] = 2 * step * inv;
 			raw[ n + 4 ] = dz * inv;
-			paint( position.getX( k ), position.getZ( k ), raw[ n + 1 ], 1 - raw[ n + 3 ], step, k * 4, raw, n + 5 );
+			const hollow = hasL && hasR && hasU && hasD
+				? ( ( raw[ n - SAMPLE + 1 ] + raw[ n + SAMPLE + 1 ] + raw[ n - row * SAMPLE + 1 ] + raw[ n + row * SAMPLE + 1 ] ) * 0.25 - raw[ n + 1 ] ) / Math.max( 4, step )
+				: 0;
+			paint( position.getX( k ), position.getZ( k ), raw[ n + 1 ], 1 - raw[ n + 3 ], step, k * 4, hollow, raw, n + 5 );
 			// Nothing takes root on a slope that sheds its own soil (biomeAt).
 			if ( woods && natural && traits[ k * 4 ] > 0.12 && raw[ n + 3 ] < 0.833 ) raw[ n + 13 ] = 0;
 
@@ -700,8 +771,19 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
+	// Metres added to a height before it meets the snow line, from noise fixed
+	// to the planet that never repeats. Only near the line, where it shows.
+	function scatter( x, z, step, h, low, high ) {
+
+		if ( h < low - 260 || h > high + 260 ) return 0;
+		const fade = Math.min( 1, 32 / step );
+		if ( natural ) return 140 * fade * ( 0.65 * planetNoise( 211 ) + 0.55 * planetNoise( 89 ) + 0.35 * planetNoise( 29 ) );
+		return 140 * fade * ( 0.65 * noise( x / 211 + 5, z / 211 ) + 0.55 * noise( x / 89 + 11, z / 89 ) + 0.35 * noise( x / 29, z / 29 + 7 ) );
+
+	}
+
 	// Regional colour and cover for one sample of the ground.
-	function paint( x, z, h, slope, step, t, out, at ) {
+	function paint( x, z, h, slope, step, t, hollow, out, at ) {
 
 		const rough = traits[ t ], edge = traits[ t + 3 ];
 		const d = natural ? Infinity : Math.sqrt( x * x + z * z );
@@ -716,7 +798,13 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 			tint.lerp( straw, 0.3 * smooth( broad, 0.15, 1.1 ) );
 			const { snow: line, trees } = climateLines( x, z );
-			fine = 1 - smooth( h + m, 2.2, 5.6 );
+			const orig = traits[ t + 2 ];
+			// Restrict beach sand to actual ocean coasts so inland flats and
+			// low carved valleys never read as pale sand plates.
+			const coast = h < 0 || ! natural || ! geography
+				? 1
+				: h < 7 && orig < 9 ? smooth( geography.seaAt( x, z ), 0.05, 0.25 ) * ( 1 - smooth( orig, 3.5, 9 ) ) : 0;
+			fine = coast > 0 ? ( 1 - smooth( h + m + 0.8 * broad, 1.8, 4.8 ) ) * coast : 0;
 			patches = 0.3 + 0.3 * smooth( m, 0, 0.6 ) + 0.16 * smooth( h, trees - 500, trees );
 			if ( h < 0 ) {
 
@@ -727,12 +815,18 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			} else {
 
 				bedrock = 0.11 * smooth( h, trees, line );
-				broken = 0.62 * smooth( h + 180 * broad, trees - 200, trees + 500 );
-				snow = smooth( h + m * 120 + broad * 160, line - 250, line + 350 );
+				broken = 0.78 * smooth( h + 180 * broad, trees - 200, trees + 500 );
+				// The wind lowers the snow line in the lee and in hollows, and
+				// lifts it on the crests it scours. Near the line, noise that
+				// never repeats breaks its edge into drifts and bare patches.
+				const wind = drifts[ t / 4 ];
+				const pocket = THREE.MathUtils.clamp( hollow, - 0.5, 0.5 ) * 200 * Math.min( 1, 16 / step );
+				const lifted = h + m * 120 + broad * 160 + ( wind < 0 ? 360 : 300 ) * wind + pocket;
+				snow = smooth( lifted + scatter( x, z, step, lifted, line - 250, line + 350 ), line - 250, line + 350 );
 				// Woods keep more of their own colour than open country. In a dry
 				// belt the map's dust covers nearly all of it.
 				const dry = dryness( x, z ), dust = 0.3 * dry;
-				if ( natural ) geography.landTint( x, z, tint, Math.min( 1, 0.14 + ( 0.66 - 0.26 * smooth( m, 0.1, 0.7 ) + dust ) * smooth( h, 0, 12 ) ) );
+				if ( natural ) geography.landTint( x, z, tint, Math.min( 1, 0.14 + ( 0.66 - 0.26 * smooth( m, 0.1, 0.7 ) + dust ) * smooth( h, 0, 4 + 8 * coast ) ) );
 				else if ( geography ) {
 
 					// Beyond the prepared valley the map takes over. Within it, only
@@ -743,8 +837,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 				}
 
 				tint.multiplyScalar( 1 + 0.15 * broad * smooth( h, 1, 18 ) );
-				// There the green keeps to the valleys.
-				if ( dry > 0 && edge < 760 && step < 600 ) tint.lerp( verdant, 0.92 * dry * Math.min( 1, 240 / step ) * ( 1 - smooth( edge + 90 * broad, 60, 760 ) ) * ( 1 - smooth( h, trees * 0.5, trees ) ) );
+				// There the green keeps to the valleys, softly varied so basins
+				// do not read as uniform strips.
+				if ( dry > 0 && edge < 560 && step < 600 ) tint.lerp( verdant, 0.68 * dry * Math.min( 1, 240 / step ) * ( 1 - smooth( edge + 140 * broad, 40, 480 ) ) * ( 1 - smooth( h, trees * 0.5, trees ) ) );
 				if ( edge < 110 ) {
 
 					// Damp meadows along the water. A ring too coarse to follow
@@ -769,7 +864,36 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			fine = traits[ t + 1 ];
 			broken = 0.3 * rough + 0.3 * smooth( broad, 0.3, 1.1 );
 			bedrock = 0.03 * rough;
+			if ( desert ) {
+
+				// Expose stratified bedrock on steep canyon walls, broken scree
+				// on 32-degree debris aprons, and dusty alluvial wash on canyon floors.
+				bedrock += 0.14 * smooth( slope, 0.13, 0.24 );
+				broken += 0.42 * smooth( slope, 0.06, 0.14 ) * ( 1 - smooth( slope, 0.17, 0.26 ) );
+				// Fade narrow wash strips before coarse rings turn them into beads.
+				if ( edge < 160 && step < 128 ) fine = Math.max( fine, 0.32 * Math.min( 1, 24 / step ) * ( 1 - smooth( step, 48, 128 ) ) * ( 1 - smooth( edge, 0, 160 ) ) * ( 1 - smooth( slope, 0.015, 0.055 ) ) );
+
+			}
+
 			patches = lava ? 0.5 : icy ? 0.5 - 0.16 * rough : 0.4 + 0.1 * smooth( - broad, 0, 1 );
+			const wind = drifts[ t / 4 ];
+			if ( icy ) {
+
+				// Snow drifts into the lee. The windward side is scoured to blue
+				// ice, and to bare rock where it is steep.
+				patches += 0.4 * Math.max( 0, - wind ) - 0.3 * Math.max( 0, wind );
+				bedrock += 0.3 * Math.max( 0, - wind ) * smooth( slope, 0.05, 0.25 );
+
+			} else if ( layers[ 5 ] ) {
+
+				// Frost on a cold dry world: on its summits and towards its poles,
+				// thickest in the lee and in hollows.
+				const { snow: line } = climateLines( x, z );
+				const pocket = THREE.MathUtils.clamp( hollow, - 0.5, 0.5 ) * 220 * Math.min( 1, 16 / step );
+				const lifted = h + broad * 140 + ( wind < 0 ? 480 : 420 ) * wind + pocket;
+				snow = smooth( lifted + scatter( x, z, step, lifted, line + 900, line + 1800 ), line + 900, line + 1800 );
+
+			}
 			if ( lava ) {
 
 				// The map from orbit glows here. Its crust is dark underfoot.
@@ -856,7 +980,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// before either is needed: while the ground fades in from orbit, one
 	// empty triangle keeps the solid material warm.
 	let fade = 0, warm = null, frames = 0, lastClearance = 0;
-	function dress() {
+	function assignMaterials() {
 
 		for ( const level of levels ) {
 
@@ -866,6 +990,11 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 		}
 
+	}
+
+	function dress() {
+
+		assignMaterials();
 		if ( fade === 0 || ! levels.some( Boolean ) ) return;
 		frames ++;
 		if ( warm === null && frames === 12 ) {
@@ -916,13 +1045,13 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 		let step = 0.5 * 2 ** first;
 		refresh = Math.max( refresh, 1 );
-		changed = false;
 		let index = first, inner = null;
 		for ( let i = 0; i < first; i ++ ) if ( levels[ i ] ) levels[ i ].mesh.visible = false;
 		footprint.value = far * 0.94;
 		rim.value = smooth( altitude, 2500, 5500 );
 		if ( water ) water.above.value = smooth( altitude, 0, 0.25 );
 
+		spent = 0;
 		do {
 
 			const snap = step * 8;
@@ -935,8 +1064,24 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 		} while ( step * 18 < far );
 
-		// A ring blends into the next one out, so both need the new ground.
-		if ( changed ) for ( const level of levels ) level?.weights.fill( - 1 );
+		// Rings waiting for new ground work it out, finest first, with what the
+		// rings that moved this frame left of a fifth of a ring.
+		for ( let i = first, budget = count / 5 - spent; i < index && budget > 0 && refresh !== Infinity; i ++ ) {
+
+			const level = levels[ i ];
+			if ( level.step > 0 && level.revision !== revision ) budget = prefetch( level, budget );
+
+		}
+
+		// A ring blends into the next one out, so the ring inside one with new
+		// ground blends again.
+		for ( let i = 0; i < levels.length; i ++ ) {
+
+			if ( ! levels[ i ]?.rebuilt ) continue;
+			levels[ i ].rebuilt = false;
+			levels[ i - 1 ]?.weights.fill( - 1 );
+
+		}
 
 		for ( let i = first; i < index; i ++ ) {
 
@@ -945,6 +1090,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		}
 
 		for ( ; index < levels.length; index ++ ) if ( levels[ index ] ) levels[ index ].mesh.visible = false;
+		assignMaterials();
 
 	}
 

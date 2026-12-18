@@ -229,82 +229,77 @@ export function createHologram( button, onVisit ) {
 		galaxies: [ 'Nearby galaxies', 'M2 12C2 4 15 1 18 8c3 7-9 12-11 5-1-4 5-7 7-4 2 3-1 5-3 4m11-1c0 8-13 11-16 4' ],
 		web: [ 'Cosmic web', 'M5 7l6-3 7 4-1 8-6 4-7-5ZM5 7l6 5 7-4m-7 4v8M7 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0m12 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0' ]
 	};
-	const expand = 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6';
-	const shrink = 'M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6';
 	function icon( key ) {
 
-		const [ label, path ] = icons[ key ] || [ 'Expand navigation chart (N)', expand ];
-		const action = key === 'expand' ? 'class="expand"' : 'data-scope="' + key + '"';
-		return `<button ${action} type="button" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></button>`;
+		const [ label, path ] = icons[ key ];
+		return `<button data-scope="${key}" type="button" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></button>`;
 
 	}
 
 	panel.innerHTML = `
 		<style>
-			#flight-projection {position:absolute;left:50%;top:50%;width:min(65vh,55vw);transform:translate(-50%,-50%);pointer-events:none;user-select:none;color:#e6f4ff;--dial:40vh;--key:34px;z-index:3}
-			#flight-hud:not([data-mode="space"]) #flight-projection.compact {display:none}
-			#flight-projection.compact {left:max(24px,env(safe-area-inset-left));top:max(20px,env(safe-area-inset-top));width:180px;transform:none;display:flex;flex-direction:column;align-items:center;--dial:180px;--key:26px}
-			#flight-projection canvas {display:block;position:static;width:100%;height:var(--dial);touch-action:none;pointer-events:auto;cursor:grab;background:radial-gradient(ellipse,#02122433,transparent 74%)}
-			#flight-projection.compact canvas {border-radius:50%;background:rgba(10,18,32,0.44);box-shadow:0 8px 28px rgba(2,7,18,0.46),inset 0 0 0 1px rgba(220,238,255,0.3);backdrop-filter:blur(12px)}
-			#flight-projection .scales {position:absolute;top:calc((var(--dial) + 20px)/2);transform:translateY(-50%);display:grid;gap:3px}
-			#flight-projection .port {left:0}
-			#flight-projection .starboard {right:0}
-			#flight-projection.compact .scales {top:calc(var(--dial) / 2);gap:3px;padding:4px;background:rgba(10,18,32,0.44);border:1px solid rgba(220,236,255,0.2);backdrop-filter:blur(12px)}
-			#flight-projection.compact .port {left:calc(100% + 10px);padding-right:2px;border-right:0;border-radius:12px 0 0 12px}
-			#flight-projection.compact .starboard {left:calc(100% + var(--key) + 17px);right:auto;padding-left:2px;border-left:0;border-radius:0 12px 12px 0}
-			#flight-projection button {display:grid;place-items:center;width:var(--key);height:var(--key);cursor:pointer;border-radius:50%;pointer-events:auto;touch-action:manipulation;background:rgba(10,18,32,0.52);color:rgba(226,240,255,0.88);border:1px solid rgba(215,235,255,0.24);padding:0;font-size:20px;backdrop-filter:blur(10px);transition:background .15s ease,border-color .15s ease,color .15s ease}
-			#flight-projection.compact .scales button {border-radius:8px;background:transparent;border-color:transparent;backdrop-filter:none;color:rgba(224,238,255,0.78)}
+			#flight-projection {position:absolute;left:max(24px,env(safe-area-inset-left));top:max(20px,env(safe-area-inset-top));width:180px;display:flex;flex-direction:column;align-items:center;pointer-events:none;user-select:none;color:#e6f4ff;--dial:180px;--key:26px;z-index:2}
+			#flight-hud:not([data-mode="space"]) #flight-projection:not(.open) {display:none}
+			#flight-hud.chart-open:not([data-mode="space"]) .fhud-map {display:none}
+			#flight-projection canvas {display:block;position:static;width:var(--dial);height:var(--dial);border-radius:50%;touch-action:none;pointer-events:auto;cursor:grab;background:rgba(10,18,32,0.44);box-shadow:0 8px 28px rgba(2,7,18,0.46),inset 0 0 0 1px rgba(220,238,255,0.3);backdrop-filter:blur(12px)}
+			#flight-projection .scales {position:absolute;top:calc(var(--dial) / 2);transform:translateY(-50%);display:grid;gap:3px;padding:4px;background:rgba(10,18,32,0.44);border:1px solid rgba(220,236,255,0.2);backdrop-filter:blur(12px)}
+			#flight-projection .port {left:calc(100% + 10px);padding-right:2px;border-right:0;border-radius:12px 0 0 12px}
+			#flight-projection .starboard {left:calc(100% + var(--key) + 17px);right:auto;padding-left:2px;border-left:0;border-radius:0 12px 12px 0}
+			#flight-projection button {display:grid;place-items:center;width:var(--key);height:var(--key);cursor:pointer;border-radius:50%;pointer-events:auto;touch-action:manipulation;background:rgba(10,18,32,0.52);color:rgba(226,240,255,0.88);border:1px solid rgba(215,235,255,0.24);padding:0;font-size:16px;backdrop-filter:blur(10px);transition:background .15s ease,border-color .15s ease,color .15s ease}
+			#flight-projection .scales button {border-radius:8px;background:transparent;border-color:transparent;backdrop-filter:none;color:rgba(224,238,255,0.78)}
 			#flight-projection button svg {width:56%;height:56%}
-			#flight-projection button:hover:not(:disabled),#flight-projection button:focus-visible,#flight-projection.compact .scales button:hover:not(:disabled),#flight-projection.compact .scales button:focus-visible {outline:1px solid #cefff3;background:rgba(20,42,64,0.78);color:#fff}
-			#flight-projection button[aria-pressed=true],#flight-projection.compact .scales button[aria-pressed=true],#flight-projection button.plot {color:#05171a;background:rgba(194,245,235,0.92);border-color:rgba(218,255,247,0.94);box-shadow:0 0 10px rgba(184,245,232,0.26)}
+			#flight-projection button:hover:not(:disabled),#flight-projection button:focus-visible,#flight-projection .scales button:hover:not(:disabled),#flight-projection .scales button:focus-visible {outline:1px solid #cefff3;background:rgba(20,42,64,0.78);color:#fff}
+			#flight-projection button[aria-pressed=true],#flight-projection .scales button[aria-pressed=true],#flight-projection button.plot {color:#05171a;background:rgba(194,245,235,0.92);border-color:rgba(218,255,247,0.94);box-shadow:0 0 10px rgba(184,245,232,0.26)}
 			#flight-projection button:disabled {opacity:.32;cursor:default}
-			#flight-projection .caption {display:block;text-align:center;color:#b3f7ed;text-transform:uppercase;letter-spacing:.1em;font:600 11px/20px ui-monospace,monospace;text-shadow:0 0 3px black,0 0 6px black}
-			#flight-projection.compact .caption {order:2;margin-top:-11px;position:relative;z-index:2;display:inline-flex;align-items:baseline;gap:8px;padding:3px 11px;border-radius:8px;border:1px solid rgba(220,236,255,0.28);background:rgba(10,18,32,0.78);backdrop-filter:blur(12px);color:#b8f5e8;text-transform:none;letter-spacing:.01em;font:500 12px/1.3 system-ui,sans-serif;text-shadow:none;box-shadow:0 3px 12px rgba(2,7,18,0.45);max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+			#flight-projection .caption {order:2;margin-top:-11px;position:relative;z-index:2;display:inline-flex;align-items:baseline;gap:8px;padding:3px 11px;border-radius:8px;border:1px solid rgba(220,236,255,0.28);background:rgba(10,18,32,0.78);backdrop-filter:blur(12px);color:#b8f5e8;text-transform:none;letter-spacing:.01em;font:500 12px/1.3 system-ui,sans-serif;text-shadow:none;box-shadow:0 3px 12px rgba(2,7,18,0.45);max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 			#flight-projection .caption-deg {font:500 11px/1.3 ui-monospace,monospace;color:#f1f5fb}
-			#flight-projection .actions {display:flex;gap:6px;align-items:center;justify-content:center;text-align:center;text-shadow:0 0 4px #000,0 0 7px #000}
-			#flight-projection.compact .actions {display:none}
-			#flight-projection .actions button {flex-shrink:0}
-			#flight-projection .actions .plot {width:auto;max-width:40%;border-radius:22px;padding-inline:11px;font:600 12px system-ui}
-			#flight-projection .actions .plot:hover {background:white}
-			#flight-projection .target {min-width:0;flex:1}
+			#flight-projection .actions {order:3;margin-top:5px;width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:4px;padding:5px 6px;border-radius:10px;border:1px solid rgba(220,236,255,0.24);background:rgba(10,18,32,0.74);backdrop-filter:blur(12px);box-shadow:0 4px 14px rgba(2,7,18,0.42);pointer-events:auto;text-shadow:none}
+			#flight-projection .actions[hidden] {display:none}
+			#flight-projection .actions.zoom-only {align-self:center;width:auto;padding:3px 5px}
+			#flight-projection .actions-row {display:flex;align-items:center;justify-content:center;gap:4px;min-width:0}
+			#flight-projection .actions button {flex-shrink:0;width:24px;height:24px;border-radius:7px;font-size:14px;line-height:1;background:rgba(255,255,255,0.06);border-color:rgba(220,236,255,0.2);backdrop-filter:none}
+			#flight-projection .actions .plot {width:100%;height:24px;border-radius:7px;padding-inline:8px;font:600 11px/1 system-ui,sans-serif;box-shadow:none}
+			#flight-projection .actions .plot:hover:not(:disabled) {background:#e4fff9;color:#05171a}
+			#flight-projection .target {min-width:0;flex:1;text-align:center}
 			#flight-projection b,#flight-projection output {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-			#flight-projection b {font-size:13px;color:#ffdd93}
-			#flight-projection output {font:11px ui-monospace,monospace;margin-top:2px}
-			@media(pointer:coarse){#flight-projection {--key:40px} #flight-projection.compact {--key:30px}}
+			#flight-projection b {font-size:11.5px;line-height:1.25;color:#ffdd93}
+			#flight-projection output {font:10px/1.25 ui-monospace,monospace;color:rgba(226,240,255,0.84)}
+			@media(pointer:coarse){#flight-projection {--key:30px} #flight-projection .actions button {width:30px;height:30px} #flight-projection .actions .plot {height:30px}}
 			@media(max-width:720px),(max-height:560px) {
-				#flight-projection.compact {left:max(14px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));width:132px;--dial:132px;--key:24px}
-				#flight-projection.compact .port {left:calc(100% + 7px)}
-				#flight-projection.compact .starboard {left:calc(100% + var(--key) + 14px)}
+				#flight-projection {left:max(14px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));width:132px;--dial:132px;--key:24px}
+				#flight-projection .port {left:calc(100% + 7px)}
+				#flight-projection .starboard {left:calc(100% + var(--key) + 14px)}
+				#flight-projection .caption {max-width:132px}
+				#flight-projection .actions {align-self:flex-start;width:152px}
 			}
-			@media(max-width:780px) and (orientation:portrait) {
-				#flight-projection {width:calc(100vw - 24px);top:55%;--dial:min(29vh,72vw)}
-				#flight-projection.compact {left:max(14px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));width:132px;--dial:132px;--key:26px}
-				#flight-lift {z-index:1}
-				#flight-hud:has(#flight-projection:not(.compact)) #flight-lift {display:none}
-				#flight-hud:has(#flight-projection:not(.compact)) #flight-deck {bottom:max(8px, env(safe-area-inset-bottom))}
-			}
-			@media(max-height:570px) and (orientation:landscape) {
-				#flight-projection {width:min(56vw,400px);--dial:31vh;--key:35px}
-				#flight-projection.compact {left:max(14px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));width:100px;--dial:100px;--key:22px}
-				#flight-projection.compact .scales {gap:2px;padding:3px}
-				#flight-projection.compact .port {left:calc(100% + 6px)}
-				#flight-projection.compact .starboard {left:calc(100% + var(--key) + 12px)}
+			@media(max-height:480px) {
+				#flight-projection {left:max(14px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));width:100px;--dial:100px;--key:22px}
+				#flight-projection .scales {gap:2px;padding:3px}
+				#flight-projection .port {left:calc(100% + 6px)}
+				#flight-projection .starboard {left:calc(100% + var(--key) + 12px)}
+				#flight-projection .caption {margin-top:-7px;padding:2px 9px;font-size:11px;max-width:116px}
+				#flight-projection .actions {align-self:flex-start;margin-top:3px;padding:3px 5px;gap:3px;width:144px}
+				#flight-projection .actions button {width:22px;height:22px;font-size:13px}
+				#flight-projection .actions .plot {height:22px;font-size:10.5px}
 			}
 		</style>
 		<span class="caption"><span class="caption-name"></span><span class="caption-deg" hidden></span></span>
-		<canvas aria-label="Navigation chart. The teal marker shows your ship. Tap to expand or drag to rotate."></canvas>
+		<canvas aria-label="Navigation chart. The teal marker shows your ship. Tap a destination or drag to rotate."></canvas>
 		<div class="scales port">${icon( 'auto' )}${icon( 'world' )}${icon( 'local' )}${icon( 'system' )}</div>
-		<div class="scales starboard">${icon( 'stars' )}${icon( 'galaxies' )}${icon( 'web' )}${icon( 'expand' )}</div>
-		<div class="actions">
-			<button aria-label="Previous destination">‹</button>
-			<div class="target" aria-live="polite"><b></b><output></output></div>
-			<button aria-label="Next destination">›</button>
-			<button class="plot">Plot course ↗</button>
+		<div class="scales starboard">${icon( 'stars' )}${icon( 'galaxies' )}${icon( 'web' )}</div>
+		<div class="actions" hidden>
+			<div class="actions-row">
+				<button type="button" aria-label="Previous destination">‹</button>
+				<div class="target" aria-live="polite"><b></b><output></output></div>
+				<button type="button" aria-label="Next destination">›</button>
+			</div>
+			<button type="button" class="plot">Plot course ↗</button>
 		</div>`;
 	hud.append( panel );
 	const canvas = panel.querySelector( 'canvas' );
 	const ctx = canvas.getContext( '2d' );
-	const close = panel.querySelector( '.expand' );
+	const actions = panel.querySelector( '.actions' );
+	const targetBox = panel.querySelector( '.target' );
 	const [ back, next, plot ] = panel.querySelectorAll( '.actions button' );
 	const heading = panel.querySelector( '.caption-name' ), headingDegEl = panel.querySelector( '.caption-deg' );
 	const name = panel.querySelector( 'b' ), detail = panel.querySelector( 'output' );
@@ -313,20 +308,18 @@ export function createHologram( button, onVisit ) {
 	const projected = [];
 	const pilot = {}, nose = {};
 	const tau = Math.PI * 2;
-	let data, chosen, drag, deck, expanded = false, yaw = 0.4, tilt = 0.63, last = 0;
+	let data, chosen, drag, deck, open = false, yaw = 0.4, tilt = 0.63, last = 0;
 
-	function toggle( open ) {
+	function toggle( show ) {
 
-		if ( open && document.pointerLockElement ) document.exitPointerLock();
-		expanded = open;
-		panel.classList.toggle( 'compact', ! open );
+		const nextOpen = Boolean( show ) && hud.dataset.mode !== 'space';
+		if ( nextOpen && document.pointerLockElement ) document.exitPointerLock();
+		open = nextOpen;
+		panel.classList.toggle( 'open', open );
+		hud.classList.toggle( 'chart-open', open );
 		button.setAttribute( 'aria-expanded', String( open ) );
 		button.setAttribute( 'aria-pressed', String( open ) );
 		button.textContent = open ? 'Close chart' : 'Nav chart';
-		close.querySelector( 'path' ).setAttribute( 'd', open ? shrink : expand );
-		close.title = open ? 'Shrink navigation chart (N)' : 'Expand navigation chart (N)';
-		close.setAttribute( 'aria-label', close.title );
-		close.setAttribute( 'aria-expanded', String( open ) );
 		drag = null;
 		last = 0;
 
@@ -345,7 +338,7 @@ export function createHologram( button, onVisit ) {
 	toggle( false );
 	select( 'auto' );
 	for ( const control of scales ) control.onclick = () => select( control.dataset.scope );
-	button.onclick = close.onclick = () => toggle( ! expanded );
+	button.onclick = () => toggle( ! open );
 	plot.onclick = () => {
 
 		if ( data?.observer ) return select( 'system' );
@@ -412,12 +405,19 @@ export function createHologram( button, onVisit ) {
 
 		}
 
-		if ( ! expanded ) toggle( true );
 		last = 0;
 
 	};
 
 	canvas.onlostpointercapture = () => drag = null;
+	canvas.addEventListener( 'wheel', e => {
+
+		if ( ! data?.observer ) return;
+		e.preventDefault();
+		e.stopPropagation();
+		step( e.deltaY < 0 ? 0.5 : - 0.5 );
+
+	}, { passive: false } );
 
 	function update( chart, projection ) {
 
@@ -429,7 +429,14 @@ export function createHologram( button, onVisit ) {
 
 		}
 
-		const closedInFlight = ! expanded && hud.dataset.mode !== 'space';
+		const modeNow = hud.dataset.mode;
+		if ( open && ( hud.hidden || modeNow === 'space' || modeNow === 'ascent' || modeNow === 'micro' ) ) {
+
+			toggle( false );
+
+		}
+
+		const closedInFlight = ! open && modeNow !== 'space';
 		const visible = ! hud.hidden && chart && ! document.body.classList.contains( 'clean' );
 		if ( deck ) deck.base.visible = !! visible && ! closedInFlight && ! chart.observer;
 		if ( ! visible ) return;
@@ -456,9 +463,10 @@ export function createHologram( button, onVisit ) {
 			return;
 
 		}
+
 		const now = performance.now();
 		const refreshed = chart.ground?.pixels && chart.ground.pixels !== lastImage;
-		if ( ! refreshed && last && now - last < ( expanded ? 33 : 60 ) && chart.mode === data?.mode ) return;
+		if ( ! refreshed && last && now - last < 60 && chart.mode === data?.mode ) return;
 		last = now;
 		if ( chart.mode !== data?.mode ) chosen = null;
 		data = chart;
@@ -477,8 +485,8 @@ export function createHologram( button, onVisit ) {
 		const active = items.find( item => item.id === chosen ) || items.find( item => item.selected ) || items[ 0 ];
 		chosen = active?.id;
 		const label = system ? 'Orbits' : mode === 'stars' ? 'Nearby stars' : mode === 'galaxies' ? 'Galaxies' : 'Cosmic web';
-		const headingDeg = observer && ! expanded ? String( ( Math.round( THREE.MathUtils.radToDeg( observer.bearing ) ) + 360 ) % 360 ).padStart( 3, '0' ) + '°' : '';
-		const caption = observer ? title : expanded ? label + ' · ' + title : label;
+		const headingDeg = observer ? String( ( Math.round( THREE.MathUtils.radToDeg( observer.bearing ) ) + 360 ) % 360 ).padStart( 3, '0' ) + '°' : '';
+		const caption = observer ? title : label;
 		if ( heading.textContent !== caption ) heading.textContent = caption;
 		if ( headingDegEl.textContent !== headingDeg ) headingDegEl.textContent = headingDeg;
 		if ( headingDegEl.hidden !== ! headingDeg ) headingDegEl.hidden = ! headingDeg;
@@ -494,11 +502,16 @@ export function createHologram( button, onVisit ) {
 
 		}
 
-		const action = observer ? 'Orbits' : 'Plot course ↗';
-		if ( action !== plot.textContent ) {
+		const hideActions = ! observer && ! active;
+		if ( actions.hidden !== hideActions ) actions.hidden = hideActions;
+		actions.classList.toggle( 'zoom-only', Boolean( observer ) );
+		if ( targetBox.hidden !== Boolean( observer ) ) targetBox.hidden = Boolean( observer );
+		if ( plot.hidden !== Boolean( observer ) ) plot.hidden = Boolean( observer );
 
-			plot.textContent = action;
-			back.textContent = observer ? '−' : '‹';
+		const backLabel = observer ? '−' : '‹';
+		if ( back.textContent !== backLabel ) {
+
+			back.textContent = backLabel;
 			next.textContent = observer ? '+' : '›';
 			back.setAttribute( 'aria-label', observer ? 'Zoom out' : 'Previous destination' );
 			next.setAttribute( 'aria-label', observer ? 'Zoom in' : 'Next destination' );
@@ -530,7 +543,7 @@ export function createHologram( button, onVisit ) {
 		const amber = '#ffcf83';
 		if ( deck ) {
 
-			deck.update( chart, active, yaw, tilt, canvas.getBoundingClientRect(), projected, ! expanded, pilot, nose );
+			deck.update( chart, active, yaw, tilt, canvas.getBoundingClientRect(), projected, true, pilot, nose );
 
 		} else {
 
@@ -548,7 +561,7 @@ export function createHologram( button, onVisit ) {
 
 				labels.unshift( v );
 
-			} else if ( labels.length < ( expanded ? 10 : 3 ) ) labels.push( v );
+			} else if ( labels.length < 3 ) labels.push( v );
 
 		}
 
@@ -639,10 +652,10 @@ export function createHologram( button, onVisit ) {
 		const extent = THREE.MathUtils.clamp( Math.min( range, radius ) / zoom, 220, radius );
 		const near = extent < radius;
 		const patch = bed && extent <= Math.min( radius * 0.12, 245000 );
-		const size = patch ? ( expanded ? 88 : 56 ) : expanded ? 220 : 128;
+		const size = patch ? 56 : 128;
 		const unit = extent / radius;
 		const cx = w / 2, cy = h / 2;
-		const r = expanded ? Math.min( h * 0.41, w * 0.35 ) : Math.min( h, w ) * 0.47;
+		const r = Math.min( h, w ) * 0.47;
 		if ( atlas.width !== size ) {
 
 			atlas.width = atlas.height = size;
@@ -747,7 +760,7 @@ export function createHologram( button, onVisit ) {
 		ctx.restore();
 		ctx.beginPath();
 		ctx.arc( 0, 0, r, 0, tau );
-		ctx.strokeStyle = expanded ? '#acfff0' : 'rgba( 222, 240, 255, 0.42 )';
+		ctx.strokeStyle = 'rgba( 222, 240, 255, 0.42 )';
 		ctx.stroke();
 		for ( let i = 0; i < 36; i ++ ) {
 
@@ -764,16 +777,8 @@ export function createHologram( button, onVisit ) {
 		ctx.lineWidth = 2.6;
 		ctx.fillStyle = '#f1f5fb';
 		ctx.font = '600 11px system-ui, sans-serif';
-		const heading = ( Math.round( THREE.MathUtils.radToDeg( bearing ) ) + 360 ) % 360;
 		ctx.strokeText( 'N', 0, - r + 14 );
 		ctx.fillText( 'N', 0, - r + 14 );
-		if ( expanded ) {
-
-			ctx.font = '500 11px ui-monospace, monospace';
-			ctx.strokeText( String( heading ).padStart( 3, '0' ) + '°', 0, - r + 29 );
-			ctx.fillText( String( heading ).padStart( 3, '0' ) + '°', 0, - r + 29 );
-
-		}
 
 		ctx.save();
 		ctx.rotate( bearing );
@@ -801,20 +806,8 @@ export function createHologram( button, onVisit ) {
 		const distanceLabel = metres >= 1000 ? Math.round( metres / 1000 ).toLocaleString( 'en-US' ) + ' km' : Math.round( metres ) + ' m';
 		ctx.font = '500 10.5px ui-monospace, monospace';
 		ctx.fillStyle = 'rgba( 236, 246, 255, 0.92 )';
-		ctx.strokeText( distanceLabel, 0, expanded ? r - 21 : r - 22 );
-		ctx.fillText( distanceLabel, 0, expanded ? r - 21 : r - 22 );
-		if ( expanded ) {
-
-			ctx.strokeStyle = 'rgba( 226, 242, 255, 0.55 )';
-			ctx.lineWidth = 1;
-			ctx.beginPath();
-			ctx.moveTo( - 0.3 * r, r - 14 );
-			ctx.lineTo( - 0.3 * r, r - 10 );
-			ctx.lineTo( 0.3 * r, r - 10 );
-			ctx.lineTo( 0.3 * r, r - 14 );
-			ctx.stroke();
-
-		}
+		ctx.strokeText( distanceLabel, 0, r - 22 );
+		ctx.fillText( distanceLabel, 0, r - 22 );
 
 		ctx.restore();
 		panel.dataset.chart = near ? 'local' : 'world';

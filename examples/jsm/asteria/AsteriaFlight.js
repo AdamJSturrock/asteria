@@ -2,7 +2,9 @@ import { createCockpit } from './AsteriaCockpit.js';
 import { createStage } from './AsteriaBackdrop.js';
 import { createVTOL } from './AsteriaVTOL.js';
 import * as THREE from 'three/webgpu';
-import { attribute, cos, float, mix, sin, smoothstep as tslSmoothstep, uniform, uv, vec3 } from 'three/tsl';
+import { attribute, cos, float, mix, positionGeometry, sin, smoothstep as tslSmoothstep, uniform, uv, vec3 } from 'three/tsl';
+import { ringShadeAt, ringThroughAir } from './AsteriaCloudTops.js';
+import { RING_OUTER, ringProfile } from './AsteriaGasGiant.js';
 import { createReef } from './AsteriaReef.js';
 import { createShoals } from './AsteriaShoals.js';
 import { createGeography } from './AsteriaGeography.js';
@@ -40,6 +42,32 @@ export function canLand( planet ) {
 
 }
 
+// From the ground, the far edge of a ring sits up to (1 + RING_OUTER) radii away.
+export const ringCameraFar = ( altitude, radius ) => altitude + ( 1 + RING_OUTER + 0.04 ) * radius;
+
+// Move any ring meshes off the flight globe into their own sibling node at full
+// radius, so hiding or recessing the globe in low flight never hides the rings.
+export function detachRings( globe, radius ) {
+
+	const meshes = globe.children.filter( child => child.name === 'Rings' );
+	if ( meshes.length === 0 ) return null;
+	const rings = new THREE.Group();
+	rings.name = 'Flight rings';
+	rings.position.copy( globe.position );
+	rings.quaternion.copy( globe.quaternion );
+	rings.scale.setScalar( radius );
+	for ( const mesh of meshes ) {
+
+		mesh.frustumCulled = false;
+		mesh.renderOrder = - 500;
+		rings.add( mesh );
+
+	}
+
+	return rings;
+
+}
+
 // Rebase the selected sphere from the host scene's physical coordinates
 // at its sub-camera point, preserving angular size, pole, spin and viewing ray.
 // All coordinates in this frame, including camera clearance, are in metres.
@@ -67,6 +95,11 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	const savedPosition = orbitCamera.position.clone();
 	const savedAttitude = orbitCamera.quaternion.clone();
 	const savedFov = orbitCamera.fov;
+	// Sunlight outweighs light from the open sky by about four to one under
+	// clear air. Thick cloud evens them out, and without air there is none.
+	const air = clamp( ( planet.atmosphere ?? 0 ) / 0.58, 0, 1 );
+	const ringAir = uniform( new THREE.Vector4( 0, radius, air, 1 ) );
+	const clonedMaterials = [];
 	const globe = body.mesh.clone();
 	// The host can fade unresolved planets to point sources. The local
 	// globe always participates in depth testing against its terrain.
@@ -83,28 +116,48 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	for ( const layer of globe.children ) {
 
 		// Local haze must not settle on the rim of air or on the rings.
-		const { colorNode } = layer.material;
-		layer.material = layer.material.clone();
-		layer.material.colorNode = colorNode.mul( orbitGain );
-		layer.material.fog = false;
+		const { colorNode, opacityNode } = layer.material;
+		const material = layer.material.clone();
+		material.fog = false;
+		if ( layer.name === 'Rings' ) {
+
+			const alpha = opacityNode ?? float( 1 );
+			const through = ringThroughAir( { point: positionGeometry, eye: body.localEye, light: body.localLight, air: ringAir } );
+			// Premultiplied alpha lets the sunlit ring add over daytime sky while
+			// the planet's shadow vanishes cleanly, yet still occludes stars at night.
+			material.blending = THREE.CustomBlending;
+			material.blendSrc = THREE.OneFactor;
+			material.blendDst = THREE.OneMinusSrcAlphaFactor;
+			material.colorNode = colorNode.mul( orbitGain ).mul( alpha ).mul( through.rgb );
+			material.opacityNode = alpha.mul( through.a );
+
+		} else {
+
+			material.colorNode = colorNode.mul( orbitGain );
+
+		}
+
+		layer.material = material;
+		clonedMaterials.push( material );
 
 	}
 
 	const rim = globe.getObjectByName( 'Orbital air' );
+	if ( rim ) rim.renderOrder = - 600;
 	globe.geometry = new THREE.SphereGeometry( 1, 384, 256 );
 	globe.quaternion.premultiply( north );
 	globe.position.set( 0, - radius, 0 );
 	globe.scale.setScalar( radius );
+	const rings = detachRings( globe, radius );
+	const ringTable = planet.rings ? ringProfile( planet ) : null;
 	scene.add( globe );
+	if ( rings ) scene.add( rings );
 
 	// Transform the same orbital sunlight into tangent space for the sky,
 	// terrain and ship, including at guided landing sites.
 	const sun = body.localLight.value.clone().applyQuaternion( globe.quaternion ).normalize();
 	const localUp = new THREE.Vector3();
 	let skylight = 1, settling = 40;
-	// Sunlight outweighs light from the open sky by about four to one under
-	// clear air. Thick cloud evens them out, and without air there is none.
-	const air = clamp( ( planet.atmosphere ?? 0 ) / 0.58, 0, 1 );
 	const veiled = planet.surface === 'cloud' ? 1 : 0;
 	const sunlight = lerp( 3, 1.5, veiled ), openSky = lerp( lerp( 0.05, 0.56, air ), 1.15, veiled );
 	const key = new THREE.DirectionalLight( 0xfff6ea, sunlight );
@@ -318,7 +371,8 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		const visible = body.mesh.visible;
 		// The flight copy of the planet compiles its shader first. Until it
 		// appears, the one in orbit stands in at the same place and size.
-		body.mesh.visible = settling > 0;
+		const high = ! solid || camera.position.distanceTo( globe.position ) - radius > 2000;
+		body.mesh.visible = settling > 0 && high;
 		settling = Math.max( 0, settling - 1 );
 		try {
 
@@ -363,7 +417,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		if ( rim ) rim.visible = high;
 		camera.far = Math.max( 480000, 1.5 * horizon, high ? horizon + 0.34 * radius : 0 );
 		// Rings reach far past the horizon, out to 2.56 radii from the centre.
-		if ( planet.rings ) camera.far = Math.max( camera.far, altitude + 3.3 * radius );
+		if ( planet.rings ) camera.far = Math.max( camera.far, ringCameraFar( altitude, radius ) );
 		camera.updateProjectionMatrix();
 		// Size the shadow ranges again only when the lens changes. Resizing them
 		// as the near plane moves would change their texels and make edges crawl.
@@ -423,17 +477,29 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		redden( key.color, elevation );
 		key.target.position.set( x, below, z );
 		key.position.copy( key.target.position ).addScaledVector( sun, 480 );
-		key.intensity = smoothstep( elevation, - 0.015, 0.045 ) * sunlight * ( scene.fog.density > 0.00019 ? 0.2 : 1 );
+		body.localEye.value.subVectors( camera.position, globe.position ).applyQuaternion( inv ).divideScalar( radius );
+		const ringShade = ringTable ? ringShadeAt( ringTable, body.localEye.value, body.localLight.value ) : 1;
+		key.intensity = smoothstep( elevation, - 0.015, 0.045 ) * sunlight * ringShade * ( scene.fog.density > 0.00019 ? 0.2 : 1 );
 		const cover = 1 - smoothstep( altitude, 17000, 88000 );
 		terrain?.survey( craft.position.x, craft.position.z, height, dt, landed );
 		globe.visible = ! solid || altitude > 2000;
 		globe.scale.setScalar( radius - ( solid ? 2300 * cover : 0 ) );
-		body.localEye.value.subVectors( camera.position, globe.position ).applyQuaternion( inv ).divideScalar( radius );
+		const submerged = wet ? sea( x, z ) - y : - 1;
+		const cameraDepth = Math.max( 0, submerged );
+		if ( rings ) {
+
+			const baseFog = air * 0.000115 * Math.exp( - altitude / 3200 );
+			const storm = air > 0 && altitude < 6500 && submerged < - 0.18 && baseFog > 1e-7
+				? clamp( ( scene.fog.density / baseFog - 1 ) / ( 0.00039 / 0.000115 ), 0, 1 ) : 0;
+			const clear = ( 1 - smoothstep( submerged, - 0.18, 0.25 ) ) * ( 1 - 0.85 * storm );
+			ringAir.value.set( altitude, radius, air, clear );
+
+		}
+
 		if ( solid && cover > 0 ) {
 
 			terrain.update( x, z, altitude, time );
 			water.update( x, z, altitude, time, craft.walking ? undefined : craft, sky.swell );
-			const cameraDepth = Math.max( 0, sea( x, z ) - y );
 			reef?.update( x, z, cameraDepth, time, craft.position );
 			shoals?.update( x, z, cameraDepth, time, craft.position );
 			flora.update( x, z, height, time );
@@ -468,6 +534,8 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		shadowMap.dispose();
 		shadow.material.dispose();
 		shadow.geometry.dispose();
+		rings?.removeFromParent();
+		for ( const material of clonedMaterials ) material.dispose();
 		globe.geometry.dispose();
 		globe.material.dispose();
 		body.localEye.value.copy( eye );

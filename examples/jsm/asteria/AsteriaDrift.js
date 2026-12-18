@@ -148,6 +148,19 @@ export function galacticVelocity( { sol = false, radius = 0, edge = 1, part = 'd
 }
 
 export const MOTION_MODES = [ 'styled', 'real', 'off' ];
+export const SYSTEM_TIME_MODES = [ 'styled', 'real' ];
+
+// Minimum galaxy clock speed inside a system in Stylised mode: at speed 1 and
+// Sol's radius, one full turn of the sky takes about 31-34 minutes.
+export const GALAXY_SYSTEM_FLOOR = 0.05;
+
+export function galaxyClockWeight( outsideWeight, systemEase = 0 ) {
+
+	const outside = Math.max( 0, Math.min( 1, outsideWeight ) );
+	const floor = GALAXY_SYSTEM_FLOOR * Math.max( 0, Math.min( 1, systemEase ) );
+	return floor + ( 1 - floor ) * outside;
+
+}
 
 // AU a day for each km/s.
 export const AU_PER_DAY = SECONDS_PER_DAY / AU_KM;

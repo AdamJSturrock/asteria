@@ -326,7 +326,7 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	let nl = dot(n,light);
 	// Seen from afar a block takes the sheet's colour. Close up its frost is clean.
 	let near = smoothstep(0.1,0.02,foot);
-	let frosted = mix(tone.rgb,vec3f(dot(tone.rgb,vec3f(0.2126,0.7152,0.0722)))*vec3f(0.97,0.99,1.03),0.6*near);
+	let frosted = mix(tone.rgb,vec3f(min(1.0,dot(tone.rgb,vec3f(0.2126,0.7152,0.0722))*1.2))*vec3f(0.97,0.99,1.03),0.85*near);
 	let rim = mix(vec3f(1.0,0.45,0.2),vec3f(1.0),smoothstep(0.0,1.0,extra.x));
 	let solar = sunlight*rim*(extra.x*lit.x*fills.x);
 	// Light from the bright ring all around, and from the planet.
@@ -345,7 +345,8 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	let halfway = normalize(light+v);
 	let gloss = pow(max(0.0,dot(n,halfway)),220.0)*(0.04+0.96*pow(1.0-max(0.0,dot(v,halfway)),5.0))*step(0.0,nl)*14.0;
 	let tint = smoothstep(-0.35,0.35,a.y-0.5+0.6*grain);
-	let deep = mix(vec3f(0.05,0.22,0.62),vec3f(0.24,0.5,0.86),tint)*(0.6+0.55*dot(tone.rgb,vec3f(0.333)));
+	// Lighter where the ice is thin near a frosted edge, deepest in the broken heart of a face.
+	let deep = mix(mix(vec3f(0.06,0.25,0.66),vec3f(0.3,0.58,0.9),tint),vec3f(0.5,0.72,0.95),0.35*(1.0-smoothstep(0.0,0.25,surface.x-extra.y)))*(0.6+0.55*dot(tone.rgb,vec3f(0.333)));
 	let glow = vec3f(0.2,0.55,1.0)*(through*(0.06+2.2*thin)+0.05*clamp(-nl,0.0,1.0));
 	let ice = deep*(solar*clamp(nl,0.0,1.0)*(1.0-0.3*hollow)+around)+solar*(glow*deep*2.2+vec3f(gloss));
 	// Glints off single crystals of frost, while they are no smaller than a pixel.

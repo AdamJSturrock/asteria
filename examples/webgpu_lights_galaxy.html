@@ -31,14 +31,18 @@
 			#epochs { width:min(568px,100vw - 24px); padding:13px 18px 10px; border:1px solid #a7ceef45; border-radius:20px; background:linear-gradient(115deg,#0e1b2cf5,#080e1eeb); backdrop-filter:blur(18px); pointer-events:auto; color:#d0dcf0; font:12px/1.35 system-ui,sans-serif; font-variant-numeric:tabular-nums }
 			#epochs[hidden] { display:none }
 			#epochs :focus-visible, #timeline:focus-visible { outline:2px solid #b8f5e8; outline-offset:2px }
-			.epoch-head,.epoch-controls,.epoch-meta,.epoch-axis,.epoch-meta label { display:flex; align-items:center; justify-content:space-between; gap:6px }
+			.epoch-head,.epoch-controls,.epoch-meta,.epoch-meta label { display:flex; align-items:center; justify-content:space-between; gap:6px }
 			#epoch-title { color:#a4c7d7; font:10px ui-monospace,monospace; text-transform:uppercase; letter-spacing:.09em }
 			#age-label { display:block; margin-top:2px; color:#f1f5fb; font-size:16px; font-weight:500 }
 			.epoch-controls button { display:grid; place-items:center; min-width:36px; min-height:36px; padding:0 9px; border:1px solid #a7ceef45; font-size:12px }
 			.epoch-controls [aria-pressed=false] path:last-child,.epoch-controls [aria-pressed=true] path:first-child { display:none }
 			#age { display:block; width:100%; height:26px; margin:4px 0 0; cursor:ew-resize; accent-color:#9de7d9; color-scheme:dark }
-			.epoch-axis { position:relative; color:#abc0d8; font-size:11px }
-			.epoch-axis span:nth-child(2) { position:absolute; left:46%; transform:translateX(-50%); color:#b8f5e8 }
+			.epoch-controls #epoch-log { display:block; white-space:nowrap }
+			#epoch-axis { position:relative; height:15px; color:#abc0d8; font-size:11px }
+			#epoch-axis span { position:absolute; left:calc(8px + (100% - 16px)*var(--at)); transform:translateX(-50%); white-space:nowrap }
+			#epoch-axis span:first-child:not(.now) { left:0; transform:none }
+			#epoch-axis span:last-child { left:auto; right:0; transform:none }
+			#epoch-axis .now { color:#b8f5e8 }
 			.epoch-meta { flex-wrap:wrap; margin-top:7px; border-top:1px solid #a7ceef25; padding-top:5px; row-gap:0 }
 			#epoch-info { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 			.epoch-meta label { min-height:28px; cursor:pointer }
@@ -46,13 +50,21 @@
 			@media(max-width:540px), (max-height:500px) {
 				#epochs { padding:9px 12px 6px; font-size:11px; border-radius:16px }
 				#age-label { font-size:13px }
-				#epoch-title,.epoch-axis { font-size:10px }
+				#epoch-title,#epoch-axis { font-size:10px }
+				#epoch-log span { display:none }
 				.epoch-controls { gap:3px }
 				.epoch-controls button { padding:0 7px }
 				.epoch-meta { margin-top:4px }
 			}
 			@media(max-width:540px) {
 				.epoch-meta { flex-direction:column; align-items:flex-start }
+			}
+			#horizon-labels > div { position:fixed; z-index:1; top:0; left:0; visibility:hidden; pointer-events:none; white-space:nowrap; text-shadow:0 1px 4px #000,0 0 12px #000; font:500 12px/1.4 system-ui,sans-serif; font-variant-numeric:tabular-nums; color:#ffc588 }
+			#horizon-labels > div + div { color:#9af0dc; text-align:right }
+			#horizon-labels small { display:block; color:#c3d0e4; font:11px/1.35 system-ui,sans-serif; letter-spacing:0; text-transform:none }
+			body:is(.clean,.intro) #horizon-labels,body:has(dialog[open]) #horizon-labels,body:not(.universe,.wide) #horizons { display:none }
+			@media(max-width:720px) {
+				#horizon-labels small { display:none }
 			}
 			#caption { text-align:center; text-shadow:0 1px 5px #000; color:#d4deef; font-size:13px }
 			#camera-speed { color:#b5efe6; font:12px/1.15 system-ui; font-variant-numeric:tabular-nums }
@@ -118,6 +130,7 @@
 			}
 			.gs-panel label { display:flex; justify-content:space-between; align-items:center }
 			.gs-panel label[for=gs-detailedDust], .gs-panel label[for=gs-infrared] { cursor:pointer; margin-bottom:10px }
+			.gs-panel label[for=gs-light] { margin:4px 0 12px }
 			#gs-infrared, #gs-detailedDust { width:16px; height:16px; margin:2px 0; accent-color:#b8f5e8; cursor:pointer }
 			.gs-panel output { font-variant-numeric:tabular-nums; color:#b8f5e8 }
 			.gs-panel input[type=range] { display:block; width:100%; margin:0 0 6px; height:26px; cursor:pointer; accent-color:#b8f5e8 }
@@ -231,7 +244,7 @@
 			#explore-system { width:100%; margin-top:7px; border:1px solid #a4f2e94d; background:#13313f; color:#c4fff1; font-size:12px; padding:7px }
 			#explore-system:hover { background:#225567 }
 			body.planetary :is(#survey,#caption,#observatory,#measure,#galaxy-settings,#explorer-log,header dl) { display:none !important }
-			body.planetary nav button:not(#home,#here,#web,#pause,#cinematic,#timeline,#pilot-space) { display:none }
+			body.planetary nav button:not(#real-light,#home,#here,#web,#pause,#cinematic,#timeline,#pilot-space) { display:none }
 			body.piloting > :is(footer,header,#survey,#galaxy-settings,#explorer-log,#hint,#divide), body.clean #flight-hud, #flight-hud [hidden], #boarding [hidden] { display:none !important }
 			#boarding { display:flex; flex-wrap:wrap; justify-content:center; gap:7px; pointer-events:auto; margin:9px 0 0 }
 			#flight-hud { position:fixed; inset:0; z-index:2; padding:max(23px,env(safe-area-inset-top)) 3vw; pointer-events:none; text-shadow:0 1px 5px #02060d; background:linear-gradient(#03081990,transparent 22%,transparent 72%,#020713aa); font-variant-numeric:tabular-nums }
@@ -270,9 +283,9 @@
 			@media(min-width:781px) { #flight-deck { position:static } #flight-bar { position:absolute; bottom:26px; left:0; right:0 } }
 			@media(max-height:480px) { #pilot-hint { display:none } #flight-deck #instruments { top:auto; bottom:calc(100% + 8px) } #flight-radius { display:none } }
 			#flight-actions button[aria-pressed=true] { background:#b8f5e8; color:#041d22 }
-			#nozzles, #flight-chart, #flight-vision, #flight-route { pointer-events:auto; display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
+			#nozzles, #flight-chart, #flight-elements, #flight-vision, #flight-route { pointer-events:auto; display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
 			#flight-vision[aria-pressed=true], #flight-chart[aria-pressed=true] { color:#062228; background:#b8f5e8 }
-			#flight-hud[data-mode=ascent] #flight-chart { display:none }
+			#flight-hud[data-mode=ascent] :is(#flight-chart,#flight-elements), #flight-elements[hidden] { display:none }
 			#flight-route[hidden], #flight-hud[data-mode=ascent] #flight-route { display:none }
 			#flight-hud.cockpit #pilot-hint { display:none }
 			@media(min-width:781px) { #flight-hud.cockpit #flight-bar { bottom:10px } #flight-hud.cockpit #flight-actions { justify-content:space-between; width:96%; max-width:1440px } #flight-hud.cockpit #flight-actions #flight-camera { margin-right:auto } }
@@ -302,6 +315,8 @@
 			#system-strip button { background:#0d1728ef; color:#d3e0ed; border:1px solid #a6c7ec47; font-size:12px; padding:8px 12px; white-space:nowrap }
 			#system-strip button[aria-pressed=true] { background:#b8f5e8; color:#05171a }
 			#system-strip button:not(#system-overview)::before { content:""; display:inline-block; width:9px; height:9px; margin-right:6px; background:var(--planet); border-radius:50%; box-shadow:inset -3px -1px 2px #0007 }
+			#system-strip button.belt::before { width:13px; height:5px; border-radius:3px; background:linear-gradient(90deg,var(--planet),var(--edge)); box-shadow:none }
+			#system-strip button.comet::before { width:13px; height:5px; border-radius:5px 1px 1px 5px; background:linear-gradient(90deg,#fff,var(--planet) 35%,transparent); box-shadow:none }
 
 			body.intro > :is(header,footer,#survey,#galaxy-settings,#explorer-log,#hint,#divide) { display:none !important }
 			body.intro > canvas { pointer-events:none }
@@ -371,7 +386,7 @@
 			#universe-seed::placeholder { color:#aabed3 }
 			#seed-controls button { font-size:12px; padding:7px }
 			#generate-seed { background:#b8f5e8; color:#05171a }
-			body.universe :is(#observatory,#galaxy-settings,#survey,#explorer-log),body.universe nav button:not(#web,#universe,#home,#here,#cinematic,#timeline,#pilot-space) { display:none }
+			body.universe :is(#observatory,#galaxy-settings,#survey,#explorer-log),body.universe nav button:not(#web,#universe,#home,#here,#cinematic,#timeline,#horizons,#pilot-space) { display:none }
 			@media(max-width:720px) {
 				#cosmos { text-align:left; font-size:12px }
 				#cosmos small { font-size:9px; letter-spacing:.03em }
@@ -404,7 +419,9 @@
 			#scan-next { background:#b8f5e8; color:#061827; font-weight:600 }
 			#scan-total { color:#b8f5e8; font:12px ui-monospace,monospace }
 			#planet-scanner :disabled { opacity:.4; cursor:default }
-			#planet-scanner .scan-fields { display:flex; margin-top:15px; gap:8px }
+			#planet-scanner .scan-fields { display:flex; flex-wrap:wrap; margin-top:15px; gap:8px }
+			#planet-scanner #scan-search { flex:1 1 100% }
+			#planet-scanner .scan-fields select { flex:1 1 40% }
 			#planet-scanner :is(select,input[type=search]) { box-sizing:border-box; width:50%; min-width:0; background:#030b1777; border:1px solid #a7ceef50; text-align:left; border-radius:10px; padding:9px 10px; font:14px system-ui; color:inherit }
 			#planet-scanner .scan-checks { display:flex; align-items:center; gap:18px; font-size:13px; color:#d2e5f6 }
 			#planet-scanner label { display:flex; align-items:center; gap:6px; min-height:44px; cursor:pointer }
@@ -463,6 +480,7 @@
 			<div id="flight-map" hidden><span id="flight-bearing">↑</span> Outpost <span id="flight-distance"></span></div>
 			<select id="flight-route" aria-label="Warp to another planet"></select>
 			<button id="flight-chart" title="Navigation chart (N)" aria-keyshortcuts="N">Nav chart</button>
+			<button id="flight-elements" aria-haspopup="dialog" title="What this planet is made of" hidden>Elements</button>
 			<button id="flight-vision" title="See stars through galactic dust in near-infrared (I)" aria-keyshortcuts="I" aria-pressed="false">Infrared</button>
 			<button id="nozzles" aria-keyshortcuts="T" title="Cycle engines between automatic, down and aft (T)" hidden>Engines · Auto</button>
 			<div id="flight-lift"><button id="rise" aria-label="Climb">↑</button><button id="dive" aria-label="Descend">↓</button></div>
@@ -486,6 +504,7 @@
 						<button id="cruise" aria-pressed="false">Cruise out</button>
 						<button id="submerge" aria-keyshortcuts="B" title="Dive or surface (B)">Dive</button>
 						<button id="flight-weather">Weather · Auto</button>
+						<button id="flight-day" title="Let the sun move, speed it up or hold it still">Day · Auto</button>
 						<button id="orbit">Return to orbit</button>
 					</div>
 				</div>
@@ -506,6 +525,7 @@
 				</div>
 				<div class="scan-fields">
 					<select id="scan-type" aria-label="Planet type"></select>
+					<select id="scan-element" aria-label="Rich in element"></select>
 					<input id="scan-search" type="search" placeholder="Planet or star" aria-label="Planet or star" autocomplete="off">
 				</div>
 				<div class="scan-checks">
@@ -540,6 +560,10 @@
 			</svg>
 		</button>
 
+		<div id="horizon-labels" aria-hidden="true">
+			<div><b></b><small>Light leaving now never gets past here</small></div>
+			<div><b></b><small>Space recedes at the speed of light</small></div>
+		</div>
 		<div id="divide" hidden><span>Unmerged dust</span><span>Merged dust</span><i id="bar"></i><input type="range" id="split" aria-label="Lighting split" min="0" max="100" value="50"></div>
 		<footer>
 			<section id="epochs" aria-labelledby="epoch-title" hidden>
@@ -556,10 +580,11 @@
 							<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3 1.5 14 8 3 14.5z"/><path d="M3 2h4v12H3zM9 2h4v12H9z"/></svg>
 						</button>
 						<button id="epoch-today" type="button" title="Return to 13.8 billion years">Today</button>
+						<button id="epoch-log" type="button" aria-pressed="true" title="Give each tenfold age the same length">Log<span> scale</span></button>
 					</div>
 				</div>
-				<input id="age" type="range" min="0" max="30" step="0.01" value="13.8" aria-label="Time since the Big Bang in billions of years" aria-describedby="epoch-info">
-				<div class="epoch-axis" aria-hidden="true"><span>Big Bang</span><span>Today</span><span>Future · 30B years</span></div>
+				<input id="age" type="range" min="0" max="1" step="0.001" value="0.687" aria-label="Time since the Big Bang in billions of years" aria-describedby="epoch-info">
+				<div id="epoch-axis" aria-hidden="true"></div>
 				<div class="epoch-meta">
 					<span id="epoch-info">1.0× expansion · 100% of today’s stars</span>
 					<label><input id="lightcone" type="checkbox" checked>Light travel time and redshift</label>
@@ -572,6 +597,7 @@
 					<button id="land-planet">Land</button>
 					<button id="pilot-planet">Fly above surface</button>
 					<button id="low-orbit">Low orbit</button>
+					<button id="planet-elements" aria-haspopup="dialog">Elements</button>
 					<select id="moon-route" aria-label="Visit a moon" hidden></select>
 				</div>
 				<div id="system-strip"><button id="system-overview"></button></div>
@@ -602,6 +628,8 @@
 				<button id="universe" aria-pressed="false">Universe</button>
 				<button id="pause" aria-label="Pause or resume motion">Pause</button>
 				<button id="timeline" type="button" aria-expanded="false" aria-controls="epochs">Timeline</button>
+				<button id="horizons" type="button" aria-pressed="false" title="Show how far light leaving now can ever travel">Horizons</button>
+				<button id="real-light" type="button" aria-pressed="false" title="Dim distant galaxies by the light that reaches you">Realistic light</button>
 				<button id="auto">Auto LOD</button>
 				<button id="lodGrid" title="Teal cells split into smaller violet cells near the camera. Gold and blue show star detail.">LOD grid</button>
 				<button id="beauty">Stars</button>
@@ -697,6 +725,12 @@
 				<input id="gs-clumps" type="range" min="0" max="1" step="0.01">
 				<label for="gs-dustAmount">Dust density<output for="gs-dustAmount" id="gs-dustAmount-value"></output></label>
 				<input id="gs-dustAmount" type="range" min="0" max="1.6" step="0.01">
+				<label for="gs-light">Distant galaxies
+					<select id="gs-light"><option value="styled">Stylised</option><option value="real">Realistic</option></select>
+				</label>
+				<label for="gs-motion" title="Zoom out from a star system to see the paths its planets trace as it moves through the galaxy">Motion through galaxy
+					<select id="gs-motion"><option value="styled">Stylised</option><option value="real">Realistic</option><option value="off">Off</option></select>
+				</label>
 				<label for="gs-detailedDust">Detailed dust<input type="checkbox" id="gs-detailedDust"></label>
 				<label for="gs-infrared">Near-infrared vision<input type="checkbox" id="gs-infrared"></label>
 				<div id="gs-structure">
@@ -777,7 +811,17 @@
 			import { createPlanetScanner } from 'three/addons/asteria/AsteriaScanner.js';
 			import { createOrbitMap } from 'three/addons/asteria/AsteriaOrbitMap.js';
 			import { createFlight, canLand } from 'three/addons/asteria/AsteriaFlight.js';
+			import { foliageOf } from 'three/addons/asteria/AsteriaPlants.js';
+			import { composePlanet, groundOf, inferPlanet, stellarChemistry, waterShare } from 'three/addons/asteria/AsteriaElements.js';
+			import { createAssay } from 'three/addons/asteria/AsteriaAssay.js';
+			import { smallBodiesFor } from 'three/addons/asteria/AsteriaSmallBodies.js';
+			import { createSmallBodies } from 'three/addons/asteria/AsteriaBelts.js';
+			import { beltSource, createDebris, ringSource } from 'three/addons/asteria/AsteriaDebris.js';
+			import { MOTION_MODES, driftRandom, driftScale, flatSpeed, galacticVelocity, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
+			import { createTrails } from 'three/addons/asteria/AsteriaTrails.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
+			import { TODAY, END, ageToTrack, emissionAt, eventHorizonAt, expansionAt, fadingAt, hubbleRadiusAt, stellarFraction, trackToAge } from 'three/addons/asteria/AsteriaCosmos.js';
+			import { createHorizons } from 'three/addons/asteria/AsteriaHorizon.js';
 			import {
 				context, highpModelViewMatrix, highpModelNormalViewMatrix,
 				atan, wgslFn, If, Loop, atomicLoad, atomicMin, atomicStore, attributeArray, cameraPosition, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
@@ -791,6 +835,29 @@
 			import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 
 			const query = new URLSearchParams( location.search );
+
+			// A choice kept on this device. Storage is optional.
+			function preference( key, fallback ) {
+
+				let value = fallback;
+				try {
+
+					value = localStorage.getItem( key ) ?? fallback;
+
+				} catch { /* Use the default. */ }
+
+				return { value, save( next ) {
+
+					try {
+
+						localStorage.setItem( key, next );
+
+					} catch { /* Keep the choice for this visit. */ }
+
+				} };
+
+			}
+
 			// Old links still select their destination, without overriding its demographics.
 			query.delete( 'millions' );
 			const regionCount = 2500000;
@@ -3491,116 +3558,10 @@
 			const skyTime = uniform( 0 );
 			let orbitalDays = 0;
 			const spinDays = [ 58.646, - 243.025, 0.99727, 1.02596, 0.41354, 0.444, - 0.7183, 0.6713 ];
-			// Illustrative flat matter + Lambda model. Ages are in Gyr. Radiation is
-			// omitted, so the very early universe and the future are approximations.
-			const { expansionAt, stellarFraction, emissionAt } = ( () => {
-
-				const today = 13.8, end = 30, steps = 6000;
-				const rate = steps / end;
-				const matter = 0.315;
-				const ratio = Math.sqrt( ( 1 - matter ) / matter );
-				const k = Math.asinh( ratio ) / today;
-				const eta = new Float64Array( steps + 1 );
-				const living = new Float64Array( steps + 1 );
-
-				function bounded( value, limit ) {
-
-					return Math.max( 0, Math.min( limit, value || 0 ) );
-
-				}
-
-				function expansionAt( age ) {
-
-					return ( Math.sinh( k * bounded( age, end ) ) / ratio ) ** ( 2 / 3 );
-
-				}
-
-				let longLived = 0, shortLived = 0;
-				const slow = Math.exp( - 1 / ( rate * 100 ) );
-				const fast = Math.exp( - 1 / rate );
-				for ( let i = 1; i <= steps; i ++ ) {
-
-					// Integrate conformal time dt/a(t) in u = cbrt(t) to avoid the
-					// singularity at zero. The time grid has one sample every 5 Myr.
-					const left = Math.cbrt( ( i - 1 ) / rate ), right = Math.cbrt( i / rate );
-					const u = ( left + right ) / 2;
-					eta[ i ] = eta[ i - 1 ] + ( right - left ) * 3 * u * u / expansionAt( u ** 3 );
-
-					// Madau & Dickinson (2014), eq. 15, used as a relative birth rate.
-					// Extrapolate beyond today. The cutoff and the two survival times
-					// are illustrative, not an observed census of individual stars.
-					const t = ( i - 0.5 ) / rate;
-					const x = 1 / expansionAt( t );
-					const births = t < 0.15 ? 0 : x ** 2.7 / ( 1 + ( x / 2.9 ) ** 5.6 );
-					longLived = longLived * slow + 0.9 * births;
-					shortLived = shortLived * fast + 0.1 * births;
-					living[ i ] = longLived + shortLived;
-
-				}
-
-				const horizon = eta[ today * rate ];
-
-				function stellarFraction( age ) {
-
-					const index = bounded( age, end ) * rate;
-					const i = Math.min( Math.floor( index ), steps - 1 );
-					return ( living[ i ] + ( index - i ) * ( living[ i + 1 ] - living[ i ] ) ) / living[ today * rate ];
-
-				}
-
-				function conformal( age ) {
-
-					const i = Math.min( Math.floor( age * rate ), steps - 1 );
-					const start = Math.cbrt( i );
-					const f = ( Math.cbrt( age * rate ) - start ) / ( Math.cbrt( i + 1 ) - start );
-					return eta[ i ] + f * ( eta[ i + 1 ] - eta[ i ] );
-
-				}
-
-				// Comoving radius as a fraction of today's model horizon (46.5 Gly).
-				function lookback( redshift ) {
-
-					const factor = 1 + Math.max( 0, redshift || 0 );
-					const t = Math.asinh( ratio / factor ** 1.5 ) / k;
-					return bounded( 1 - conformal( t ) / horizon, 1 );
-
-				}
-
-				function emissionAt( age, radiusFraction ) {
-
-					const now = bounded( age, end );
-					const distance = bounded( radiusFraction, 1 );
-					if ( distance === 0 ) return { age: now, redshift: 0 };
-					const target = conformal( now ) - distance * horizon;
-
-					// Zero age signals no arriving light. Keep redshift finite for display.
-					if ( target <= 0 ) return { age: 0, redshift: 1100 };
-
-					let lo = 0, hi = steps;
-					while ( hi - lo > 1 ) {
-
-						const mid = ( lo + hi ) >>> 1;
-						if ( eta[ mid ] < target ) lo = mid;
-						else hi = mid;
-
-					}
-
-					const f = ( target - eta[ lo ] ) / ( eta[ hi ] - eta[ lo ] );
-					const u = Math.cbrt( lo );
-					const t = Math.min( now, ( u + f * ( Math.cbrt( hi ) - u ) ) ** 3 / rate );
-					const redshift = bounded( expansionAt( now ) / expansionAt( t ) - 1, 1100 );
-					return { age: t, redshift };
-
-				}
-
-				return { expansionAt, stellarFraction, lookback, emissionAt };
-
-			} )();
-
 			const lookbackTexels = new Uint8Array( 256 * 4 );
 			const lightConeMap = new THREE.DataTexture( lookbackTexels, 256, 1 );
 			lightConeMap.minFilter = lightConeMap.magFilter = THREE.LinearFilter;
-			let epoch = 13.8, playingTime = 0, epochScale = 1;
+			let epoch = TODAY, playingTime = 0, epochScale = 1;
 
 			// The observer is the selected galaxy. The map camera can move outside
 			// the observable volume, so its zoom is not a cosmological distance.
@@ -3633,7 +3594,7 @@
 
 			function stellarAge( age ) {
 
-				return stellarFraction( Math.min( 30, age * universeGrowth ) );
+				return stellarFraction( Math.min( END, age * universeGrowth ) );
 
 			}
 
@@ -3643,28 +3604,50 @@
 
 			}
 
+			// Distances now, rather than the comoving distances on today's map.
+			function formatGly( fraction ) {
+
+				const value = fraction * universeRadius / 1000000;
+				return ( value < 1 ? value.toFixed( 2 ) : value.toFixed( 1 ) ) + 'B ly';
+
+			}
+
+			// The reach of light leaving here now, as a comoving fraction of the
+			// observable radius. Galaxies beyond it can never be visited.
+			let reach = eventHorizonAt( TODAY ), horizonTexts = [ '', '' ];
+			const timeScale = preference( 'asteria.logTime.v1', '1' );
+			let logTime = timeScale.value !== '0';
+
 			function displayEpoch() {
 
 				const age = Math.round( epoch * 100 ) / 100;
-				const label = age.toFixed( 2 ) + ' billion years' + ( age === 13.8 ? ' · Today' : age > 13.8 ? ' · Projection' : age < 0.15 ? ' · Before stars' : '' );
+				const label = age.toFixed( age < 30 ? 2 : 1 ) + ' billion years' + ( age === TODAY ? ' · Today' : age > TODAY ? ' · Projection' : age < 0.15 ? ' · Before stars' : '' );
 				el( 'age-label' ).value = label;
-				el( 'age' ).value = age;
+				el( 'age' ).value = ageToTrack( age, logTime );
+				if ( age === TODAY ) query.delete( 'age' );
+				else query.set( 'age', age );
 				el( 'age' ).setAttribute( 'aria-valuetext', label );
 				const observed = el( 'lightcone' ).checked;
 				epochScale = expansionAt( age );
 				expansion.value = Math.max( 0.001, epochScale );
 				epochLight.value = stellarAge( age );
-				const early = 1 - THREE.MathUtils.smoothstep( age, 2, 13.8 );
-				const late = THREE.MathUtils.smoothstep( age, 13.8, 30 );
-				epochTint.value.set( 1 - 0.39 * early, 1 - 0.13 * ( early + late ), 1 - 0.42 * late );
-				el( 'epoch-info' ).textContent = epochScale.toFixed( 2 ) + '× scale · ' + Math.round( epochLight.value * 100 ) + '% of today’s stars' + ( observed ? ' · Distant light shifts toward red' : '' );
+				const early = 1 - THREE.MathUtils.smoothstep( age, 2, TODAY );
+				const late = THREE.MathUtils.smoothstep( age, TODAY, 30 );
+				const dusk = THREE.MathUtils.smoothstep( age, 30, END );
+				epochTint.value.set( 1 - 0.39 * early, 1 - 0.13 * ( early + late ) - 0.22 * dusk, 1 - 0.42 * late - 0.24 * dusk );
+				reach = eventHorizonAt( age );
+				const share = 100 * Math.min( 1, reach ) ** 3;
+				el( 'epoch-info' ).textContent = ( epochScale < 10 ? epochScale.toFixed( 2 ) : integer.format( Math.round( epochScale ) ) ) + '× scale · ' +
+					Math.round( epochLight.value * 100 ) + '% of today’s stars · ' + ( reach * universeRadius < 10000 ? 'Only our own group in reach' :
+					( share < 0.1 ? 'Under 0.1' : share.toFixed( share < 10 ? 1 : 0 ) ) + '% of galaxies in reach' );
+				horizonTexts = [ 'Event horizon · ' + formatGly( reach * epochScale ), 'Hubble radius · ' + formatGly( hubbleRadiusAt( age ) * epochScale ) ];
 
 				for ( let i = 0; i < 256; i ++ ) {
 
 					const source = observed ? emissionAt( age, i / 255 ) : { age, redshift: 0 };
 					const red = source.redshift / ( 1 + source.redshift );
 					const fraction = Math.min( 1, stellarAge( source.age ) );
-					const light = 255 * Math.sqrt( fraction );
+					const light = 255 * Math.sqrt( fraction ) * ( observed ? fadingAt( age, i / 255, source.redshift ) : 1 );
 					lookbackTexels[ 4 * i ] = light;
 					lookbackTexels[ 4 * i + 1 ] = light * ( 1 - 0.66 * red );
 					lookbackTexels[ 4 * i + 2 ] = light * ( 1 - 0.95 * red );
@@ -3696,6 +3679,23 @@
 
 			}
 
+			function markTimeline() {
+
+				el( 'epoch-log' ).setAttribute( 'aria-pressed', logTime );
+				const marks = logTime ? [ [ 0, 'Big Bang' ], [ 1, '1B' ], [ TODAY, 'Today' ], [ 30, '30B' ], [ END, '150B years' ] ] :
+					[ [ TODAY, 'Today' ], [ 50, '50B' ], [ 100, '100B' ], [ END, '150B years' ] ];
+				el( 'epoch-axis' ).replaceChildren( ...marks.map( ( [ age, text ] ) => {
+
+					const mark = document.createElement( 'span' );
+					mark.textContent = text;
+					mark.style.setProperty( '--at', ageToTrack( age, logTime ) );
+					if ( age === TODAY ) mark.className = 'now';
+					return mark;
+
+				} ) );
+
+			}
+
 			function attachTimeline() {
 
 				el( 'timeline' ).onclick = () => {
@@ -3710,7 +3710,9 @@
 				el( 'age' ).oninput = event => {
 
 					runTimeline( 0 );
-					epoch = event.target.valueAsNumber;
+					epoch = trackToAge( event.target.valueAsNumber, logTime );
+					// Today is one exact moment on a long track. Catch it in passing.
+					if ( Math.abs( event.target.valueAsNumber - ageToTrack( TODAY, logTime ) ) < 0.004 ) epoch = TODAY;
 					displayEpoch();
 
 				};
@@ -3720,25 +3722,37 @@
 				el( 'epoch-today' ).onclick = () => {
 
 					runTimeline( 0 );
-					epoch = 13.8;
+					epoch = TODAY;
+					displayEpoch();
+
+				};
+
+				el( 'epoch-log' ).onclick = () => {
+
+					logTime = ! logTime;
+					timeScale.save( logTime ? '1' : '0' );
+					markTimeline();
 					displayEpoch();
 
 				};
 
 				el( 'epoch-play' ).onclick = () => {
 
-					if ( epoch >= 30 ) epoch = 0;
+					if ( epoch >= END ) epoch = 0;
 					runTimeline( playingTime === 1 ? 0 : 1 );
 
 				};
 
 				el( 'epoch-reverse' ).onclick = () => {
 
-					if ( epoch <= 0 ) epoch = 30;
+					if ( epoch <= 0 ) epoch = END;
 					runTimeline( playingTime === - 1 ? 0 : - 1 );
 
 				};
 
+				const age = Number( query.get( 'age' ) );
+				if ( query.has( 'age' ) && Number.isFinite( age ) ) epoch = THREE.MathUtils.clamp( age, 0, END );
+				markTimeline();
 				displayEpoch();
 
 			}
@@ -3746,8 +3760,9 @@
 			function advanceEpoch( dt ) {
 
 				if ( ! playingTime ) return;
-				epoch = THREE.MathUtils.clamp( epoch + dt * 0.9 * playingTime, 0, 30 );
-				if ( epoch === 0 || epoch === 30 ) runTimeline( 0 );
+				// Cross the track at a steady pace, whichever scale it shows.
+				epoch = trackToAge( ageToTrack( epoch, logTime ) + dt / 45 * playingTime, logTime );
+				if ( epoch === 0 || epoch === END ) runTimeline( 0 );
 				displayEpoch();
 
 			}
@@ -3756,6 +3771,37 @@
 			const mapExposure = uniform( 1 );
 			const galaxyBlend = uniform( 0 );
 			const hostAspect = uniform( 1 );
+
+			// From inside a galaxy, how much of a distant one's dimming to keep. An
+			// exponent of one conserves its light as the disc shrinks below a pixel,
+			// the inverse-square law. A smaller one keeps the web in view, with wider
+			// kernels so that clusters glow softly instead of passing for stars.
+			const galaxyLights = { styled: { loss: 0.1, disc: 0.8, soft: 2.6 }, real: { loss: 1, disc: 0.4, soft: 1 } };
+			const lightLoss = uniform( 0 ), discLight = uniform( 1 ), discBlur = uniform( 1 );
+			const lightChoice = preference( 'asteria.galaxyLight.v1', 'styled' );
+			let galaxyLight = '';
+
+			function setGalaxyLight( value, save = true ) {
+
+				galaxyLight = Object.hasOwn( galaxyLights, value ) ? value : 'styled';
+				const real = galaxyLight === 'real';
+				el( 'gs-light' ).value = galaxyLight;
+				el( 'real-light' ).setAttribute( 'aria-pressed', real );
+				if ( real ) query.set( 'light', 'real' );
+				else query.delete( 'light' );
+				el( 'gs-link' ).hidden = true;
+				if ( save ) lightChoice.save( galaxyLight );
+
+			}
+
+			setGalaxyLight( query.get( 'light' ) ?? lightChoice.value, false );
+			el( 'gs-light' ).onchange = event => setGalaxyLight( event.target.value );
+			el( 'real-light' ).onclick = () => setGalaxyLight( galaxyLight === 'real' ? 'styled' : 'real' );
+			el( 'gs-reset' ).addEventListener( 'click', () => setGalaxyLight( 'styled' ) );
+
+			// Galaxies past the event horizon dim while the horizons are shown.
+			const reachLimit = uniform( 1 ), reachShade = uniform( 0 );
+			const withinReach = distance => smoothstep( reachLimit.mul( 0.985 ), reachLimit.mul( 1.015 ), distance ).mul( reachShade ).oneMinus();
 			// A warped Voronoi foam, after van de Weygaert (2007), arXiv:0707.2877.
 			// The central neighbourhood is illustrative. These are generated positions.
 			let map = makeMap();
@@ -3842,7 +3888,7 @@
 				const fraction = smoothstep( 2.5, 12, apparent );
 				// Filter unresolved lights only. A resolved disc spans its actual
 				// angular diameter, including during the handoff to local stars.
-				const blur = mix( float( 13 ), float( 5 ), smoothstep( 16000, 260000, skyRange.div( scaleFactor ) ) );
+				const blur = mix( float( 13 ), float( 5 ), smoothstep( 16000, 260000, skyRange.div( scaleFactor ) ) ).mul( discBlur );
 				const radius = apparent.pow2().add( blur.mul( fraction.oneMinus() ) ).sqrt();
 
 				// Project an oblate disc. Rotate its in-plane basis onto the screen,
@@ -3867,7 +3913,10 @@
 				const rim = smoothstep( 0.54, 1, data.xyz.length() ).mul( smoothstep( 260000, 790000, range ) ).oneMinus();
 				// Roll off as projected area, without a slope change at the handoff.
 				const density = float( 1 ).div( range.div( 740000 ).pow2().pow2().add( 1 ).sqrt() );
-				const fade = skyFade.mul( epochLight ).mul( farGlow ).mul( local.select( galaxyBlend, rim.mul( density ) ) );
+				// The share of its own light a disc keeps once its image is blurred.
+				const received = local.select( 1, apparent.div( radius ).pow2().pow( lightLoss ).mul( discLight ) )
+					.mul( withinReach( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) ) );
+				const fade = skyFade.mul( epochLight ).mul( farGlow ).mul( local.select( galaxyBlend, rim.mul( density ) ) ).mul( received );
 				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } );
 				const extent = radius.mul( pixel ).mul( fade.greaterThan( 0 ).select( 1, 0 ) );
 				mat.side = THREE.DoubleSide;
@@ -4303,7 +4352,7 @@
 				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
 				const tint = data.w.lessThan( 0 ).select( vec3( 1, 0.69, 0.44 ), vec3( 0.42, 0.63, 1 ) );
 				const transfer = lightFrom( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) );
-				const glow = varying( redshiftColour( tint, transfer ).mul( energy ).mul( localExposure ) );
+				const glow = varying( redshiftColour( tint, transfer ).mul( energy ).mul( localExposure ).mul( withinReach( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) ) ) );
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 10 ).exp().mul( 0.48 ).add( r.mul( - 4 ).exp().mul( 0.09 ) ) );
 				surroundings = new THREE.Mesh( triangle, mat );
@@ -4357,7 +4406,7 @@
 				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.58, 1.33, distance ).mul( 0.78 ).oneMinus() );
 				const transfer = lightFrom( data.xyz.sub( atlasOrigin ).length() );
 				const shifted = redshiftColour( tint, transfer );
-				const glow = varying( shifted.mul( strength ).mul( depth ).mul( atlasOpacity ) );
+				const glow = varying( shifted.mul( strength ).mul( depth ).mul( atlasOpacity ).mul( withinReach( data.xyz.sub( atlasOrigin ).length() ) ) );
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 10 ).exp().add( r.mul( - 4 ).exp().mul( 0.19 ) ) );
 				const mesh = new THREE.Mesh( triangle, mat );
@@ -4489,7 +4538,8 @@
 
 				}
 
-				journey.end = atlasLimit();
+				// Once the map's edge is out of sight, frame the event horizon.
+				journey.end = atlasLimit() / ( epochScale > 2.7 ? 2.7 : 1 );
 				journey.duration = distant ? 4 : 10;
 				if ( immediate || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) {
 
@@ -4503,10 +4553,41 @@
 
 			}
 
+			// Beyond 30 billion years the edge of today's map is far out in the dark.
 			function atlasLimit() {
 
 				const bound = universeRadius + atlasOrigin.value.copy( originRegion ).addScaledVector( webOrigin.value, surveyRadius ).length();
-				return 3.42 * bound * Math.max( 1, epochScale ) * scaleFactor.value / Math.min( 1, camera.aspect );
+				return 3.42 * bound * THREE.MathUtils.clamp( epochScale, 1, 2.7 ) * scaleFactor.value / Math.min( 1, camera.aspect );
+
+			}
+
+			const horizonChoice = preference( 'asteria.horizons.v1', '0' );
+			let showHorizons = query.has( 'horizons' ) ? query.get( 'horizons' ) !== '0' : horizonChoice.value === '1';
+			let horizons;
+
+			function setHorizons( enabled, save = true ) {
+
+				showHorizons = enabled;
+				el( 'horizons' ).setAttribute( 'aria-pressed', enabled );
+				if ( enabled ) query.set( 'horizons', '1' );
+				else query.delete( 'horizons' );
+				if ( save ) horizonChoice.save( enabled ? '1' : '0' );
+
+			}
+
+			setHorizons( showHorizons, false );
+			el( 'horizons' ).onclick = () => setHorizons( ! showHorizons );
+
+			// Both surfaces surround whichever galaxy is the observer's home. Fade
+			// them in as the camera backs out through the event horizon.
+			function updateHorizons( range ) {
+
+				const scale = Math.max( epochScale, 0.001 ) * universeRadius;
+				const shown = showHorizons && ! intro && ! comparing ? THREE.MathUtils.smoothstep( range / ( reach * scale ), 0.35, 1.25 ) : 0;
+				reachLimit.value = reach * universeRadius;
+				reachShade.value = 0.62 * shown;
+				if ( shown > 0 ) horizons ??= createHorizons( scene, el( 'horizon-labels' ) );
+				horizons?.update( camera, renderer.domElement, shown, reach * scale * scaleFactor.value, hubbleRadiusAt( epoch ) * scale * scaleFactor.value, horizonTexts );
 
 			}
 
@@ -4653,6 +4734,11 @@
 				skyFade.value *= 1 - atlasFade;
 				if ( atlasFade === 1 ) surveyMesh.visible = false;
 				homeFade.value = 1 - galaxyBlend.value;
+				// The web takes over its own exposure as the camera pulls away.
+				lightLoss.value = galaxyLights[ galaxyLight ].loss * homeFade.value;
+				discLight.value = THREE.MathUtils.lerp( 1, galaxyLights[ galaxyLight ].disc, homeFade.value );
+				discBlur.value = THREE.MathUtils.lerp( 1, galaxyLights[ galaxyLight ].soft, homeFade.value );
+				updateHorizons( range );
 				if ( wide ) {
 
 					cage.visible = false;
@@ -4936,7 +5022,12 @@
 			// Subtract AU-scale translations on the CPU before converting to GPU floats.
 			// At low altitude even a single precision rounding step moves the horizon.
 			orbitalPass.contextNode = context( { modelViewMatrix: highpModelViewMatrix, modelNormalViewMatrix: highpModelNormalViewMatrix } );
-			const foreground = orbitalPass.getTextureNode();
+			// Ice and rock right beside the camera, in metres, in a pass of their own.
+			const debris = createDebris( { quality: matchMedia( '(pointer: coarse)' ).matches || innerWidth < 800 ? 0.5 : 1 } );
+			const nearPass = pass( debris.scene, debris.camera, { samples: 4 } );
+			nearPass.setResolutionScale( 0.01 );
+			const orbital = orbitalPass.getTextureNode(), close = nearPass.getTextureNode();
+			const foreground = vec4( close.rgb.add( orbital.rgb.mul( close.a.oneMinus() ) ), close.a.add( orbital.a.mul( close.a.oneMinus() ) ) );
 			const beauty = vec4( foreground.rgb.add( sky.rgb.mul( foreground.a.oneMinus() ) ), 1 );
 			const litScene = beauty.add( bloom( beauty, 0.52, 0.52, 0.28 ) );
 			pipeline.outputNode = Fn( () => {
@@ -5380,9 +5471,16 @@
 			function formatDistance( value ) {
 
 				if ( value > 0 && value < 1 ) return precision.format( value * kmPerLightYear / AU_KM ) + ' AU';
+				if ( value >= 1000000000 ) return ( value / 1000000000 ).toFixed( 2 ) + 'B ly';
 				if ( value >= 1000000 ) return ( value / 1000000 ).toFixed( 2 ) + ' Mly';
 				if ( value >= 10000 ) return ( value / 1000 ).toFixed( 1 ) + 'k ly';
 				return Math.round( value ).toLocaleString( 'en-US' ) + ' ly';
+
+			}
+
+			function beyondReach( index ) {
+
+				return galaxyLocation( index ).distanceTo( webOrigin.value ) * surveyRadius > reach * universeRadius;
 
 			}
 
@@ -5391,7 +5489,7 @@
 				if ( ! pick || ! systemPanel.hidden ) return;
 				const world = planetary?.anchored ? planetary.center.value.clone() : targetPoint();
 				const range = pick.galaxy !== undefined && pick.galaxy !== currentGalaxy ?
-					formatDistance( world.length() * 1000 / scaleFactor.value ) + ' from ' + el( 'location' ).textContent :
+					formatDistance( world.length() * 1000 / scaleFactor.value ) + ' from ' + el( 'location' ).textContent + ( beyondReach( pick.galaxy ) ? ' · Beyond reach' : '' ) :
 					formatDistance( world.distanceTo( camera.position ) * 1000 / scaleFactor.value ) + ' from camera';
 				if ( el( 'survey-distance' ).textContent !== range ) el( 'survey-distance' ).textContent = range;
 				const pos = world.project( camera );
@@ -5818,6 +5916,7 @@
 				const key = String( star.key ?? star.name );
 				let state = 2166136261;
 				for ( let i = 0; i < key.length; i ++ ) state = Math.imul( state ^ key.charCodeAt( i ), 16777619 );
+				const chemistry = stellarChemistry( state );
 				function next() {
 
 					state = ( state + 0x9e3779b9 ) >>> 0;
@@ -5845,11 +5944,29 @@
 						[ 'Saturn', 'Gas giant', 9.140, 9.53668, 10755.7, '#ebd29c', 'gas', 95.2, 0.34, 26.73, 0.48, 0.94 ],
 						[ 'Uranus', 'Ice giant', 3.981, 19.18916, 30687.2, '#8bdbe1', 'neptune', 14.5, 0.30, 97.77, 0.54, 0.19 ],
 						[ 'Neptune', 'Ice giant', 3.865, 30.06992, 60190, '#507ccc', 'neptune', 17.1, 0.29, 28.32, 0.62, 0.11 ]
-					].map( ( [ name, kind, radius, orbit, period, color, surface, mass, albedo, degrees, atmosphere, ringOpacity ] ) => ( {
-						name, kind, radius, orbit, period, color, seed: next(), rings: ringOpacity > 0,
-						surface, mass, gravity: mass / radius ** 2, albedo, temperature: equilibrium( 278.3 / Math.sqrt( orbit ), albedo ),
-						tilt: degrees * Math.PI / 180, atmosphere, ringOpacity
-					} ) );
+					].map( ( [ name, kind, radius, orbit, period, color, surface, mass, albedo, degrees, atmosphere, ringOpacity ] ) => {
+
+						const planet = {
+							name, kind, radius, orbit, period, color, seed: next(), rings: ringOpacity > 0,
+							surface, mass, gravity: mass / radius ** 2, albedo, temperature: equilibrium( 278.3 / Math.sqrt( orbit ), albedo ),
+							tilt: degrees * Math.PI / 180, atmosphere, ringOpacity
+						};
+						// Measured air by volume, with pressure in bar. NASA fact sheets, rounded.
+						const [ pressure, ...mix ] = {
+							Mercury: [ 1e-14, [ 'O₂', 0.42 ], [ 'Na', 0.29 ], [ 'H₂', 0.22 ], [ 'He', 0.06 ] ],
+							Venus: [ 92, [ 'CO₂', 0.965 ], [ 'N₂', 0.035 ], [ 'SO₂', 0.00015 ] ],
+							Earth: [ 1.014, [ 'N₂', 0.7808 ], [ 'O₂', 0.2095 ], [ 'Ar', 0.0093 ], [ 'CO₂', 0.00043 ] ],
+							Mars: [ 0.0064, [ 'CO₂', 0.951 ], [ 'N₂', 0.0259 ], [ 'Ar', 0.0194 ], [ 'O₂', 0.0016 ] ],
+							Jupiter: [ null, [ 'H₂', 0.898 ], [ 'He', 0.102 ], [ 'CH₄', 0.003 ] ], Saturn: [ null, [ 'H₂', 0.963 ], [ 'He', 0.0325 ], [ 'CH₄', 0.0045 ] ],
+							Uranus: [ null, [ 'H₂', 0.825 ], [ 'He', 0.152 ], [ 'CH₄', 0.023 ] ], Neptune: [ null, [ 'H₂', 0.8 ], [ 'He', 0.19 ], [ 'CH₄', 0.015 ] ]
+						}[ name ];
+						const { makeup, layers, density, air } = inferPlanet( {
+							...planet, blackbody: 278.3 / Math.sqrt( orbit ), volatiles: name === 'Earth' ? 0.33 : name === 'Venus' ? 0.12 : 0.2, life: name === 'Earth',
+							air: { pressure, mix: mix.map( ( [ name, share ] ) => ( { name, share } ) ), breathable: name === 'Earth', trace: name === 'Mercury' }
+						} );
+						return { ...planet, makeup, layers, density, air };
+
+					} );
 
 				}
 
@@ -5897,20 +6014,22 @@
 					const radius = gas ? 7 + 7 * random() : large ? 3.4 + 2.7 * random() : mini ? 1.7 + 1.6 * random() : 0.35 + 1.23 * random();
 					const blackbody = star.temperature * Math.sqrt( size / ( 2 * orbit ) );
 					const wet = random();
+					// Ice scattered onto this orbit decides how much water arrives.
+					const water = waterShare( 1 - wet, blackbody );
 					let surface = 'rock';
 					if ( gas ) surface = 'gas';
 					else if ( large || mini ) surface = 'neptune';
 					else if ( blackbody > 1070 ) surface = 'lava';
 					else if ( blackbody < 240 && wet < 0.79 ) surface = 'ice';
-					else if ( radius > 0.66 && blackbody > 255 && blackbody < 337 && wet < 0.72 ) surface = wet < 0.29 ? 'ocean' : 'earth';
+					else if ( radius > 0.66 && blackbody > 255 && blackbody < 337 && water > 1.5e-4 ) surface = water > 0.012 ? 'ocean' : 'earth';
 					else if ( radius > 0.68 && blackbody > 335 && blackbody < 810 && wet < 0.48 ) surface = 'cloud';
 					else if ( radius > 0.45 && blackbody > 200 && blackbody < 700 && wet < 0.82 ) surface = 'desert';
 
 					const [ label, low, high, limb, ...palette ] = materials[ surface ];
 					const albedo = low + ( high - low ) * random();
 					const temperature = equilibrium( blackbody, albedo );
-					const atmosphere = limb * ( 0.72 + 0.28 * random() );
-					const color = palette[ Math.floor( random() * palette.length ) ];
+					let atmosphere = limb * ( 0.72 + 0.28 * random() );
+					let color = palette[ Math.floor( random() * palette.length ) ];
 					let kind = label;
 					if ( mini ) kind = 'Sub-Neptune';
 					else if ( large && temperature > 600 ) kind = gas ? 'Hot gas giant' : 'Hot Neptune';
@@ -5918,10 +6037,10 @@
 
 					// Sample bulk density relative to Earth, separating gas envelopes,
 					// water-rich interiors and compressed rock. Rings favour cold orbits.
-					const volatile = surface === 'ice' || surface === 'ocean';
-					const density = gas ? 0.09 + 0.27 * random() ** 2 : large ? 0.16 + 0.27 * random() :
-						mini ? 0.32 + 0.49 * random() : ( volatile ? 0.45 : 0.82 ) + 0.36 * random() + 0.2 * ( radius - 1 );
-					const planetMass = density * radius ** 3;
+					// One draw sets how much gas a giant kept, or how much of its rock
+					// a smaller planet lost in collisions, leaving more iron behind.
+					const bulk = random();
+					const density = gas ? 0.09 + 0.27 * bulk ** 2 : large ? 0.16 + 0.27 * bulk : mini ? 0.32 + 0.49 * bulk : null;
 					const period = 365.256 * Math.sqrt( orbit ** 3 / mass );
 					const tilt = period < 10 ? random() * 0.06 : random() ** 2 * ( random() < 0.15 ? Math.PI : 0.88 );
 					// Keep the original random stream for the rest of this system.
@@ -5936,10 +6055,18 @@
 
 					}
 
+					const life = surface === 'earth' || surface === 'ocean';
+					const matter = composePlanet( { surface, radius, blackbody, temperature, volatiles: 1 - wet, bulk, density, chemistry, seed, starTemperature: star.temperature, life } );
+					const { mass: planetMass, gravity, makeup, layers, air, sky } = matter;
+					if ( matter.family ) kind = matter.family;
+					if ( surface === 'rock' || surface === 'desert' ) color = groundOf( color, { mass: makeup, layers, carbide: matter.carbide } );
+					// Small or cold worlds keep little air, so their skies stay dark.
+					if ( surface === 'ice' || surface === 'desert' ) atmosphere *= THREE.MathUtils.smoothstep( Math.log10( air.pressure ), - 4.4, - 2 );
 					const name = star.name + ' ' + String.fromCharCode( 98 + i );
 					planets.push( {
 						name, kind, radius, orbit, period, color, seed, rings,
-						surface, mass: planetMass, gravity: planetMass / radius ** 2, albedo, temperature, tilt, atmosphere, ringOpacity
+						surface, mass: planetMass, gravity, albedo, temperature, tilt, atmosphere, ringOpacity,
+						makeup, layers, density: matter.density, air, sky, foliage: life ? foliageOf( seed, star.temperature ) : null
 					} );
 					lastLarge = large;
 
@@ -6001,7 +6128,9 @@
 				const cap = clamp01( 0.89 + ( ( planet.temperature || 255 ) - 255 ) * 0.0013 );
 				const deepSea = rng() > 0.5 ? 0x062952 : 0x082543;
 				const shelf = rng() > 0.5 ? 0x22998c : 0x2d839e;
-				const plants = rng() > 0.5 ? 0x416b42 : 0x4c7453;
+				const grove = rng() > 0.5 ? 0x416b42 : 0x4c7453;
+				// The same leaf colour covers the continents and the trees.
+				const plants = planet.foliage?.orbit ?? grove;
 
 				function blend( a, b, amount ) {
 
@@ -6541,6 +6670,7 @@
 			el( 'pilot-planet' ).onclick = () => launchShip( false, true );
 			const systemPanel = el( 'system-panel' );
 			const orbitMap = createOrbitMap( el( 'orbit-map' ), moveToPlanet );
+			createAssay( [ el( 'planet-elements' ), el( 'flight-elements' ) ], () => smallTarget()?.body ?? planetary?.bodies[ planetary.selected ]?.planet );
 			const systemDistance = () => ( planetary?.outerRadius ?? intro?.outerRadius ?? 30.08 ) * unitsPerAU() * 3.25 / Math.min( 1, camera.aspect );
 
 			const chartButton = el( 'flight-chart' );
@@ -7202,6 +7332,8 @@
 			}
 
 			const planetInverse = new THREE.Quaternion();
+			const spinAngles = new THREE.Euler();
+			const planeLight = new THREE.Vector3();
 
 			function orbitalFamily( star, planets ) {
 
@@ -7369,6 +7501,10 @@
 
 				}
 
+				// The system's plane faces its own way in the galaxy. Sol's is the
+				// real ecliptic, tilted 60° to the disc.
+				const motion = systemMotion( star );
+				const flat = new THREE.Quaternion().setFromAxisAngle( new THREE.Vector3( 1, 0, 0 ), half * 0.5 );
 				const orbitLine = new THREE.LineBasicMaterial( { color: 0x88accb, transparent: true, depthWrite: false } );
 
 				const strip = el( 'system-strip' );
@@ -7393,7 +7529,8 @@
 					const localEye = uniform( new THREE.Vector3() );
 					const atmosphere = planet.atmosphere ?? 0;
 					const tint = new THREE.Color( planet.color );
-					const haze = new THREE.Color( planet.surface === 'desert' ? 0xffa776 :
+					// The rim seen from space has the colour of the sky below it.
+					const haze = new THREE.Color( planet.sky ? planet.sky.rim : planet.surface === 'desert' ? 0xffa776 :
 						planet.surface === 'cloud' ? 0xffdfad : planet.surface === 'gas' ? 0xffe5bf : 0x66b8ff );
 					const air = uniform( new THREE.Vector4( haze.r, haze.g, haze.b, atmosphere ) );
 					const opacity = float( planet.rings ? planet.ringOpacity ?? 0.85 : 0 );
@@ -7444,7 +7581,9 @@
 						const band = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, side: THREE.DoubleSide } );
 						const color = planetRing( positionGeometry, localLight, starlight, uniform( tint ), opacity );
 						band.colorNode = color.rgb;
-						band.opacityNode = color.a;
+						// Up close the painted sheet gives way to the ice it is made of.
+						const fromEye = positionGeometry.sub( vec3( localEye.x, localEye.z, localEye.y.negate() ) ).length().mul( planet.radius * 6371000 );
+						band.opacityNode = color.a.mul( smoothstep( 500, 1900, fromEye ) );
 						const ring = new THREE.Mesh( rings, band );
 						ring.rotation.x = half * 0.5;
 						mesh.add( ring );
@@ -7453,7 +7592,7 @@
 
 					const samples = new THREE.EllipseCurve( 0, 0, d, d ).getPoints( 192 );
 					const path = new THREE.Line( new THREE.BufferGeometry().setFromPoints( samples ), orbitLine );
-					path.rotation.x = half * 0.5;
+					path.quaternion.copy( motion.quaternion ).multiply( flat );
 
 					group.add( mesh, path );
 					const button = document.createElement( 'button' );
@@ -7464,23 +7603,139 @@
 					strip.append( button );
 					const body = {
 						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
-						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296,
-						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns
+						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296, axial: mesh.rotation.z, plane: new THREE.Vector3(),
+						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), suns, irradiance
 					};
 					addMoons( group, body, starlight );
 					return body;
 
 				} );
+				// Asteroid belts and comets, from the same elements as the planets.
+				const small = createSmallBodies( smallBodiesFor( star, planets, { mass: Math.max( 0.01, star.mass ) + ( binary?.secondary ?? 0 ), separation: binary?.separation ?? 0 } ), {
+					focal, luminosity, sunColour: irradiance, quality: matchMedia( '(pointer: coarse)' ).matches || innerWidth < 800 ? 0.5 : 1
+				} );
+				small.group.quaternion.copy( motion.quaternion );
+				group.add( small.group );
+				// The paths the stars and planets trace as the system moves.
+				const trails = createTrails( [
+					...( binary ? [
+						{ name: star.name + ' A', d: - binary.primaryD, rate: binary.rate, phase: 0.7, colour: sun, star: true },
+						{ name: star.name + ' B', d: binary.secondaryD, rate: binary.rate, phase: 0.7, colour: suns[ 1 ].tint, star: true }
+					] : [ { name: star.name, d: 0, rate: 0, phase: 0, colour: sun, star: true } ] ),
+					...planets.map( ( planet, i ) => ( {
+						name: planet.name, d: model.bodies[ i ].d, rate: model.bodies[ i ].rate, phase: planet.seed * turn / 4294967296, colour: planet.color
+					} ) )
+				] );
+				group.add( trails.group );
+				small.buttons = [];
+				small.belts.forEach( ( belt, i ) => {
+
+					const button = document.createElement( 'button' );
+					small.buttons.push( { button, kind: 'belt', index: i } );
+					button.className = 'belt';
+					button.textContent = belt.name;
+					button.style.setProperty( '--planet', belt.families[ 0 ].surface.swatch );
+					button.style.setProperty( '--edge', belt.families[ 1 ]?.surface.swatch ?? belt.families[ 0 ].surface.swatch );
+					button.title = belt.families.slice( 0, 3 ).map( family => family.name ).join( ', ' ) + ' · ' + precision.format( belt.inner ) + '–' + precision.format( belt.outer ) + ' AU';
+					button.onclick = () => moveToSmallBody( 'belt', i );
+					strip.append( button );
+
+				} );
+				small.comets.forEach( ( comet, i ) => {
+
+					const button = document.createElement( 'button' );
+					small.buttons.push( { button, kind: 'comet', index: i } );
+					button.className = 'comet';
+					button.textContent = comet.name;
+					const [ r, g, b ] = comet.glow.coma.map( c => Math.round( 255 * Math.min( 1, c ) ** ( 1 / 2.2 ) ) );
+					button.style.setProperty( '--planet', `rgb(${ r },${ g },${ b })` );
+					button.title = comet.kind + ' comet · ' + emittersHue( comet );
+					button.onclick = () => moveToSmallBody( 'comet', i );
+					strip.append( button );
+
+				} );
 				overview.dataset.stars = binary ? 2 : 1;
 				orbitalScene.add( group );
 				const system = {
-					group, star, center, sunMesh, corona, binary, suns, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback,
-					au, radius, outerRadius, selected: - 1, moon: - 1, focus: new THREE.Vector3(), origin: new THREE.Vector3(), anchored: false, weight: 0
+					group, star, center, sunMesh, corona, binary, suns, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback, small, irradiance, luminosity,
+					au, radius, outerRadius, selected: - 1, moon: - 1, focus: new THREE.Vector3(), origin: new THREE.Vector3(), anchored: false, weight: 0,
+					motion, trails, drift: null, driftVelocity: new THREE.Vector3()
 				};
 				system.photometry = createPhotometry( system );
+				configureTrails( system );
 				return system;
 
 			}
+
+			// Galactic axes at a point in the disc: U toward the centre, V along the
+			// rotation and W = U × V, galactic north.
+			const discNormal = new THREE.Vector3( 0, 1, 0 );
+			function galacticAxes( point ) {
+
+				const u = new THREE.Vector3( - point.x, 0, - point.z );
+				if ( u.lengthSq() < 1e-12 ) u.set( 1, 0, 0 );
+				u.normalize();
+				const v = new THREE.Vector3( - u.z, 0, u.x ).multiplyScalar( handedness.value );
+				return [ u, v, new THREE.Vector3().crossVectors( u, v ) ];
+
+			}
+
+			const galactic = ( axes, [ a, b, c ] ) => axes[ 0 ].clone().multiplyScalar( a ).addScaledVector( axes[ 1 ], b ).addScaledVector( axes[ 2 ], c );
+
+			// A system's plane stays fixed in space while its star goes round the
+			// galaxy, so it is laid out once, from where the star was when the clock
+			// started. The star's velocity turns with it.
+			function systemMotion( star ) {
+
+				const random = driftRandom( star.key );
+				const sol = star.name === 'Sol';
+				const r = orbitRadius( pick.id );
+				const start = pick.position.clone().applyAxisAngle( discNormal, orbitAngle( 0, r ) - orbitAngle( pick.time, r ) );
+				const plane = systemPlane( sol, random );
+				const axes = galacticAxes( start );
+				const x = galactic( axes, plane.x ), y = galactic( axes, plane.y ), z = galactic( axes, plane.z );
+				const orientation = new THREE.Matrix3().set( x.x, y.x, z.x, x.y, y.y, z.y, x.z, y.z, z.z );
+				const quaternion = new THREE.Quaternion().setFromRotationMatrix( new THREE.Matrix4().makeBasis( x, y, z ) );
+				const sector = colours[ pick.id * 4 + 2 ];
+				const part = shapeType.value === 1 ? 'elliptical' : shapeType.value === 2 ? 'irregular' : sector === - 2 ? 'bulge' : sector === - 1 ? 'halo' : 'disc';
+				const velocity = galacticVelocity( { sol, radius: r, edge: 108, part, speed: flatSpeed( physical( currentGalaxy ).population, 400e9 ), random } );
+				return { orientation, quaternion, inverse: quaternion.clone().invert(), velocity, speed: Math.hypot( ...velocity ) };
+
+			}
+
+			// Lay out the paths for the chosen motion. The galaxy clock stands
+			// still while a system is in view, so the direction of travel is set here.
+			function configureTrails( system ) {
+
+				const orbits = system.bodies.map( body => ( { d: body.d, period: turn / body.rate } ) ).sort( ( a, b ) => a.d - b.d );
+				const drift = system.drift = driftScale( galacticMotion, system.motion.speed, orbits, system.outerRadius );
+				const heading = galactic( galacticAxes( targetPoint() ), system.motion.velocity );
+				system.driftVelocity.copy( heading ).setLength( drift.speed );
+				if ( drift.span > 0 ) system.trails.configure( drift.span );
+				else system.trails.view( 0 );
+
+			}
+
+			// How fast a system seems to move through its galaxy when its paths
+			// are drawn. Realistic stretches them out at the true speed.
+			const motionChoice = preference( 'asteria.motion.v1', 'styled' );
+			let galacticMotion = '';
+
+			function setGalacticMotion( value, save = true ) {
+
+				galacticMotion = MOTION_MODES.includes( value ) ? value : 'styled';
+				el( 'gs-motion' ).value = galacticMotion;
+				if ( galacticMotion === 'styled' ) query.delete( 'motion' );
+				else query.set( 'motion', galacticMotion );
+				el( 'gs-link' ).hidden = true;
+				if ( save ) motionChoice.save( galacticMotion );
+				if ( planetary ) configureTrails( planetary );
+
+			}
+
+			setGalacticMotion( query.get( 'motion' ) ?? motionChoice.value, false );
+			el( 'gs-motion' ).onchange = event => setGalacticMotion( event.target.value );
+			el( 'gs-reset' ).addEventListener( 'click', () => setGalacticMotion( 'styled' ) );
 
 			// Keep the piloted destination when its meshes are unloaded en route
 			// to the web. Only the same picked star can resume this flight.
@@ -7492,6 +7747,8 @@
 				const { group, bodies, sunMesh, orbitLine } = planetary;
 				if ( planetary.anchored ) rebaseSystem( false );
 				orbitMap.close();
+				planetary.small.dispose();
+				planetary.trails.dispose();
 				orbitalScene.remove( group );
 				sunMesh.geometry.dispose();
 				orbitLine.dispose();
@@ -7525,6 +7782,14 @@
 
 			}
 
+			function smallBodyCount() {
+
+				const { belts, comets } = planetary.small;
+				const count = ( n, one, many ) => n ? ' · ' + n + ' ' + ( n === 1 ? one : many ) : '';
+				return count( belts.length, 'belt', 'belts' ) + count( comets.length, 'comet', 'comets' );
+
+			}
+
 			function describePlanet() {
 
 				const { selected, bodies, star } = planetary;
@@ -7534,7 +7799,8 @@
 				el( 'system-name' ).textContent = planet ? planet.name : star.name;
 				el( 'system-stats' ).textContent = planet ?
 					planet.kind + ' · ' + precision.format( planet.radius ) + ' R⊕ · ' + precision.format( planet.orbit ) + ' AU · ' + precision.format( planet.period ) + ' days · ' + precision.format( planet.gravity ) + ' g · ≈' + Math.round( planet.temperature ) + ' K equilibrium' + ( planet.name === 'Earth' ? ' · NASA Earth Observatory' : '' ) :
-					star.type + ' · ' + bodies.length + ( bodies.length === 1 ? ' planet' : ' planets' ) + ' · Physical scale';
+					star.type + ' · ' + bodies.length + ( bodies.length === 1 ? ' planet' : ' planets' ) + smallBodyCount() + ' · Physical scale · ' +
+					integer.format( Math.round( planetary.motion.speed ) ) + ' km/s through the galaxy';
 				const { binary } = planetary;
 				const total = bodies.reduce( ( count, body ) => count + body.moons.length, 0 );
 				const stats = el( 'system-stats' );
@@ -7586,6 +7852,7 @@
 
 				const destination = destinationBody();
 				el( 'low-orbit' ).hidden = ! planet || !! moon;
+				el( 'planet-elements' ).hidden = ! planet || !! moon;
 				el( 'pilot-planet' ).hidden = !! moon;
 				el( 'boarding' ).hidden = ! destination;
 				if ( destination ) {
@@ -7596,6 +7863,65 @@
 					if ( planet && ! moon ) el( 'system-stats' ).textContent += ' · ' + Math.round( planet.radius * 12742 ).toLocaleString( 'en' ) + ' km across';
 
 				}
+
+				const target = smallTarget();
+				for ( const { button, kind, index } of planetary.small.buttons ) button.setAttribute( 'aria-pressed', target?.kind === kind && target.index === index );
+				if ( target ) {
+
+					el( 'system-overview' ).setAttribute( 'aria-pressed', false );
+					el( 'system-name' ).textContent = target.name;
+					el( 'system-stats' ).textContent = describeSmallBody( target );
+					el( 'planet-elements' ).hidden = false;
+					el( 'land-planet' ).hidden = el( 'pilot-planet' ).hidden = el( 'low-orbit' ).hidden = true;
+
+				}
+
+			}
+
+			// A belt or comet the camera is following, if any.
+			function smallTarget() {
+
+				return planetary?.component?.track ? planetary.component : null;
+
+			}
+
+			function emittersHue( comet ) {
+
+				const glow = { C2: 'green head', CN: 'violet head', NH2: 'amber head', O: 'red head', dust: 'dusty white head' }[ comet.glow.comaLight ];
+				const tail = { COp: 'blue ion tail', N2p: 'deep blue ion tail', H2Op: 'orange ion tail' }[ comet.glow.ionLight ];
+				return glow + ', ' + tail;
+
+			}
+
+			function describeSmallBody( target ) {
+
+				const AU = n => precision.format( n ) + ' AU';
+				if ( target.kind === 'comet' ) {
+
+					const comet = target.body, now = comet.now;
+					const years = comet.period / 365.256;
+					const activity = now.glow < 0.015 ? 'Dormant' : now.glow < 0.6 ? 'Stirring' : now.glow < 2.5 ? 'Active' : 'Blazing';
+					return comet.kind + ' comet · ' + AU( comet.q ) + ' to ' + AU( comet.Q ) + ' · every ' + ( years >= 2 ? integer.format( years ) + ' years' : integer.format( comet.period ) + ' days' ) +
+						' · ' + AU( now.r ) + ' from ' + planetary.star.name + ' · ' + activity + ( activity === 'Dormant' ? '' : ' · ' + emittersHue( comet ) ) +
+						' · Nucleus ' + precision.format( comet.radius * 2 ) + ' km across';
+
+				}
+
+				const belt = target.body, kind = { rock: 'Asteroid belt', trojan: 'Trojan asteroids', ice: 'Ice belt' }[ belt.kind ];
+				return kind + ' · ' + precision.format( belt.inner ) + '–' + AU( belt.outer ) + ' · Mostly ' + belt.families.slice( 0, 2 ).map( f => f.name.toLowerCase() ).join( ' and ' ) +
+					' · Nearest large body ' + integer.format( Math.round( target.hero.radius * 2 ) ) + ' km across, ' + target.hero.family.name.toLowerCase();
+
+			}
+
+			function moveToSmallBody( kind, index ) {
+
+				launchRequest = null;
+				if ( ! planetary ) return;
+				orbitMap.close();
+				planetary.component = planetary.small.target( kind, index, orbitalCamera.position );
+				planetary.selected = planetary.moon = - 1;
+				describePlanet();
+				beginDolly( planetary.component.view * planetary.au, false );
 
 			}
 
@@ -7655,7 +7981,8 @@
 
 			function updateBodies() {
 
-				const { bodies, center, radius, sunMesh, corona, binary, lightOrigin } = planetary;
+				const { bodies, center, radius, sunMesh, corona, binary, lightOrigin, motion } = planetary;
+				const tilt = motion.quaternion;
 				if ( ! planetary.anchored ) center.value.copy( targetPoint() );
 				const au = planetary.au = unitsPerAU();
 				// During exploration a minute advances one orbital day. During
@@ -7665,8 +7992,8 @@
 				corona.scale.setScalar( radius * 19 );
 				if ( binary ) {
 
-					positionAt( sunMesh.position, binary, days, 0.7, 0, - binary.primaryD );
-					positionAt( binary.mesh.position, binary, days, 0.7, 0, binary.secondaryD );
+					positionAt( sunMesh.position, binary, days, 0.7, 0, - binary.primaryD ).applyQuaternion( tilt );
+					positionAt( binary.mesh.position, binary, days, 0.7, 0, binary.secondaryD ).applyQuaternion( tilt );
 					binary.corona.position.copy( binary.mesh.position );
 					corona.position.copy( sunMesh.position );
 					binary.mesh.scale.setScalar( binary.size );
@@ -7679,8 +8006,12 @@
 				for ( const body of bodies ) {
 
 					const { planet, mesh, size, moons, localLight } = body;
-					positionAt( mesh.position, body, days, planet.seed * turn / 4294967296 );
-					mesh.rotation.y = days * turn / body.spin - ( planet.name === 'Earth' ? Math.PI / 2 : 0 );
+					// Orbits and spin axes are laid out in the system's own plane,
+					// then turned to face the way it does in the galaxy.
+					positionAt( body.plane, body, days, planet.seed * turn / 4294967296 );
+					mesh.position.copy( body.plane ).applyQuaternion( tilt );
+					spinAngles.set( 0, days * turn / body.spin - ( planet.name === 'Earth' ? Math.PI / 2 : 0 ), body.axial, 'ZYX' );
+					mesh.quaternion.setFromEuler( spinAngles ).premultiply( tilt );
 					mesh.scale.setScalar( size );
 					body.worldSize = size * au;
 					body.worldCenter.copy( center.value ).addScaledVector( mesh.position, au );
@@ -7688,17 +8019,67 @@
 					localLight.value.copy( lightOrigin ).sub( mesh.position ).normalize().applyQuaternion( planetInverse );
 					for ( const moon of moons ) {
 
-						positionAt( moon.mesh.position, moon, days, moon.phase, moon.tilt, moon.d * size ).add( mesh.position );
+						positionAt( moon.mesh.position, moon, days, moon.phase, moon.tilt, moon.d * size ).applyQuaternion( tilt ).add( mesh.position );
 						moon.worldSize = moon.size * body.worldSize;
 						moon.mesh.scale.setScalar( moon.size * size );
 						// Orient the same hemisphere toward the parent throughout the orbit.
-						moon.mesh.rotation.set( 0, half - moon.phase + days * moon.rate, moon.tilt, 'ZYX' );
+						spinAngles.set( 0, half - moon.phase + days * moon.rate, moon.tilt, 'ZYX' );
+						moon.mesh.quaternion.setFromEuler( spinAngles ).premultiply( tilt );
 						planetInverse.copy( moon.mesh.quaternion ).invert();
 						moon.light.value.copy( lightOrigin ).sub( moon.mesh.position ).normalize().applyQuaternion( planetInverse );
 
 					}
 
 				}
+
+				// The belts are drawn in the system's own plane.
+				planetary.small.update( days, planeLight.copy( lightOrigin ).applyQuaternion( motion.inverse ) );
+				planetary.trails.update( days, motion.orientation, planetary.driftVelocity );
+
+			}
+
+			// Ice and rock beside the camera, inside a ring or a belt. In flight they
+			// join the flight's own scene, among the ship and the planet.
+			const ringPoint = new THREE.Vector3(), flightTurn = new THREE.Quaternion(), noOrigin = new THREE.Vector3();
+			function nearDebris( eye, hiddenBody ) {
+
+				let source = null, shade = 1;
+				for ( const body of planetary.bodies ) {
+
+					if ( ! body.planet.rings ) continue;
+					const e = body.localEye.value, r = Math.hypot( e.x, e.z );
+					if ( r < 1.18 || r > 2.3 || Math.abs( e.y ) * body.size * AU_KM > 2 ) continue;
+					const { planet } = body;
+					body.debris ??= ringSource( {
+						key: 'ring:' + planet.name, seed: planet.seed ^ 0x5157, radius: planet.radius * 6371000,
+						tint: new THREE.Color( planet.color ).toArray(), opacity: planet.ringOpacity ?? 0.8, temperature: planet.temperature
+					} );
+					source = Object.assign( body.debris, { origin: body.mesh.position, quaternion: body.mesh.quaternion } );
+					// The planet's shadow falls across its rings.
+					const l = body.localLight.value;
+					shade = THREE.MathUtils.smoothstep( ringPoint.copy( e ).addScaledVector( l, Math.max( 0, - e.dot( l ) ) ).length(), 0.94, 1.055 );
+					break;
+
+				}
+
+				if ( ! source ) {
+
+					const found = planetary.small.beltAt( eye );
+					if ( found ) {
+
+						const { belt } = found;
+						belt.debris ??= beltSource( { key: 'belt:' + belt.name, seed: belt.seed ^ 0x77, inner: belt.inner, outer: belt.outer, thickness: 0.2, kinds: found.kinds } );
+						source = Object.assign( belt.debris, { origin: noOrigin, quaternion: found.plane } );
+
+					}
+
+				}
+
+				const shown = debris.update( eye, source, { star: planetary.lightOrigin, irradiance: planetary.irradiance, luminosity: planetary.luminosity, shade } );
+				const flight = shown && hiddenBody ? expedition.frame : null;
+				if ( flight ) debris.flight( flight.scene, flight.camera.position, flightTurn.copy( flight.inverseNorth ).invert() );
+				else if ( shown ) debris.nearPass( orbitalCamera );
+				nearPass.setResolutionScale( shown && ! flight ? 1 : 0.01 );
 
 			}
 
@@ -7709,6 +8090,8 @@
 
 				backgroundLight.value = 1;
 				orbitalPass.setResolutionScale( 0.01 );
+				nearPass.setResolutionScale( 0.01 );
+				debris.root.visible = false;
 				if ( ! planetary ) return;
 				const { au, group, center, bodies, outerRadius, orbitLine } = planetary;
 				const offset = viewOffset.subVectors( camera.position, center.value ).length();
@@ -7733,12 +8116,30 @@
 
 				}
 
+				const ratio = camera.position.distanceTo( controls.target ) / ( au * outerRadius );
+				// Zoomed out, the closed orbits give way to the paths the system
+				// leaves behind it as it moves through the galaxy.
+				const moving = planetary.drift.span > 0 && ! expedition.cruising && ! hiddenBody;
+				const paths = moving ? THREE.MathUtils.smoothstep( ratio, 0.8, 2.5 ) * weight : 0;
+				planetary.trails.view( paths );
+				// Belts fade near a planet and vanish from its sky. Comets stay.
+				planetary.small.view( hiddenBody ? 0 : 0.3 + 0.7 * THREE.MathUtils.smoothstep( ratio, 0.004, 0.08 ), orbitalCamera );
+				clearance = Math.min( clearance, planetary.small.clearance( eye ) );
+				nearDebris( eye, hiddenBody );
+				for ( const { planet, localEye, size } of bodies ) {
+
+					// Keep the near plane short of a ring, but not so short that distant
+					// depths run together. The sheet fades out before that distance.
+					if ( ! planet.rings ) continue;
+					const e = localEye.value, r = Math.hypot( e.x, e.z );
+					clearance = Math.min( clearance, Math.max( Math.hypot( e.y, r - THREE.MathUtils.clamp( r, 1.22, 2.25 ) ) * size, 5 / AU_KM ) );
+
+				}
 				orbitalCamera.near = Math.max( 1e-12, clearance * 0.08 );
-				orbitalCamera.far = eye.length() + outerRadius * 3;
+				orbitalCamera.far = eye.length() + outerRadius * 3 + ( paths > 0 ? planetary.drift.wake : 0 );
 				orbitalCamera.updateProjectionMatrix();
 				orbitalPass.setResolutionScale( 1 );
-				const ratio = camera.position.distanceTo( controls.target ) / ( au * outerRadius );
-				orbitLine.opacity = 0.22 * THREE.MathUtils.smoothstep( ratio, 0.012, 0.32 ) * ( 1 - THREE.MathUtils.smoothstep( ratio, 6, 50 ) );
+				orbitLine.opacity = 0.22 * THREE.MathUtils.smoothstep( ratio, 0.012, 0.32 ) * ( 1 - THREE.MathUtils.smoothstep( ratio, 6, 50 ) ) * ( 1 - paths );
 				if ( expedition.cruising || hiddenBody ) orbitLine.opacity = 0;
 				backgroundLight.value = planetary.photometry.update( orbitalCamera, renderer, weight, dt );
 				if ( hiddenBody ) hiddenBody.mesh.visible = false;
@@ -7829,7 +8230,23 @@
 				const body = selectedBody();
 				if ( ! body ) {
 
-					if ( cruise && planetary.component ) planetary.focus.copy( planetary.component.position ).multiplyScalar( planetary.au );
+					const small = smallTarget();
+					if ( small && ! cruise ) {
+
+						// Follow a belt or comet like a planet, and let it go once the
+						// view has pulled far enough back.
+						const span = small.position.length() * planetary.au;
+						const full = Math.max( small.view * planetary.au * 4, span * 0.4 );
+						const weight = 1 - THREE.MathUtils.smoothstep( distance, full, Math.max( span * 3, full * 2 ) );
+						planetary.focus.copy( small.position ).multiplyScalar( weight * planetary.au );
+						if ( weight === 0 ) {
+
+							planetary.component = null;
+							describePlanet();
+
+						}
+
+					} else if ( cruise && planetary.component ) planetary.focus.copy( planetary.component.position ).multiplyScalar( planetary.au );
 					else planetary.focus.multiplyScalar( Math.exp( - 12 * dt ) );
 					return;
 
@@ -7845,6 +8262,27 @@
 					describePlanet();
 
 				}
+
+			}
+
+			// Keep the orbital clock running while the ship is on a planet. The
+			// host camera follows the planet, ready for the flight back out.
+			// A shared link stops the galaxy for its picture, but not the day on
+			// the ground. Only a fixed time or a reduced motion setting does.
+			const holdDay = query.has( 'time' ) || matchMedia( '(prefers-reduced-motion: reduce)' ).matches;
+			const planetShift = new THREE.Vector3();
+			function turnPlanet( dt ) {
+
+				const days = dt * expedition.dayRate( holdDay );
+				const body = planetary?.bodies[ planetary.selected ];
+				if ( days === 0 || ! body ) return;
+				planetShift.copy( body.worldCenter );
+				planetary.days = orbitalDays += days;
+				updateBodies();
+				planetShift.subVectors( body.worldCenter, planetShift );
+				camera.position.add( planetShift );
+				controls.target.add( planetShift );
+				planetary.focus.copy( body.mesh.position ).multiplyScalar( planetary.au );
 
 			}
 
@@ -8096,6 +8534,14 @@
 					const axis = new THREE.Vector3().crossVectors( view, sunward );
 					if ( axis.lengthSq() < 1e-8 ) axis.crossVectors( view, north );
 					view.applyAxisAngle( axis.normalize(), angle * u );
+
+				} else if ( smallTarget() ) {
+
+					// Swing round to see a comet's tail side on, or a lit asteroid.
+					const side = smallTarget().side();
+					const axis = new THREE.Vector3().crossVectors( view, side );
+					if ( axis.lengthSq() < 1e-8 ) axis.crossVectors( view, north );
+					view.applyAxisAngle( axis.normalize(), view.angleTo( side ) * u );
 
 				}
 
@@ -8727,6 +9173,7 @@
 
 				}
 
+				turnPlanet( dt );
 				const piloting = expedition.active;
 				const inTransit = !! ( systemFlight || journey || approach || nucleusFlight );
 				const route = journey || ( systemFlight && ( systemFlight.distance > 1 || launchRequest ) ? systemFlight : null );
@@ -8973,7 +9420,7 @@
 
 					const body = selectedBody();
 					controls.minDistance = body ? body.worldSize * ( expedition.cruising || ! body.planet ? 1.0001 : 2.6 ) :
-						planetary.au * planetary.radius * 1.1;
+						smallTarget() ? smallTarget().near * planetary.au : planetary.au * planetary.radius * 1.1;
 
 				}
 
@@ -9894,7 +10341,12 @@
 							return planetary;
 
 						},
-						orbitalCamera,
+						orbitalCamera, scanWorlds, debris, expedition,
+						get site() {
+
+							return expedition.site;
+
+						},
 						get planets() {
 
 							return planetary?.bodies;

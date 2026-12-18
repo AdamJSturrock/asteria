@@ -321,6 +321,9 @@ try {
 
 		await step( 88, 0.25 );
 		const eye = g.orbitalCamera;
+		// Hold the planet still to compare the sky before and after the climb.
+		const day = document.getElementById( 'flight-day' );
+		while ( ! day.textContent.includes( 'Paused' ) ) day.click();
 		document.getElementById( 'flight-camera' ).click();
 		await step( 15, 0.1 );
 		const start = eye.quaternion.clone();
@@ -412,6 +415,20 @@ try {
 	assert.equal( arrival.mode, 'entry' );
 	assert( Number( arrival.altitude ) > 10000 );
 	assert.equal( ( await advance( 14 ) ).mode, 'landed' );
+	// The ground turns under the real sun. A minute on foot is an hour of the
+	// planet's day, and the light points at the star drawn in the sky.
+	const turning = await page.evaluate( () => {
+
+		const g = window.galaxy, { system } = g, body = system.bodies[ system.selected ];
+		const days = system.days, sun = g.site.sun.clone();
+		for ( let i = 0; i < 20; i ++ ) g.frame( 0.25 );
+		const star = system.lightOrigin.clone().sub( body.mesh.position ).normalize().applyQuaternion( body.mesh.quaternion.clone().invert() );
+		return { hours: ( system.days - days ) * 24, turned: sun.angleTo( g.site.sun ), error: star.angleTo( body.localLight.value ), rivers: g.site.terrain.rivers?.count };
+
+	} );
+	assert( Math.abs( turning.hours - 5 / 60 ) < 1e-6 && turning.turned > 0.01, 'The sun stood still on the ground' );
+	assert( turning.error < 1e-6, 'Sunlight does not come from the sun' );
+	assert( turning.rivers > 100, 'No rivers around the landing site' );
 	await page.click( '#disembark' );
 	const before = await advance( 1 );
 	assert.equal( before.mode, 'walk' );

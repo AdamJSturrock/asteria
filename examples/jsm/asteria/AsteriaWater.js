@@ -230,9 +230,9 @@ function spillingFoam( depth, clock, grain ) {
 
 }
 
-function oceanColour( shallows, normal, up, light, view, eye, storm, compression ) {
+export function oceanColour( shallows, normal, up, light, view, eye, storm, compression, tint = null ) {
 
-	const body = mix( vec3( 0.005, 0.047, 0.088 ), vec3( 0.044, 0.36, 0.31 ), shallows );
+	const body = tint ?? mix( vec3( 0.005, 0.047, 0.088 ), vec3( 0.044, 0.36, 0.31 ), shallows );
 	const diffuse = body.mul( normal.dot( light ).max( 0 ).mul( 0.61 ).add( 0.66 ) );
 
 	// The reflected sky is analytic, with a broad aureole and much narrower
@@ -316,7 +316,8 @@ export function createWater( { scene, radius, seed, sun, terrain } ) {
 
 	const clock = uniform( 0 );
 	const { storm, light, above: aerial, ripples } = terrain.water;
-	light.value.copy( sun );
+	// Share the vector. The sun keeps moving while the ship is down.
+	light.value = sun;
 	const centre = uniform( new THREE.Vector2() );
 	const impact = uniform( new THREE.Vector4( 0, 0, 12, 0 ) );
 	const seaLevel = ( x, z ) => - ( x * x + z * z ) / ( radius + Math.sqrt( Math.max( 0, radius * radius - x * x - z * z ) ) );
@@ -329,12 +330,14 @@ export function createWater( { scene, radius, seed, sun, terrain } ) {
 	const shore = new THREE.DataTexture( new Uint8Array( depths.buffer ), width, width, THREE.RedFormat );
 	shore.wrapS = shore.wrapT = THREE.RepeatWrapping;
 	shore.minFilter = shore.magFilter = THREE.LinearFilter;
-	let left = Infinity, top = Infinity;
+	let left = Infinity, top = Infinity, revision = terrain.revision;
 
 	function updateShore( x, z ) {
 
 		const u = Math.round( x / spacing ) - width / 2;
 		const v = Math.round( z / spacing ) - width / 2;
+		if ( revision !== terrain.revision ) left = top = Infinity;
+		revision = terrain.revision;
 		if ( u === left && v === top ) return;
 
 		for ( let j = v; j < v + width; j ++ ) {

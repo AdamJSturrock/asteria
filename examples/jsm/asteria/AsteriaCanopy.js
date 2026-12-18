@@ -188,11 +188,10 @@ export function crownProxy( parts ) {
 					const sample = 4 * ( texel( 0 ) + side * texel( 1 ) );
 					if ( data[ sample + 3 ] < material.alphaTest * 255 ) continue;
 					depth[ p ] = z;
-					const grey = toLinear( data[ sample ] / 255 );
 					for ( let k = 0; k < 3; k ++ ) {
 
 						const light = e * colors[ a * 3 + k ] + f * colors[ b * 3 + k ] + g * colors[ c * 3 + k ];
-						pixels[ p * 4 + k ] = Math.min( 255, Math.round( grey * light * 255 ) );
+						pixels[ p * 4 + k ] = Math.min( 255, Math.round( toLinear( data[ sample + k ] / 255 ) * light * 255 ) );
 
 					}
 

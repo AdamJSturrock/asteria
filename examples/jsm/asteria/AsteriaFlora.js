@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { attribute, positionGeometry, positionLocal, sin, smoothstep, uniform, vec3 } from 'three/tsl';
+import { loadPlant, plantsOf, unpackPlant } from './AsteriaPlants.js';
 import {
 	CANOPY_BUDGET, CANOPY_BURY, CANOPY_CAPACITY, CANOPY_FADE, CANOPY_MOVE, CANOPY_REACH, CANOPY_RISE,
 	NEAR_REACH, NEAR_SINK, TREE_STEP, cellKey, crownProxy, hash, prune, spiral
@@ -69,11 +70,12 @@ function readPart( index ) {
 
 }
 
-function meadow( flowers ) {
+function meadow( flowers, foliage ) {
 
 	const points = [], colors = [];
-	const base = new THREE.Color( 0x3f5720 ), tip = new THREE.Color( 0xb6bf52 );
-	const petal = new THREE.Color( 0xfff4dc );
+	const base = new THREE.Color( foliage?.blade ?? 0x3f5720 ), tip = new THREE.Color( foliage?.tip ?? 0xb6bf52 );
+	const middle = base.clone().lerp( tip, 0.42 );
+	const petal = new THREE.Color( foliage?.petal ?? 0xfff4dc );
 	const gold = new THREE.Color( 0xffac20 );
 	function triangle( a, b, c, u, v, w ) {
 
@@ -82,7 +84,7 @@ function meadow( flowers ) {
 
 	}
 
-	for ( let i = 1; i <= ( flowers ? 5 : 44 ); i ++ ) {
+	for ( let i = 1; i <= ( flowers ? 5 : 52 ); i ++ ) {
 
 		const a = i * 2.39996, r = Math.sqrt( i ) * 0.136;
 		const x = r * Math.sin( a ), z = r * Math.cos( a );
@@ -90,8 +92,22 @@ function meadow( flowers ) {
 		const dx = Math.sin( a * 7 ) * ( flowers ? 0.009 : 0.026 );
 		const dz = Math.cos( a * 7 ) * ( flowers ? 0.009 : 0.026 );
 		const end = [ x + dz * 4, h, z - dx * 4 ];
+		if ( ! flowers ) {
+
+			// Two segments, narrow at the tip and curving over with height.
+			const half = 0.62, lean = 1.6 + Math.sin( i * 5.3 );
+			const bend = t => [ x + dz * 4 * lean * t * t, - 0.085 + ( h + 0.085 ) * t * ( 1.12 - 0.12 * t * lean ), z - dx * 4 * lean * t * t ];
+			const knee = bend( 0.55 ), top = bend( 1 );
+			const a = [ x + dx * half, - 0.085, z + dz * half ], b = [ x - dx * half, - 0.085, z - dz * half ];
+			const c = [ knee[ 0 ] + dx * half * 0.7, knee[ 1 ], knee[ 2 ] + dz * half * 0.7 ], d = [ knee[ 0 ] - dx * half * 0.7, knee[ 1 ], knee[ 2 ] - dz * half * 0.7 ];
+			triangle( a, b, c, base, base, middle );
+			triangle( c, b, d, middle, base, middle );
+			triangle( c, d, top, middle, middle, tip );
+			continue;
+
+		}
+
 		triangle( [ x + dx, - 0.085, z + dz ], [ x - dx, - 0.085, z - dz ], end, base, base, tip );
-		if ( ! flowers ) continue;
 		for ( let p = 0; p < 6; p ++ ) {
 
 			const angle = a + Math.PI * p / 3;
@@ -106,6 +122,22 @@ function meadow( flowers ) {
 	geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( points, 3 ) );
 	geometry.setAttribute( 'color', new THREE.Float32BufferAttribute( colors, 3 ) );
 	geometry.computeVertexNormals();
+	if ( ! flowers ) {
+
+		// A meadow is lit as one surface. Facing every blade mostly upwards
+		// stops thin leaves from flickering between light and dark.
+		const normal = geometry.attributes.normal;
+		const n = new THREE.Vector3();
+		for ( let i = 0; i < normal.count; i ++ ) {
+
+			n.fromBufferAttribute( normal, i ).multiplyScalar( 0.35 );
+			n.y = Math.abs( n.y ) + 1;
+			normal.setXYZ( i, ...n.normalize() );
+
+		}
+
+	}
+
 	return { geometry, map: null, leaf: false };
 
 }
@@ -158,18 +190,22 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 	}
 
-	const trees = species.map( ( _, i ) => batch( readPart( i ), 256 ) );
-	const grass = batch( meadow( false ), 3600, true );
-	const blooms = batch( meadow( true ), 720, true );
+	const grass = batch( meadow( false, planet.foliage ), 3600, true );
+	const blooms = batch( meadow( true, planet.foliage ), 720, true );
 
 	// Distant canopy: one three-view crown per species, sized and
 	// coloured from its foliage. Each stands on a near tree's site with the
 	// same transform and tint, grows from a buried point as that tree sinks,
 	// and shrinks away beyond 600 m. See AsteriaCanopy.js for attribution.
-	const canopy = [];
-	for ( let k = 0; k < trees.length; k += 2 ) {
+	const trees = [], canopy = [], kinds = [];
+	function addKind( models, key ) {
 
-		const proxy = projections[ k ] ??= crownProxy( [ trees[ k ], trees[ k + 1 ] ] );
+		const near = models.map( part => batch( part, 256 ) );
+		// A cactus has no separate leaves. Its one mesh stands for both.
+		const parts = [ near[ 0 ], near[ 1 ] ?? near[ 0 ] ];
+		trees.push( ...near );
+
+		const proxy = key === undefined ? crownProxy( parts ) : projections[ key ] ??= crownProxy( parts );
 		const map = new THREE.DataTexture( proxy.pixels, proxy.width, proxy.width );
 		map.minFilter = THREE.LinearMipmapLinearFilter;
 		map.magFilter = THREE.LinearFilter;
@@ -206,11 +242,43 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		group.add( mesh );
 		canopy.push( mesh );
 
+		kinds.push( { near, crown: mesh } );
+
+	}
+
+	// Earth keeps its own four trees. Other worlds load the plants that suit
+	// their climate while the ship is still on its way down.
+	const own = planet.foliage ? plantsOf( planet ).trees : null;
+	const queue = [];
+	let disposed = false;
+	if ( own ) {
+
+		own.forEach( ( id, order ) => loadPlant( id ).then( buffer => {
+
+			if ( ! disposed ) queue.push( { order, buffer } );
+
+		}, error => {
+
+			console.warn( 'Tree model unavailable', error.message );
+			queue.push( { order, buffer: null } );
+
+		} ) );
+
+	} else for ( let k = 0; k < species.length; k += 2 ) addKind( [ readPart( k ), readPart( k + 1 ) ], k );
+
+	// Stands of one species, with a few strangers in between.
+	const shares = [ 0.4, 0.66, 0.84, 0.93, 1 ];
+	function kindAt( i, j ) {
+
+		if ( ! own ) return Math.floor( random( i, j, 6 ) * 4 );
+		const roll = random( i, j, 9 ) < 0.6 ? random( i >> 3, j >> 3, 10 ) : random( i, j, 6 );
+		return shares.findIndex( share => roll < share );
+
 	}
 
 	const tau = Math.PI * 2;
 	// Frame the starboard exit without blocking the path to the outpost.
-	const clearing = [[ 73, - 12, 0, 0.88 ], [ 76, 12, 2, 0.93 ]];
+	const clearing = [[ 73, - 12, 0, 0.88 ], [ 76, 12, 1, 0.93 ]];
 	const random = ( i, j, salt ) => hash( seed, i, j, salt );
 
 	function put( mesh ) {
@@ -252,7 +320,7 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		const variation = random( i, j, 4 );
 		return {
 			x, y: y - 0.17, z, yaw: random( i, j, 5 ) * tau, size: 0.58 + 0.5 * variation,
-			species: Math.floor( random( i, j, 6 ) * 4 ) * 2,
+			species: kindAt( i, j ),
 			r: 0.78 + variation * 0.52, g: 0.77 + cover * 0.38, b: 0.9 + variation * 0.22
 		};
 
@@ -315,9 +383,9 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		for ( const mesh of trees ) mesh.count = 0;
 		const plant = site => {
 
-			if ( ! within( site, x, z, NEAR_REACH ) ) return;
-			place( trees[ site.species ], site );
-			place( trees[ site.species + 1 ], site );
+			const kind = kinds[ site.species ];
+			if ( ! kind || ! within( site, x, z, NEAR_REACH ) ) return;
+			for ( const mesh of kind.near ) place( mesh, site );
 
 		};
 
@@ -386,8 +454,8 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		for ( const mesh of canopy ) mesh.count = 0;
 		const plant = site => {
 
-			const mesh = canopy[ site.species >> 1 ];
-			if ( ! within( site, x, z, CANOPY_REACH ) || mesh.count >= CANOPY_CAPACITY ) return;
+			const mesh = kinds[ site.species ]?.crown;
+			if ( ! mesh || ! within( site, x, z, CANOPY_REACH ) || mesh.count >= CANOPY_CAPACITY ) return;
 			mesh.geometry.attributes.root.setXYZ( mesh.count, site.x, site.y, site.z );
 			place( mesh, site );
 
@@ -421,12 +489,37 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 	}
 
 	let treeX = Infinity, treeZ = Infinity, grassX = Infinity, grassZ = Infinity;
-	let canopyX = Infinity, canopyZ = Infinity;
+	let canopyX = Infinity, canopyZ = Infinity, revision = terrain.revision;
 	function update( x, z, altitude, time ) {
+
+		// Unpack one species a frame, in order, so the mix stays the same.
+		if ( own && kinds.length < own.length ) {
+
+			const at = queue.findIndex( item => item.order === kinds.length );
+			if ( at >= 0 ) {
+
+				const { buffer } = queue.splice( at, 1 )[ 0 ];
+				if ( buffer ) addKind( unpackPlant( buffer, planet.foliage ) );
+				else kinds.push( null );
+				treeX = canopyX = Infinity;
+
+			}
+
+		}
 
 		// The canopy's own distance fade retires it smoothly with altitude.
 		group.visible = altitude < CANOPY_FADE[ 1 ];
 		if ( ! group.visible ) return;
+		if ( revision !== terrain.revision ) {
+
+			// The ground has been worn since these plants were placed.
+			revision = terrain.revision;
+			sites.clear();
+			landmarks = null;
+			treeX = grassX = canopyX = Infinity;
+
+		}
+
 		breeze.value = time * 1.57;
 		observer.value.set( x, terrain.heightAt( x, z ) + altitude, z );
 		// Above 235 m every near tree has sunk.
@@ -462,6 +555,7 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 	function dispose() {
 
+		disposed = true;
 		scene.remove( group );
 		for ( const mesh of [ ...batches, ...canopy ] ) {
 

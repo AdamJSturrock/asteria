@@ -353,8 +353,8 @@ export function createSky( { scene, planet, radius, seed, sun, suns, camera } ) 
 	const up = uniform( new THREE.Vector3( 0, 1, 0 ) );
 	const sunDir = uniform( sun );
 	const stars = suns.map( ( { ray, tint } ) => aureole( positionGeometry, up, uniform( ray ), uniform( tint ) ) );
-	const tint = uniform( new THREE.Color( arid ? 0x8a6459 : kind === 'ice' ? 0x487eb3 : 0x2065b2 ) );
-	const pale = new THREE.Color( arid ? 0xf1bd8e : 0xb5d6ee );
+	const tint = uniform( new THREE.Color( planet.sky ? planet.sky.zenith : arid ? 0x8a6459 : kind === 'ice' ? 0x487eb3 : 0x2065b2 ) );
+	const pale = new THREE.Color( planet.sky ? planet.sky.horizon : arid ? 0xf1bd8e : 0xb5d6ee );
 	const stormTint = new THREE.Color( 0x637789 );
 	const haze = uniform( pale.clone() );
 	const original = scene.fog?.clone();

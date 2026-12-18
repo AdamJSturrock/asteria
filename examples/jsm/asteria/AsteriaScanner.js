@@ -1,10 +1,14 @@
+import { elementOf, percent, richest } from './AsteriaElements.js';
+
 // The scanner keeps catalogue addresses, never scene objects or GPU resources.
 export function createPlanetScanner( open, read, navigate ) {
 
 	const dialog = document.getElementById( 'planet-scanner' );
 	const get = id => dialog.querySelector( '#' + id );
 	const type = get( 'scan-type' ), rings = get( 'scan-rings' ), moons = get( 'scan-moons' );
-	const local = get( 'scan-local' ), search = get( 'scan-search' );
+	const local = get( 'scan-local' ), search = get( 'scan-search' ), element = get( 'scan-element' );
+	element.add( new Option( 'Any element', '' ) );
+	for ( const symbol of [ 'Al', 'Ca', 'C', 'Cr', 'Cu', 'Au', 'H', 'Fe', 'Mg', 'Ni', 'N', 'O', 'P', 'Pt', 'K', 'Si', 'Ag', 'Na', 'S', 'Ti', 'U' ] ) element.add( new Option( 'Rich in ' + elementOf[ symbol ].name.toLowerCase(), symbol ) );
 	const list = get( 'scan-results' ), more = get( 'scan-more' );
 	const next = get( 'scan-next' );
 	const chunk = 256;
@@ -29,9 +33,11 @@ export function createPlanetScanner( open, read, navigate ) {
 			title.textContent = planet.name;
 			const n = planet.moons.length;
 			details.textContent = kind + ( planet.rings ? ' · Rings' : '' ) + ( n ? ' · ' + n + ( n === 1 ? ' moon' : ' moons' ) : '' );
+			const [ first, second ] = element.value ? [ { symbol: element.value, share: planet.makeup[ element.value ] ?? 0 } ] : richest( planet.makeup, 2 );
+			details.textContent += ' · ' + [ first, second ].filter( Boolean ).map( e => elementOf[ e.symbol ].name + ' ' + percent( e.share ) ).join( ', ' );
 			distance.textContent = range;
 			where.textContent = result.local ? host.name : host.type;
-			row.title = 'Visit ' + planet.name + ' · ' + planet.radius.toFixed( 2 ) + ' Earth radii · ' + planet.temperature + ' K';
+			row.title = 'Visit ' + planet.name + ' · ' + planet.radius.toFixed( 2 ) + ' Earth radii · ' + planet.gravity.toFixed( 2 ) + ' g · ' + planet.temperature + ' K';
 			row.onclick = () => {
 
 				dialog.close();
@@ -54,6 +60,8 @@ export function createPlanetScanner( open, read, navigate ) {
 			( ! local.checked || here ) && ( ! type.value || type.value === kind ) &&
 			( ! rings.checked || planet.rings ) && ( ! moons.checked || planet.moons.length ) &&
 			( ! query || ( planet.name + ' ' + host.type + ' ' + kind ).toLowerCase().includes( query ) ) );
+		// Richest planets first. Otherwise keep them in order of distance.
+		if ( element.value ) matches.sort( ( a, b ) => ( b.planet.makeup[ element.value ] ?? 0 ) - ( a.planet.makeup[ element.value ] ?? 0 ) );
 		shown = 0;
 		list.replaceChildren();
 		list.parentElement.scrollTop = 0;
@@ -82,7 +90,7 @@ export function createPlanetScanner( open, read, navigate ) {
 
 	}
 
-	for ( const input of [ type, search, moons, rings, local ] ) input.oninput = filter;
+	for ( const input of [ type, element, search, moons, rings, local ] ) input.oninput = filter;
 	more.onclick = draw;
 	next.onclick = () => {
 
@@ -93,7 +101,7 @@ export function createPlanetScanner( open, read, navigate ) {
 
 	get( 'scan-clear' ).onclick = () => {
 
-		search.value = type.value = '';
+		search.value = type.value = element.value = '';
 		local.checked = rings.checked = moons.checked = false;
 		filter();
 

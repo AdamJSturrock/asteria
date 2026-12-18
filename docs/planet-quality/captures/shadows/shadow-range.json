@@ -1,0 +1,914 @@
+{
+	"started": "2026-12-18T03:27:05.668Z",
+	"load": [
+		7.58203125,
+		11.75830078125
+	],
+	"captures": {
+		"before-40m.jpg": {
+			"altitude": 37,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 115,
+			"triangles": 1844898,
+			"sunElevation": 40.6,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 376
+		},
+		"after-40m.jpg": {
+			"altitude": 37,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 151,
+			"triangles": 2688048,
+			"sunElevation": 40.6,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 383
+		},
+		"after-150m.jpg": {
+			"altitude": 148,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 141,
+			"triangles": 1077334,
+			"sunElevation": 40.4,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 439
+		},
+		"before-150m.jpg": {
+			"altitude": 149,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 83,
+			"triangles": 429738,
+			"sunElevation": 40.4,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 418
+		},
+		"before-300m.jpg": {
+			"altitude": 295,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 69,
+			"triangles": 305284,
+			"sunElevation": 40.3,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 368
+		},
+		"after-300m.jpg": {
+			"altitude": 295,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 105,
+			"triangles": 723220,
+			"sunElevation": 40.3,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 375
+		},
+		"after-audit-300m.jpg": {
+			"altitude": 295,
+			"pitch": -9,
+			"mode": "flight",
+			"draws": 104,
+			"triangles": 745972,
+			"sunElevation": 40.2,
+			"sunAzimuth": 100,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 361
+		},
+		"before-audit-300m.jpg": {
+			"altitude": 295,
+			"pitch": -9,
+			"mode": "flight",
+			"draws": 68,
+			"triangles": 323236,
+			"sunElevation": 40.2,
+			"sunAzimuth": 100,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 358
+		},
+		"before-40m-down.jpg": {
+			"altitude": 39,
+			"pitch": -35,
+			"mode": "flight",
+			"draws": 86,
+			"triangles": 524346,
+			"sunElevation": 39.9,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 570
+		},
+		"after-40m-down.jpg": {
+			"altitude": 39,
+			"pitch": -35,
+			"mode": "flight",
+			"draws": 145,
+			"triangles": 1198530,
+			"sunElevation": 39.9,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 595
+		},
+		"before-hover-0.jpg": {
+			"altitude": 150,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 83,
+			"triangles": 429430,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 417
+		},
+		"before-hover-1.jpg": {
+			"altitude": 150,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 83,
+			"triangles": 429430,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 417
+		},
+		"before-hover-2.jpg": {
+			"altitude": 150,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 83,
+			"triangles": 429430,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 417
+		},
+		"before-hover-3.jpg": {
+			"altitude": 150,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 83,
+			"triangles": 429430,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 417
+		},
+		"before-hover-4.jpg": {
+			"altitude": 150,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 83,
+			"triangles": 429430,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 417
+		},
+		"before-hover-5.jpg": {
+			"altitude": 150,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 83,
+			"triangles": 429430,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 417
+		},
+		"before-fly-0.jpg": {
+			"altitude": 142,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 84,
+			"triangles": 815882,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.82",
+			"z": "237.56",
+			"canvas": "1920x1200",
+			"kb": 355
+		},
+		"before-fly-1.jpg": {
+			"altitude": 141,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 84,
+			"triangles": 815882,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.83",
+			"z": "241.84",
+			"canvas": "1920x1200",
+			"kb": 354
+		},
+		"before-fly-2.jpg": {
+			"altitude": 141,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 84,
+			"triangles": 820490,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.85",
+			"z": "246.10",
+			"canvas": "1920x1200",
+			"kb": 354
+		},
+		"before-fly-3.jpg": {
+			"altitude": 141,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 84,
+			"triangles": 845052,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.86",
+			"z": "250.35",
+			"canvas": "1920x1200",
+			"kb": 353
+		},
+		"before-fly-4.jpg": {
+			"altitude": 140,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 84,
+			"triangles": 859816,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.88",
+			"z": "254.58",
+			"canvas": "1920x1200",
+			"kb": 354
+		},
+		"before-fly-5.jpg": {
+			"altitude": 140,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 84,
+			"triangles": 860680,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.89",
+			"z": "258.81",
+			"canvas": "1920x1200",
+			"kb": 355
+		},
+		"after-hover-0.jpg": {
+			"altitude": 149,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 141,
+			"triangles": 1076410,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 438
+		},
+		"after-hover-1.jpg": {
+			"altitude": 149,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 141,
+			"triangles": 1076410,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 438
+		},
+		"after-hover-2.jpg": {
+			"altitude": 149,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 141,
+			"triangles": 1076410,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 437
+		},
+		"after-hover-3.jpg": {
+			"altitude": 149,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 141,
+			"triangles": 1076410,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 438
+		},
+		"after-hover-4.jpg": {
+			"altitude": 149,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 141,
+			"triangles": 1076410,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 438
+		},
+		"after-hover-5.jpg": {
+			"altitude": 149,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 141,
+			"triangles": 1076410,
+			"sunElevation": 39.8,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 438
+		},
+		"after-fly-0.jpg": {
+			"altitude": 141,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 142,
+			"triangles": 1980522,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.81",
+			"z": "236.34",
+			"canvas": "1920x1200",
+			"kb": 370
+		},
+		"after-fly-1.jpg": {
+			"altitude": 141,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 142,
+			"triangles": 1980522,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.83",
+			"z": "240.59",
+			"canvas": "1920x1200",
+			"kb": 370
+		},
+		"after-fly-2.jpg": {
+			"altitude": 140,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 142,
+			"triangles": 2019336,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.84",
+			"z": "244.84",
+			"canvas": "1920x1200",
+			"kb": 369
+		},
+		"after-fly-3.jpg": {
+			"altitude": 140,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 142,
+			"triangles": 2090622,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.86",
+			"z": "249.06",
+			"canvas": "1920x1200",
+			"kb": 368
+		},
+		"after-fly-4.jpg": {
+			"altitude": 139,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 142,
+			"triangles": 2143146,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.87",
+			"z": "253.28",
+			"canvas": "1920x1200",
+			"kb": 369
+		},
+		"after-fly-5.jpg": {
+			"altitude": 139,
+			"pitch": -4,
+			"mode": "flight",
+			"draws": 142,
+			"triangles": 2144442,
+			"sunElevation": 39.6,
+			"sunAzimuth": 130,
+			"x": "0.89",
+			"z": "257.48",
+			"canvas": "1920x1200",
+			"kb": 370
+		},
+		"before-landed.jpg": {
+			"altitude": 0,
+			"pitch": -7,
+			"mode": "landed",
+			"draws": 83,
+			"triangles": 1122876,
+			"sunElevation": 35.7,
+			"sunAzimuth": 129,
+			"x": "58.34",
+			"z": "2569.15",
+			"canvas": "1920x1200",
+			"kb": 560
+		},
+		"before-ground.jpg": {
+			"altitude": 0,
+			"pitch": -6,
+			"mode": "walk",
+			"draws": 107,
+			"triangles": 1910782,
+			"sunElevation": 35.3,
+			"sunAzimuth": 100,
+			"x": "-3.48",
+			"z": "2590.76",
+			"canvas": "1920x1200",
+			"kb": 819
+		},
+		"before-ground-feet.jpg": {
+			"altitude": 0,
+			"pitch": -38,
+			"mode": "walk",
+			"draws": 106,
+			"triangles": 1910742,
+			"sunElevation": 35.3,
+			"sunAzimuth": 100,
+			"x": "-3.48",
+			"z": "2590.76",
+			"canvas": "1920x1200",
+			"kb": 1333
+		},
+		"after-landed.jpg": {
+			"altitude": 0,
+			"pitch": -7,
+			"mode": "landed",
+			"draws": 145,
+			"triangles": 2991538,
+			"sunElevation": 35.8,
+			"sunAzimuth": 131,
+			"x": "38.85",
+			"z": "2574.94",
+			"canvas": "1920x1200",
+			"kb": 569
+		},
+		"after-ground.jpg": {
+			"altitude": 0,
+			"pitch": -6,
+			"mode": "walk",
+			"draws": 143,
+			"triangles": 2845197,
+			"sunElevation": 35.4,
+			"sunAzimuth": 100,
+			"x": "-22.80",
+			"z": "2597.02",
+			"canvas": "1920x1200",
+			"kb": 817
+		},
+		"after-ground-feet.jpg": {
+			"altitude": 0,
+			"pitch": -38,
+			"mode": "walk",
+			"draws": 142,
+			"triangles": 2845157,
+			"sunElevation": 35.3,
+			"sunAzimuth": 100,
+			"x": "-22.80",
+			"z": "2597.02",
+			"canvas": "1920x1200",
+			"kb": 1188
+		},
+		"plan-150m.jpg": {
+			"altitude": 146,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 142,
+			"triangles": 1176104,
+			"sunElevation": 40.6,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 242
+		},
+		"plan-300m.jpg": {
+			"altitude": 293,
+			"pitch": -15,
+			"mode": "flight",
+			"draws": 105,
+			"triangles": 723220,
+			"sunElevation": 40.4,
+			"sunAzimuth": 130,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 368
+		},
+		"plan-audit-300m.jpg": {
+			"altitude": 293,
+			"pitch": -9,
+			"mode": "flight",
+			"draws": 104,
+			"triangles": 745972,
+			"sunElevation": 40.3,
+			"sunAzimuth": 100,
+			"x": "0.00",
+			"z": "0.00",
+			"canvas": "1920x1200",
+			"kb": 358
+		}
+	},
+	"timing": [
+		{
+			"round": 0,
+			"build": "before",
+			"load": 10.166015625,
+			"low": {
+				"frames": 180,
+				"cpuMedian": 4.1,
+				"cpu95": 6,
+				"gpuMedian": 12.28,
+				"gpu95": 17.2,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 39
+			},
+			"hover": {
+				"frames": 180,
+				"cpuMedian": 4.2,
+				"cpu95": 5.6,
+				"gpuMedian": 12.8,
+				"gpu95": 14.8,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 150
+			},
+			"fly": {
+				"frames": 180,
+				"cpuMedian": 14.6,
+				"cpu95": 20.1,
+				"gpuMedian": 20.52,
+				"gpu95": 27.21,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 146
+			}
+		},
+		{
+			"round": 0,
+			"build": "after",
+			"load": 11.4833984375,
+			"low": {
+				"frames": 180,
+				"cpuMedian": 8.3,
+				"cpu95": 12,
+				"gpuMedian": 13.99,
+				"gpu95": 16.66,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 37
+			},
+			"hover": {
+				"frames": 180,
+				"cpuMedian": 5.3,
+				"cpu95": 6.2,
+				"gpuMedian": 12.23,
+				"gpu95": 13.26,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 148
+			},
+			"fly": {
+				"frames": 180,
+				"cpuMedian": 16.9,
+				"cpu95": 27.2,
+				"gpuMedian": 19.64,
+				"gpu95": 27.61,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 146
+			}
+		},
+		{
+			"round": 1,
+			"build": "after",
+			"load": 11.5908203125,
+			"low": {
+				"frames": 180,
+				"cpuMedian": 9.6,
+				"cpu95": 11.5,
+				"gpuMedian": 16.69,
+				"gpu95": 20.54,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 37
+			},
+			"hover": {
+				"frames": 180,
+				"cpuMedian": 10.1,
+				"cpu95": 13.7,
+				"gpuMedian": 15.24,
+				"gpu95": 18.88,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 148
+			},
+			"fly": {
+				"frames": 180,
+				"cpuMedian": 14.6,
+				"cpu95": 26.8,
+				"gpuMedian": 16.98,
+				"gpu95": 29.77,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 89
+			}
+		},
+		{
+			"round": 1,
+			"build": "before",
+			"load": 13.29638671875,
+			"low": {
+				"frames": 180,
+				"cpuMedian": 8.1,
+				"cpu95": 11.7,
+				"gpuMedian": 16.73,
+				"gpu95": 22.07,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 37
+			},
+			"hover": {
+				"frames": 180,
+				"cpuMedian": 3.8,
+				"cpu95": 5.5,
+				"gpuMedian": 12.52,
+				"gpu95": 14.39,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 148
+			},
+			"fly": {
+				"frames": 180,
+				"cpuMedian": 12.8,
+				"cpu95": 25.2,
+				"gpuMedian": 18.67,
+				"gpu95": 26.98,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 89
+			}
+		},
+		{
+			"round": 2,
+			"build": "before",
+			"load": 13.34033203125,
+			"low": {
+				"frames": 180,
+				"cpuMedian": 3.9,
+				"cpu95": 4.6,
+				"gpuMedian": 13.2,
+				"gpu95": 14.84,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 37
+			},
+			"hover": {
+				"frames": 180,
+				"cpuMedian": 3.7,
+				"cpu95": 4.9,
+				"gpuMedian": 11.49,
+				"gpu95": 14.64,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 148
+			},
+			"fly": {
+				"frames": 180,
+				"cpuMedian": 11,
+				"cpu95": 17.8,
+				"gpuMedian": 15.41,
+				"gpu95": 21.67,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 108
+			}
+		},
+		{
+			"round": 2,
+			"build": "after",
+			"load": 12.1376953125,
+			"low": {
+				"frames": 180,
+				"cpuMedian": 5.9,
+				"cpu95": 9.5,
+				"gpuMedian": 12.69,
+				"gpu95": 15.18,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 37
+			},
+			"hover": {
+				"frames": 180,
+				"cpuMedian": 6,
+				"cpu95": 8.7,
+				"gpuMedian": 13.39,
+				"gpu95": 15.96,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 148
+			},
+			"fly": {
+				"frames": 180,
+				"cpuMedian": 14.4,
+				"cpu95": 22.3,
+				"gpuMedian": 23.22,
+				"gpu95": 30.9,
+				"gpuSamples": 60,
+				"canvas": "1920x1200",
+				"altitude": 108
+			}
+		}
+	],
+	"strips": {
+		"before-hover": [
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 149.65
+			},
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 149.65
+			},
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 149.65
+			},
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 149.65
+			},
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 149.65
+			},
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 149.65
+			}
+		],
+		"before-fly": [
+			{
+				"x": 0.82,
+				"z": 237.56,
+				"altitude": 141.93
+			},
+			{
+				"x": 0.83,
+				"z": 241.84,
+				"altitude": 141.44
+			},
+			{
+				"x": 0.85,
+				"z": 246.1,
+				"altitude": 140.98
+			},
+			{
+				"x": 0.86,
+				"z": 250.35,
+				"altitude": 140.55
+			},
+			{
+				"x": 0.88,
+				"z": 254.58,
+				"altitude": 140.15
+			},
+			{
+				"x": 0.89,
+				"z": 258.81,
+				"altitude": 139.78
+			}
+		],
+		"after-hover": [
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 148.63
+			},
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 148.63
+			},
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 148.63
+			},
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 148.63
+			},
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 148.63
+			},
+			{
+				"x": 0,
+				"z": 0,
+				"altitude": 148.63
+			}
+		],
+		"after-fly": [
+			{
+				"x": 0.81,
+				"z": 236.34,
+				"altitude": 141.01
+			},
+			{
+				"x": 0.83,
+				"z": 240.59,
+				"altitude": 140.51
+			},
+			{
+				"x": 0.84,
+				"z": 244.84,
+				"altitude": 140.04
+			},
+			{
+				"x": 0.86,
+				"z": 249.06,
+				"altitude": 139.61
+			},
+			{
+				"x": 0.87,
+				"z": 253.28,
+				"altitude": 139.2
+			},
+			{
+				"x": 0.89,
+				"z": 257.48,
+				"altitude": 138.83
+			}
+		]
+	},
+	"errors": [],
+	"link": "?benchmark&system&visit=0,0,200,0,0,0,0,224248,0,0,0,0,0,0&planet=3&lat=31.34&lon=-95.34",
+	"chrome": "Chrome/159.0.8154.108",
+	"finished": "2026-12-18T03:29:23.214Z"
+}

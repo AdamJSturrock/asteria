@@ -270,9 +270,18 @@ function* evolve( grid, ground, rise, passes, guard, work ) {
  *
  * heights: metres above the sea at the centre of each cell, row by row.
  * guard: optional 0..1 per cell. 1 keeps the ground exactly as it was.
+ * hills: optional { rough, region } per cell, from noise fixed to the planet.
+ * Without it the hills come from the seed and this square alone.
+ * wide: optional { m, heights, rough, region } on cells twice as far apart,
+ * centred on the same place and wider than this square, where the main
+ * valleys settle. Neighbouring squares then agree about them.
+ * far: optional, the same on cells four times as far apart and wider again,
+ * where the largest basins find the level at which they spill.
+ * origin: the planet's own index of the first cell, so that bends and crags
+ * belong to the place and not to this square.
  * Returns the new ground for each cell and the river network.
  */
-export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1 } ) {
+export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, hills = null, wide = null, far = null, origin = null } ) {
 
 	const total = n * n;
 	const outlet = new Uint8Array( total );
@@ -288,11 +297,21 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1 }
 		const x = i % n, y = ( i - x ) / n;
 		const protect = guard ? guard[ i ] : 0;
 		outlet[ i ] = heights[ i ] <= 0 || rimOf( i, n ) === 0 ? 1 : 0;
-		let rough = 0;
-		for ( let o = 0, scale = 46, gain = 1; o < 4; o ++, scale /= 2.1, gain *= 0.52 ) rough += gain * noise( x / scale, y / scale, seed + o * 7919 );
-		// Plains give way to hill country every ten kilometres or so.
-		const region = 0.4 + 1.3 * smooth( noise( x / 130, y / 130, seed ^ 0x2f6b ), - 0.35, 0.4 );
-		const relief = ( 62 + 0.25 * Math.min( base[ i ], 900 ) ) * region * smooth( base[ i ], 0, 60 ) + 8;
+		let rough = 0, region;
+		if ( hills ) {
+
+			rough = hills.rough[ i ];
+			region = hills.region[ i ];
+
+		} else {
+
+			for ( let o = 0, scale = 46, gain = 1; o < 4; o ++, scale /= 2.1, gain *= 0.52 ) rough += gain * noise( x / scale, y / scale, seed + o * 7919 );
+			// Plains give way to hill country every ten kilometres or so.
+			region = 0.4 + 1.3 * smooth( noise( x / 130, y / 130, seed ^ 0x2f6b ), - 0.35, 0.4 );
+
+		}
+
+		const relief = reliefOf( base[ i ], region );
 		const h = base[ i ] + rough * relief;
 		// Water goes around protected ground instead of through it.
 		ground[ i ] = outlet[ i ] ? heights[ i ] : Math.max( 1, h + 180 * protect );
@@ -303,18 +322,69 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1 }
 
 	// Settle the main valleys on every second cell, where a pass costs a
 	// quarter as much, then let the side valleys find them at full detail.
-	const half = n >> 1, quarter = half * half;
-	const coarse = { n: half, spacing: spacing * 2, outlet: new Uint8Array( quarter ) };
-	const low = new Float32Array( quarter ), lift = new Float32Array( quarter );
-	const shield = guard ? new Float32Array( quarter ) : null;
+	// Cell k of the coarse grid covers fine cells 2 (k - shift) and the next.
+	const half = n >> 1, m = wide ? wide.m : half, shift = ( m - half ) / 2, size = m * m;
+	const coarse = { n: m, spacing: spacing * 2, outlet: new Uint8Array( size ) };
+	const low = new Float32Array( size ), lift = new Float32Array( size );
+	const shield = guard ? new Float32Array( size ) : null;
+	const work = size => ( { filled: new Float32Array( size ), area: new Float32Array( size ), receiver: new Int32Array( size ), order: new Int32Array( size ) } );
+	let settled = null;
+	if ( far ) {
+
+		// Wider still, on every fourth cell: fill the large basins to the
+		// level where they really spill. Cutting valleys here as well would
+		// tie them to where this square ends, so that waits for the next.
+		const span = far.m, gap = ( span - ( n >> 2 ) ) / 2, flat = Float32Array.from( far.heights, h => Math.max( 0, h ) );
+		yield* blur( flat, span, 1 );
+		const grid = { n: span, spacing: spacing * 4, outlet: new Uint8Array( span * span ) };
+		settled = new Float32Array( span * span );
+		for ( let k = 0; k < span * span; k ++ ) {
+
+			grid.outlet[ k ] = far.heights[ k ] <= 0 || rimOf( k, span ) === 0 ? 1 : 0;
+			settled[ k ] = grid.outlet[ k ] ? far.heights[ k ] : Math.max( 1, flat[ k ] + far.rough[ k ] * reliefOf( flat[ k ], far.region[ k ] ) );
+
+		}
+
+		const fill = work( span * span );
+		yield* flood( grid, settled, fill.filled, fill.receiver, fill.order );
+		for ( let k = 0; k < span * span; k ++ ) settled[ k ] = fill.filled[ k ] - settled[ k ];
+		// From a cell of the wider square to the coarsest grid.
+		const fills = settled;
+		settled = k => {
+
+			const c = k % m, r = ( k - c ) / m;
+			return sampleGrid( fills, span, ( 2 * ( c - shift ) - 1 ) / 4 + gap, ( 2 * ( r - shift ) - 1 ) / 4 + gap );
+
+		};
+
+	}
+
+	if ( wide ) {
+
+		// The wider square sees where its water leaves for, so its main
+		// valleys no longer depend on where this square happens to end.
+		const flat = Float32Array.from( wide.heights, h => Math.max( 0, h ) );
+		yield* blur( flat, m, 2 );
+		for ( let k = 0; k < size; k ++ ) {
+
+			const relief = reliefOf( flat[ k ], wide.region[ k ] );
+			coarse.outlet[ k ] = wide.heights[ k ] <= 0 || rimOf( k, m ) === 0 ? 1 : 0;
+			low[ k ] = coarse.outlet[ k ] ? wide.heights[ k ] : Math.max( 1, flat[ k ] + wide.rough[ k ] * relief );
+			lift[ k ] = 2.2 * 0.034 * relief * ( 1 + 0.7 * wide.rough[ k ] );
+
+		}
+
+	}
+
 	for ( let j = 0; j < half; j ++ ) {
 
 		for ( let i = 0; i < half; i ++ ) {
 
-			const k = j * half + i, a = 2 * ( j * n + i ), b = a + n;
+			const k = ( j + shift ) * m + i + shift, a = 2 * ( j * n + i ), b = a + n;
+			if ( shield ) shield[ k ] = Math.max( guard[ a ], guard[ a + 1 ], guard[ b ], guard[ b + 1 ] );
+			if ( wide ) continue;
 			low[ k ] = ( ground[ a ] + ground[ a + 1 ] + ground[ b ] + ground[ b + 1 ] ) / 4;
 			lift[ k ] = 2.2 * rise[ a ];
-			if ( shield ) shield[ k ] = Math.max( guard[ a ], guard[ a + 1 ], guard[ b ], guard[ b + 1 ] );
 			const sea = outlet[ a ] + outlet[ a + 1 ] + outlet[ b ] + outlet[ b + 1 ];
 			coarse.outlet[ k ] = sea > 1 || rimOf( k, half ) === 0 ? 1 : 0;
 
@@ -323,15 +393,15 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1 }
 	}
 
 	yield;
-	const work = size => ( { filled: new Float32Array( size ), area: new Float32Array( size ), receiver: new Int32Array( size ), order: new Int32Array( size ) } );
 	const before = low.slice();
-	yield* evolve( coarse, low, lift, 14, shield, work( quarter ) );
-	for ( let k = 0; k < quarter; k ++ ) low[ k ] -= before[ k ];
+	if ( settled ) for ( let k = 0; k < size; k ++ ) if ( ! coarse.outlet[ k ] ) low[ k ] = Math.max( 1, low[ k ] + settled( k ) );
+	yield* evolve( coarse, low, lift, 14, shield, work( size ) );
+	for ( let k = 0; k < size; k ++ ) low[ k ] -= before[ k ];
 	for ( let i = 0; i < total; i ++ ) {
 
 		if ( outlet[ i ] ) continue;
 		const x = i % n, y = ( i - x ) / n;
-		ground[ i ] = Math.max( 1, ground[ i ] + sampleGrid( low, half, ( x - 0.5 ) / 2, ( y - 0.5 ) / 2 ) );
+		ground[ i ] = Math.max( 1, ground[ i ] + sampleGrid( low, m, ( x - 0.5 ) / 2 + shift, ( y - 0.5 ) / 2 + shift ) );
 
 	}
 
@@ -368,11 +438,14 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1 }
 	}
 
 	yield;
-	const survey = { n, spacing, heights: Float32Array.from( heights ), surface, blend, rock, rivers: null };
+	const survey = { n, spacing, heights: Float32Array.from( heights ), surface, blend, rock, rivers: null, origin: origin ?? [ 0, 0 ] };
 	survey.rivers = yield* traceRivers( survey, outlet, fine, guard, seed );
 	return survey;
 
 }
+
+// Height of the hills a square starts with, from the smoothed planet below.
+const reliefOf = ( base, region ) => ( 62 + 0.25 * Math.min( base, 900 ) ) * region * smooth( base, 0, 60 ) + 8;
 
 // Quadratic B-spline. The eye reads the creases of bilinear ground as facets.
 export function sampleGrid( values, n, x, y ) {
@@ -390,7 +463,7 @@ export function sampleGrid( values, n, x, y ) {
 
 // Each wet cell owns one link to the cell it drains into. Positions are in
 // cells, levels in metres above the sea.
-function* traceRivers( { n, spacing, heights, surface }, outlet, { receiver, order, area }, guard, seed ) {
+function* traceRivers( { n, spacing, heights, surface, origin: [ ox, oy ] }, outlet, { receiver, order, area }, guard, seed ) {
 
 	const total = n * n;
 	const node = new Int32Array( total ).fill( - 1 );
@@ -425,8 +498,8 @@ function* traceRivers( { n, spacing, heights, surface }, outlet, { receiver, ord
 
 		const i = cells[ k ], x = i % n, y = ( i - x ) / n;
 		const sea = heights[ i ] <= 0, end = sea || rimOf( i, n ) < 34;
-		px[ k ] = x + ( hash( x, y, seed ) - 0.5 ) * ( sea ? 0 : 0.78 );
-		py[ k ] = y + ( hash( x, y, seed ^ 0x5bd1e995 ) - 0.5 ) * ( sea ? 0 : 0.78 );
+		px[ k ] = x + ( hash( x + ox, y + oy, seed ) - 0.5 ) * ( sea ? 0 : 0.78 );
+		py[ k ] = y + ( hash( x + ox, y + oy, seed ^ 0x5bd1e995 ) - 0.5 ) * ( sea ? 0 : 0.78 );
 		width[ k ] = widthOf( area[ i ] );
 		if ( end ) continue;
 		const j = next[ k ] = ends.get( i ) ?? node[ receiver[ i ] ];
@@ -610,7 +683,7 @@ const hit = { edge: 0, level: 0, width: 0 };
 // two grounds share every boulder where they meet at the rim.
 export function carve( survey, x, y, h, water = null ) {
 
-	const { n, spacing, heights, surface, blend, rock, rivers } = survey;
+	const { n, spacing, heights, surface, blend, rock, rivers, origin } = survey;
 	if ( water ) water.edge = water.valley = Infinity;
 	if ( x < 1 || y < 1 || x > n - 2 || y > n - 2 ) return h;
 	if ( water && rivers.near ) water.valley = sampleGrid( rivers.near, n, x, y );
@@ -624,7 +697,7 @@ export function carve( survey, x, y, h, water = null ) {
 	if ( steep > 0.004 ) {
 
 		// Broken rock on the steeper faces, with sharp crests.
-		const u = x * spacing, v = y * spacing;
+		const u = ( x + origin[ 0 ] ) * spacing, v = ( y + origin[ 1 ] ) * spacing;
 		const a = noise( u / 71, v / 71, 91 ), b = noise( u / 27 + a, v / 27, 47 ), c = noise( u / 9, v / 9 + b, 13 );
 		ground += steep * ( 13 * ( 0.35 - Math.abs( a ) ) + 5.5 * ( 0.35 - Math.abs( b ) ) + 1.4 * c );
 

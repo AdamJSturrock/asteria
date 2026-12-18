@@ -1,17 +1,132 @@
-// Two neighbouring 41 km surveys over the same land, 20 km apart, as AsteriaRivers
-// builds them. They should agree where they overlap. Needs AsteriaDrainage.js from
-// claude/rivers-and-sun:
-//   node docs/planet-quality/tools/river-survey-seam.mjs path/to/AsteriaDrainage.js
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+// Two neighbouring river surveys over the same land, 20 km apart, built as
+// AsteriaRivers builds them. They should agree where they overlap, and the
+// ground the ship sees, blended between owners, should have no step at the
+// border between them. Runs on the CPU:
+//   node docs/planet-quality/tools/river-survey-seam.mjs
+// Add "sphere" to test only the real planet, where cells must line up too.
+import { carve } from '../../../examples/jsm/asteria/AsteriaDrainage.js';
+import { STEP, STRIDE, createSurveys } from '../../../examples/jsm/asteria/AsteriaSurveys.js';
 
-const { surveyDrainage, finish, carve } = await import( pathToFileURL( resolve( process.argv[ 2 ] || 'examples/jsm/asteria/AsteriaDrainage.js' ) ) );
-const n=512,spacing=80,stride=20000,half=n/2,planet=4242;
-for(const [name,land] of [['plain at 120 m',(x,z)=>120+25*Math.sin(x/31000)+20*Math.cos(z/27000)],['upland at 500 m',(x,z)=>500+160*Math.sin(x/31000)+120*Math.cos(z/27000)],['coast',(x,z)=>(x+z)/60+160*Math.sin(z/19000)]]){
- const build=(i,j,face=0)=>{const heights=new Float32Array(n*n);for(let b=0;b<n;b++)for(let a=0;a<n;a++)heights[b*n+a]=Math.round(land(i*stride+(a-half)*spacing,j*stride+(b-half)*spacing)*1000)/1000;
-  const key=Math.imul(i,73856093)^Math.imul(j,19349663)^Math.imul(face+1,83492791);return finish(surveyDrainage({heights,n,spacing,guard:null,seed:planet^key}));};
- const t=performance.now(),A=build(0,0),ms=performance.now()-t,B=build(1,0);
- const d=[];for(let q=0;q<40000;q++){const x=7000+Math.random()*6000,z=(Math.random()-.5)*16000,h=land(x,z);
-  const ha=carve(A,x/spacing+half,z/spacing+half,h),hb=carve(B,(x-stride)/spacing+half,z/spacing+half,h);d.push(Math.abs(ha-hb));}
- d.sort((a,b)=>a-b);console.log(name,'| survey',Math.round(ms),'ms | difference between neighbours, 7 to 13 km from A: median',d[20000].toFixed(1),'m, 95th',d[38000].toFixed(1),'m, worst',d.at(-1).toFixed(1),'m');
+const radius = 6371000, seed = 4242;
+const lands = [
+	[ 'plain at 120 m', ( x, z ) => 120 + 25 * Math.sin( x / 31000 ) + 20 * Math.cos( z / 27000 ) ],
+	[ 'upland at 500 m', ( x, z ) => 500 + 160 * Math.sin( x / 31000 ) + 120 * Math.cos( z / 27000 ) ],
+	[ 'coast', ( x, z ) => ( x + z ) / 60 + 160 * Math.sin( z / 19000 ) ]
+];
+
+// A flight frame whose origin lies at 37 N, 21 E of a planet-fixed frame.
+const lat = 0.6458, lon = 0.3665;
+const up = [ Math.cos( lat ) * Math.cos( lon ), Math.sin( lat ), Math.cos( lat ) * Math.sin( lon ) ];
+const east = [ - Math.sin( lon ), 0, Math.cos( lon ) ];
+const south = [ up[ 1 ] * east[ 2 ] - up[ 2 ] * east[ 1 ], up[ 2 ] * east[ 0 ] - up[ 0 ] * east[ 2 ], up[ 0 ] * east[ 1 ] - up[ 1 ] * east[ 0 ] ];
+function toPlanet( x, z, out ) {
+
+	const y = Math.sqrt( Math.max( 0, radius * radius - x * x - z * z ) );
+	for ( let k = 0; k < 3; k ++ ) out[ k ] = east[ k ] * x + up[ k ] * y + south[ k ] * z;
+	return out;
+
+}
+
+function toFlight( p, out ) {
+
+	out[ 0 ] = p[ 0 ] * east[ 0 ] + p[ 1 ] * east[ 1 ] + p[ 2 ] * east[ 2 ];
+	out[ 1 ] = p[ 0 ] * south[ 0 ] + p[ 1 ] * south[ 1 ] + p[ 2 ] * south[ 2 ];
+	return out;
+
+}
+
+const percentile = ( list, q ) => list[ Math.min( list.length - 1, Math.floor( q * list.length ) ) ];
+let random = 1;
+const next = () => ( random = random * 16807 % 2147483647 ) / 2147483647;
+
+for ( const natural of process.argv.includes( 'sphere' ) ? [ true ] : [ false, true ] ) {
+
+	for ( const [ name, shape ] of lands ) {
+
+		// On the sphere the same land is laid over planet-fixed metres, turned
+		// so that no survey lines up with it.
+		const origin = toPlanet( 0, 0, [ 0, 0, 0 ] ), q = [ 0, 0, 0 ];
+		const land = natural ? ( x, z ) => {
+
+			toPlanet( x, z, q );
+			const a = q[ 0 ] - origin[ 0 ], b = q[ 1 ] - origin[ 1 ], c = q[ 2 ] - origin[ 2 ];
+			return shape( a * 0.8 - b * 0.36 + c * 0.48, a * 0.6 + b * 0.48 - c * 0.64 );
+
+		} : shape;
+		const surveys = createSurveys( { radius, natural, seed, base: land, margin: () => Infinity, toPlanet, toFlight, worker: false } );
+		const start = performance.now();
+		for ( let i = 0; i < 20000 && ( surveys.entries.size < 4 || [ ...surveys.entries.values() ].some( e => ! e.applied ) ); i ++ ) surveys.advance( 0, 0, 500, 1, false );
+		const seconds = ( performance.now() - start ) / 1000;
+
+		// The owner of the origin, and its neighbour along the first axis.
+		const list = [ ...surveys.entries.values() ];
+		const A = list.find( e => e.rank === 0 ), B = list.find( e => e.face === A.face && e.i !== A.i && e.j === A.j );
+		const along = Math.sign( B.i - A.i ), p = [ 0, 0, 0 ], flight = [ 0, 0 ], place = {};
+		// A place given in cells of A, as the flight sees it and in cells of B.
+		function at( a, b ) {
+
+			surveys.lattice.point( A.face, A.i * STEP + a - 256, A.j * STEP + b - 256, p );
+			if ( natural ) toFlight( p, flight );
+			else {
+
+				flight[ 0 ] = p[ 0 ];
+				flight[ 1 ] = p[ 2 ];
+
+			}
+
+			surveys.lattice.onFace( A.face, p, place );
+			return { x: flight[ 0 ], z: flight[ 1 ], h: land( flight[ 0 ], flight[ 1 ] ), bx: place.u - B.i * STEP + 256, by: place.v - B.j * STEP + 256 };
+
+		}
+
+		// 7 to 13 km from A's centre towards B's, and 8 km either side.
+		function differences( from, to ) {
+
+			const list = [];
+			for ( let k = 0; k < 40000; k ++ ) {
+
+				const a = 256 + along * ( from + next() * ( to - from ) ) / 80, b = 256 + ( next() - 0.5 ) * 200;
+				const { h, bx, by } = at( a, b );
+				list.push( Math.abs( carve( A.survey, a, b, h ) - carve( B.survey, bx, by, h ) ) );
+
+			}
+
+			return list.sort( ( a, b ) => a - b );
+
+		}
+
+		const band = differences( 7000, 13000 ), border = differences( STRIDE / 2 - 1000, STRIDE / 2 + 1000 );
+		// The ground the ship sees, blended between owners, crossing their
+		// border in steps of a metre, against the same walk 3 km to one side.
+		const roughness = ( from, to ) => {
+
+			let largest = 0;
+			for ( let line = 0; line < 60; line ++ ) {
+
+				const b = 256 + ( line / 59 - 0.5 ) * 200;
+				let last = null;
+				for ( let d = from; d <= to; d ++ ) {
+
+					const { x, z, h } = at( 256 + along * d / 80, b );
+					const worn = surveys.shape( x, z, h );
+					if ( last !== null ) largest = Math.max( largest, Math.abs( worn - last ) );
+					last = worn;
+
+				}
+
+			}
+
+			return largest;
+
+		};
+
+		const crossing = roughness( STRIDE / 2 - 1500, STRIDE / 2 + 1500 ), inside = roughness( STRIDE / 2 - 5500, STRIDE / 2 - 2500 );
+		const line = ( label, list ) => label + ' median ' + percentile( list, 0.5 ).toFixed( 2 ) + ' m, 95th ' + percentile( list, 0.95 ).toFixed( 1 ) + ' m, worst ' + list.at( - 1 ).toFixed( 1 ) + ' m';
+		console.log( ( natural ? 'sphere ' : 'flat   ' ) + name.padEnd( 16 ) + '| 4 surveys ' + seconds.toFixed( 1 ) + ' s | ' +
+			line( 'neighbours differ 7 to 13 km out:', band ) + ' | ' + line( 'within 1 km of the border:', border ) +
+			' | steepest metre of blended ground across the border ' + crossing.toFixed( 2 ) + ' m, away from it ' + inside.toFixed( 2 ) + ' m' );
+		surveys.dispose();
+
+	}
+
 }

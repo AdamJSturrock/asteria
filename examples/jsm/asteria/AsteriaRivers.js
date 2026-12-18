@@ -3,19 +3,14 @@ import {
 	Fn, If, Loop, attribute, cameraPosition, cos, float, fwidth, mix, positionWorld, sin, smoothstep, storage, texture, uint,
 	uniform, vec2, vec3, vec4
 } from 'three/tsl';
-import { CHORDS, MAX_LINKS, MAX_NODES, carve, depthOf, surveyDrainage } from './AsteriaDrainage.js';
+import { CHORDS, MAX_LINKS, MAX_NODES, depthOf } from './AsteriaDrainage.js';
+import { CELLS, SPACING, STEP, createSurveys } from './AsteriaSurveys.js';
 import { oceanColour } from './AsteriaWater.js';
 
-// One survey covers 41 km. Its neighbours sit 20 km apart, so a pilot always
-// has at least 10 km of finished valleys in every direction.
-const CELLS = 512, SPACING = 80, STRIDE = 20000;
-const HANDOVER = 13000;
-
-const smooth = THREE.MathUtils.smoothstep;
-
 /**
- * Valleys and rivers around the pilot. The survey belongs to the planet, not
- * to the flight: the same place is worn the same way on every visit.
+ * Valleys and rivers around the pilot. The surveys belong to the planet, not
+ * to the flight: the same place is worn the same way on every visit, and
+ * neighbouring surveys agree where they meet (see AsteriaSurveys.js).
  *
  * base( x, z ) returns the height of the untouched planet above the sea.
  * margin( x, z ) returns metres outside the prepared landing site.
@@ -23,168 +18,124 @@ const smooth = THREE.MathUtils.smoothstep;
 export function createBasin( { planet, radius, seed, natural, axes, base, margin } ) {
 
 	const local = axes.clone().transpose();
-	const point = new THREE.Vector3(), spot = new THREE.Vector3();
-	const sag = ( x, z ) => {
+	const vector = new THREE.Vector3();
+	// A place in the flight's frame, on the sphere, in metres from the
+	// planet's centre along the planet's own axes. And back again.
+	function toPlanet( x, z, out ) {
 
-		const d = x * x + z * z;
-		return - d / ( radius + Math.sqrt( Math.max( 0, radius * radius - d ) ) );
-
-	};
-
-	// Surveys sit on a lattice fixed to the planet, one face of a cube at a
-	// time. A prepared site follows its own frame, so its lattice does too.
-	function anchorAt( x, z ) {
-
-		if ( ! natural ) {
-
-			const i = Math.round( x / STRIDE ), j = Math.round( z / STRIDE );
-			return { key: 'site/' + i + '/' + j, i, j, face: 6, east: new THREE.Vector3( 1, 0, 0 ), south: new THREE.Vector3( 0, 0, 1 ), x: i * STRIDE, z: j * STRIDE };
-
-		}
-
-		point.set( x, radius + sag( x, z ), z ).applyMatrix3( axes );
-		const size = [ Math.abs( point.x ), Math.abs( point.y ), Math.abs( point.z ) ];
-		const axis = size[ 0 ] > size[ 1 ] && size[ 0 ] > size[ 2 ] ? 0 : size[ 1 ] > size[ 2 ] ? 1 : 2;
-		const sign = Math.sign( point.getComponent( axis ) ) || 1;
-		const u = ( axis + 1 ) % 3, v = ( axis + 2 ) % 3;
-		const step = STRIDE / radius;
-		const i = Math.round( Math.atan( point.getComponent( u ) / size[ axis ] ) / step );
-		const j = Math.round( Math.atan( point.getComponent( v ) / size[ axis ] ) / step );
-		const up = new THREE.Vector3().setComponent( axis, sign ).setComponent( u, Math.tan( i * step ) ).setComponent( v, Math.tan( j * step ) ).normalize();
-		const east = new THREE.Vector3().setComponent( u, 1 );
-		east.addScaledVector( up, - east.dot( up ) ).normalize();
-		const south = new THREE.Vector3().crossVectors( east, up );
-		const face = axis * 2 + ( sign > 0 ? 1 : 0 );
-		// Both directions are stored in the tangent frame of this flight.
-		return { key: face + '/' + i + '/' + j, i, j, face, up: up.applyMatrix3( local ), east: east.applyMatrix3( local ), south: south.applyMatrix3( local ) };
+		vector.set( x, Math.sqrt( Math.max( 0, radius * radius - x * x - z * z ) ), z ).applyMatrix3( axes );
+		out[ 0 ] = vector.x;
+		out[ 1 ] = vector.y;
+		out[ 2 ] = vector.z;
+		return out;
 
 	}
 
-	// Offsets in metres from the middle of a survey.
-	function offsets( anchor, x, z, out ) {
+	function toFlight( p, out ) {
 
-		if ( ! natural ) return out.set( x - anchor.x, z - anchor.z );
-		const { east, south } = anchor, y = radius + sag( x, z );
-		return out.set( east.x * x + east.y * y + east.z * z, south.x * x + south.y * y + south.z * z );
-
-	}
-
-	const half = CELLS / 2;
-	const place = new THREE.Vector2();
-
-	function* build( anchor ) {
-
-		const heights = new Float32Array( CELLS * CELLS );
-		const guard = natural ? null : new Float32Array( CELLS * CELLS );
-		for ( let j = 0; j < CELLS; j ++ ) {
-
-			for ( let i = 0; i < CELLS; i ++ ) {
-
-				const a = ( i - half ) * SPACING, b = ( j - half ) * SPACING;
-				if ( natural ) {
-
-					spot.copy( anchor.up ).multiplyScalar( Math.sqrt( radius * radius - a * a - b * b ) )
-						.addScaledVector( anchor.east, a ).addScaledVector( anchor.south, b );
-
-				} else spot.set( anchor.x + a, 0, anchor.z + b );
-				const k = j * CELLS + i;
-				// Round to a millimetre. The last bits of a height depend on the
-				// direction of approach and must not decide where water turns.
-				heights[ k ] = Math.round( base( spot.x, spot.z ) * 1000 ) / 1000;
-				// The outpost and its ramp reach 45 m beyond the pad.
-				if ( guard ) guard[ k ] = 1 - smooth( margin( spot.x, spot.z ), 95, 330 );
-
-			}
-
-			yield;
-
-		}
-
-		const key = Math.imul( anchor.i, 73856093 ) ^ Math.imul( anchor.j, 19349663 ) ^ Math.imul( anchor.face + 1, 83492791 );
-		const survey = yield* surveyDrainage( { heights, n: CELLS, spacing: SPACING, guard, seed: ( natural ? planet.seed : seed ) ^ key } );
-		survey.packed = pack( survey.rivers );
-		return survey;
+		vector.set( p[ 0 ], p[ 1 ], p[ 2 ] ).applyMatrix3( local );
+		out[ 0 ] = vector.x;
+		out[ 1 ] = vector.z;
+		return out;
 
 	}
+
+	const surveys = createSurveys( { radius, natural, seed: ( natural ? planet.seed ?? seed : seed ) >>> 0, base, margin, toPlanet, toFlight } );
 
 	const starts = new THREE.StorageBufferAttribute( new Uint32Array( CELLS * CELLS + 1 ), 1 );
 	const links = new THREE.StorageBufferAttribute( new Uint32Array( MAX_LINKS ), 1 );
 	const curves = new THREE.StorageBufferAttribute( new Float32Array( MAX_NODES * 12 ), 4 );
+	// The survey on show, as the shader finds it: its centre in the flight's
+	// frame, the axes of its cube face, and the angle of one cell.
 	const uniforms = {
 		east: uniform( new THREE.Vector3( 1, 0, 0 ) ), south: uniform( new THREE.Vector3( 0, 0, 1 ) ),
-		offset: uniform( new THREE.Vector2() ), active: uniform( 0 )
+		centre: uniform( new THREE.Vector3() ), axis: uniform( new THREE.Vector3( 0, 1, 0 ) ),
+		across: uniform( new THREE.Vector3( 1, 0, 0 ) ), down: uniform( new THREE.Vector3( 0, 0, 1 ) ),
+		face: uniform( new THREE.Vector4( radius, 0, 0, radius / SPACING ) ), active: uniform( 0 )
 	};
 
-	let active = null, pending = null;
+	let shown = null;
+	const point = [ 0, 0, 0 ];
+	function show( entry ) {
 
-	function activate( { anchor, survey } ) {
-
-		active = { anchor, survey };
+		shown = entry;
+		const { survey, face, i, j } = entry;
+		survey.packed ??= pack( survey.rivers );
 		starts.array.set( survey.rivers.starts );
 		links.array.set( survey.rivers.links.subarray( 0, MAX_LINKS ) );
 		curves.array.set( survey.packed );
 		starts.needsUpdate = links.needsUpdate = curves.needsUpdate = true;
-		uniforms.east.value.copy( anchor.east );
-		uniforms.south.value.copy( anchor.south );
-		if ( natural ) uniforms.offset.value.set( anchor.east.y * radius, anchor.south.y * radius );
-		else uniforms.offset.value.set( - anchor.x, - anchor.z );
+		surveys.lattice.point( face, i * STEP, j * STEP, point );
+		if ( natural ) {
+
+			const axis = face >> 1, sign = face & 1 ? 1 : - 1;
+			const row = k => new THREE.Vector3( axes.elements[ k ], axes.elements[ k + 3 ], axes.elements[ k + 6 ] );
+			const middle = new THREE.Vector3( ...point ).applyMatrix3( local );
+			uniforms.centre.value.copy( middle ).y -= radius;
+			uniforms.axis.value.copy( row( axis ) ).multiplyScalar( sign );
+			uniforms.across.value.copy( row( ( axis + 1 ) % 3 ) );
+			uniforms.down.value.copy( row( ( axis + 2 ) % 3 ) );
+			const size = sign * point[ axis ];
+			uniforms.face.value.set( size, point[ ( axis + 1 ) % 3 ] / size, point[ ( axis + 2 ) % 3 ] / size, 1 / surveys.lattice.angle );
+			// Ripples lean along the grid, laid flat at the survey's centre.
+			const up = middle.normalize();
+			for ( const [ name, from ] of [ [ 'east', uniforms.across ], [ 'south', uniforms.down ] ] ) {
+
+				const direction = uniforms[ name ].value.copy( from.value );
+				direction.addScaledVector( up, - direction.dot( up ) ).normalize();
+
+			}
+
+		} else uniforms.centre.value.set( point[ 0 ], 0, point[ 2 ] );
 		uniforms.active.value = 1;
-		survey.packed = null;
 
 	}
 
-	// Run the survey for a few milliseconds of each frame. Returns true when
+	// Run survey work for a few milliseconds of each frame. Returns true when
 	// the ground has changed. Parked or walking, the ground stays as it is.
 	function advance( x, z, height, dt, parked ) {
 
-		if ( height > ( natural ? 14000 : 500000 ) ) return false;
-		const away = active ? offsets( active.anchor, x, z, place ) : null;
-		if ( ! active || Math.max( Math.abs( away.x ), Math.abs( away.y ) ) > HANDOVER ) {
-
-			if ( active && height > 9000 ) return false;
-			const anchor = anchorAt( x, z );
-			if ( anchor.key !== active?.anchor.key && anchor.key !== pending?.anchor.key ) pending = { anchor, work: build( anchor ), survey: null };
-
-		}
-
-		if ( ! pending ) return false;
-		// A prepared site must be complete before its pilot can see it.
-		const now = ! natural && ! active && height < 5000;
-		const deadline = performance.now() + THREE.MathUtils.clamp( dt * 260, 3, 9 );
-		while ( ! pending.survey && ( now || performance.now() < deadline ) ) {
-
-			const step = pending.work.next();
-			if ( step.done ) pending.survey = step.value;
-
-		}
-
-		if ( ! pending.survey || parked && ( active || natural ) ) return false;
-		activate( pending );
-		pending = null;
-		return true;
+		const changed = surveys.advance( x, z, height, dt, parked );
+		const owner = surveys.focus( x, z );
+		if ( owner && owner !== shown && owner.survey ) show( owner );
+		return changed;
 
 	}
 
-	const cell = new THREE.Vector2();
 	function shape( x, z, h, water ) {
 
-		if ( water ) water.edge = water.valley = Infinity;
-		if ( ! active ) return h;
-		offsets( active.anchor, x, z, cell );
-		return carve( active.survey, cell.x / SPACING + half, cell.y / SPACING + half, h, water );
+		return surveys.shape( x, z, h, water );
+
+	}
+
+	// Cells of the survey on show under a place in the flight's frame.
+	function cellOf( here ) {
+
+		const { centre } = uniforms;
+		if ( ! natural ) return vec2( here.x.sub( centre.x ), here.z.sub( centre.z ) ).div( SPACING ).add( CELLS / 2 );
+		const { axis, across, down, face } = uniforms;
+		// Angles from the survey's centre, worked out from small offsets so
+		// that 32-bit floats keep their precision a whole planet away.
+		const d = here.sub( centre ).toVar();
+		const out = d.dot( axis ).toVar(), size = face.x.add( out );
+		const tu = d.dot( across ).sub( face.y.mul( out ) ).div( size ), tv = d.dot( down ).sub( face.z.mul( out ) ).div( size );
+		const u = tu.div( face.y.mul( face.y ).add( 1 ).add( face.y.mul( tu ) ) ).atan();
+		const v = tv.div( face.z.mul( face.z ).add( 1 ).add( face.z.mul( tv ) ) ).atan();
+		return vec2( u, v ).mul( face.w ).add( CELLS / 2 );
 
 	}
 
 	function dispose() {
 
-		active = pending = null;
+		shown = null;
+		surveys.dispose();
 		for ( const buffer of [ starts, links, curves ] ) buffer.dispose?.();
 
 	}
 
-	return { advance, shape, dispose, starts, links, curves, uniforms, get survey() {
+	return { advance, shape, cellOf, dispose, starts, links, curves, uniforms, surveys, get survey() {
 
-		return active?.survey ?? null;
+		return shown?.survey ?? null;
 
 	} };
 
@@ -279,14 +230,14 @@ function nearestReach( { starts, links, curves }, cell ) {
 export function findBanks( basin, radius ) {
 
 	if ( basin.banks ) return basin.banks;
-	const { east, south, offset, active } = basin.uniforms;
+	const { active } = basin.uniforms;
 	const ground = positionWorld.xz;
 	const d2 = ground.dot( ground );
 	const drop = d2.negate().div( d2.negate().add( radius * radius ).max( 0 ).sqrt().add( radius ) );
 	const here = vec3( ground.x, drop, ground.y );
-	// Metres across the survey, then whole cells.
-	const metres = vec2( here.dot( east ), here.dot( south ) ).add( offset ).toVar();
-	const cell = metres.div( SPACING ).add( CELLS / 2 );
+	// Whole cells across the survey, then metres from its centre.
+	const cell = basin.cellOf( here ).toVar();
+	const metres = cell.sub( CELLS / 2 ).mul( SPACING ).toVar();
 	const reach = nearestReach( basin, cell ).toVar();
 	return basin.banks = { ground, metres, reach, edge: mix( 1000, reach.x, active ) };
 

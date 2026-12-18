@@ -146,8 +146,8 @@ const ringLevel = wgslFn( `
 fn ringLevel(pixels: f32) -> vec3u {
 	var level = 0u;
 	${ SWITCH.map( ( s, l ) => `if (pixels >= ${ s.toFixed( 1 ) }) { level = ${ l + 1 }u; }` ).join( '\n\t' ) }
-	let base = array<u32,${ LEVELS }>(${ BASE.map( b => b + 'u' ).join( ',' ) });
-	let limit = array<u32,${ LEVELS }>(${ LIMIT.map( b => b + 'u' ).join( ',' ) });
+	var base = array<u32,${ LEVELS }>(${ BASE.map( b => b + 'u' ).join( ',' ) });
+	var limit = array<u32,${ LEVELS }>(${ LIMIT.map( b => b + 'u' ).join( ',' ) });
 	return vec3u(level,base[level],limit[level]);
 }
 ` );

@@ -22,7 +22,7 @@ import { CAP, DUST, GROOVES, LAYER, NARROW, OCTAVES, PERIOD, SHAPES, SMALLEST, S
 const TAU = Math.PI * 2;
 // Coarsest first: an octahedron, then an icosahedron split up to four times.
 // A block takes the next level once it is this many pixels across.
-const SWITCH = [ 3.5, 8, 20, 64, 200 ], LEVELS = 6;
+const SWITCH = [ 3.5, 10, 28, 90, 280 ], LEVELS = 6;
 const LIMIT = [ 360000, 140000, 40000, 10000, 2400, 640 ];
 const BASE = LIMIT.map( ( _, l ) => LIMIT.slice( 0, l ).reduce( ( a, b ) => a + b, 0 ) );
 const TOTAL = LIMIT.reduce( ( a, b ) => a + b, 0 ), MAX_TILES = 8192;
@@ -223,6 +223,33 @@ fn ringLook(p: vec3f, key: u32, stuff: vec4f, eye: vec3f, light: vec3f, metres: 
 }
 `, [ ringRandom, ringMatch, ringSun ] );
 
+// A triangle facing the eye. corner: its corner on a triangle round the unit circle.
+const ringFace = wgslFn( `
+fn ringFace(centre: vec3f, corner: vec2f, radius: f32) -> vec3f {
+	let toward = normalize(centre);
+	let side = normalize(cross(toward,select(vec3f(0.0,1.0,0.0),vec3f(1.0,0.0,0.0),abs(toward.y) > 0.99)));
+	let up = cross(side,toward);
+	return centre+(side*corner.x+up*corner.y)*radius;
+}
+` );
+
+// A block too small to see: the average of sunlight on a lumpy block from this
+// side, the ring's light and the planet's, as the sheet is matched against.
+const ringDot = wgslFn( `
+fn ringDot(at: vec3f, lit: vec4f, tone: vec4f, extra: vec4f, fills: vec2f, light: vec3f, sunlight: vec3f, body: vec3f, planet: vec3f) -> vec3f {
+	let v = normalize(-at);
+	let a = acos(clamp(dot(light,v),-1.0,1.0));
+	let side = max((sin(a)+(3.14159265-a)*cos(a))/3.14159265,0.0);
+	let rim = mix(vec3f(1.0,0.45,0.2),vec3f(1.0),smoothstep(0.0,1.0,extra.x));
+	let solar = sunlight*rim*(extra.x*lit.x*fills.x);
+	let enter = 0.18+0.82*abs(light.y);
+	let ground = sunlight*(enter*extra.x*0.375)*(lit.z*select(0.3,1.0,light.y >= 0.0)+lit.w*select(1.0,0.3,light.y >= 0.0));
+	let shine = body*sunlight*(lit.y*1.25);
+	let fill = sunlight*rim*(extra.x*fills.y*(0.45+0.55*lit.x));
+	return 3.2*tone.rgb*(solar*0.6*side+ground+shine+fill+vec3f(0.0015));
+}
+` );
+
 const ringTurn = wgslFn( `
 fn ringTurn(q: vec4f, v: vec3f) -> vec3f {
 	return v+2.0*cross(q.xyz,cross(q.xyz,v)+q.w*v);
@@ -243,29 +270,24 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	var a = vec4f(0.5);
 	var b = vec4f(0.5);
 	var c = vec4f(0.5);
-	var e = vec4f(0.5);
-	var f = vec4f(0.5);
 	if (detail > 0.5) {
 		a = textureSampleLevel(grains,grainsSampler,object*0.625,0.0);
 		if (foot < 0.054) { b = textureSampleLevel(grains,grainsSampler,object*1.625+vec3f(0.59),0.0); }
-		if (span < 0.17) {
-			c = textureSampleLevel(grains,grainsSampler,metre*0.75+vec3f(0.91),0.0);
-			f = textureSampleLevel(grains,grainsSampler,metre*0.275+vec3f(0.17),0.0);
-		}
-		if (span < 0.028) { e = textureSampleLevel(grains,grainsSampler,metre*3.125+vec3f(0.39),0.0); }
+		if (span < 0.17) { c = textureSampleLevel(grains,grainsSampler,metre*0.75+vec3f(0.91),0.0); }
 	}
 	let lumps = a.x-0.5;
 	let crags = b.x-0.5;
 	let chips = b.y-0.5;
 	let grain = c.x-0.5;
-	let fine = e.x-0.5;
+	let fine = b.z-0.5;
 	let pit = smoothstep(0.82,0.94,c.y)*(1.0-smoothstep(0.3,1.0,span*6.0));
-	let speck = 0.8*smoothstep(0.8,0.92,c.z)*smoothstep(0.35,0.6,f.x)*(1.0-smoothstep(0.3,1.0,span*6.0));
+	let speck = 0.8*smoothstep(0.8,0.92,c.z)*smoothstep(0.35,0.6,c.w)*(1.0-smoothstep(0.3,1.0,span*6.0));
 	// Where the frost has broken away the ice beneath is blue, with a ragged edge.
-	let blue = smoothstep(extra.y-0.05,extra.y+0.05,surface.x+0.35*(grain+0.5*lumps))*(1.0-speck);
+	// A block only a few pixels across shows the sheet's colour, as it will once it is part of it.
+	let blue = smoothstep(extra.y-0.05,extra.y+0.05,surface.x+0.35*(grain+0.5*lumps))*(1.0-speck)*smoothstep(0.3,0.08,foot);
 	// Each kind of relief only while it is wider than a pixel. Broken faces are smoother.
 	let h = (size*(0.05*lumps*(1.0-smoothstep(0.2,0.7,foot*5.0))+0.025*crags*(1.0-smoothstep(0.2,0.7,foot*13.0))+0.01*chips*(1.0-smoothstep(0.2,0.7,foot*13.0)))
-		+(0.02*grain-0.01*pit)*(1.0-smoothstep(0.2,0.7,span*6.0))+0.006*fine*(1.0-smoothstep(0.2,0.7,span*25.0)))*(1.0-0.7*blue);
+		+(0.02*grain-0.01*pit)*(1.0-smoothstep(0.2,0.7,span*6.0))+0.008*fine*(1.0-smoothstep(0.2,0.7,foot*13.0)))*(1.0-0.7*blue);
 	let dx = dpdx(at);
 	let dy = dpdy(at);
 	let dhx = dpdx(h);
@@ -290,7 +312,8 @@ fn ringIce(grains: texture_3d<f32>, grainsSampler: sampler, normal: vec3f, at: v
 	let ground = tone.rgb*sunlight*(enter*extra.x*0.75)*(under*clamp(0.5-0.5*n.y,0.0,1.0)+over*clamp(0.5+0.5*n.y,0.0,1.0));
 	let shine = body*sunlight*(lit.y*2.5*clamp(0.2+0.8*dot(n,planet),0.0,1.0));
 	let fill = sunlight*rim*(extra.x*fills.y*(0.45+0.55*lit.x));
-	let around = (ground+shine+fill+vec3f(0.0015))*(1.0-0.6*hollow);
+	// Shade takes a cool cast from the blue ice all round.
+	let around = (ground+shine+fill+vec3f(0.0015))*(1.0-0.6*hollow)*vec3f(0.92,0.98,1.06);
 	let through = pow(max(0.0,-dot(v,light)),4.0);
 	let thin = pow(1.0-abs(dot(n,v)),2.5);
 	// Frost is rough and bright, brightest with the sun behind the eye.
@@ -393,7 +416,6 @@ function createEngine( renderer ) {
 	const written = instancedArray( TOTAL * 3, 'uvec4' );
 	const read = storage( written.value, 'uvec4' ).toReadOnly();
 	const args = new THREE.IndirectStorageBufferAttribute( new Uint32Array( LEVELS * 5 ), 5 );
-	levels.forEach( ( level, l ) => args.array[ l * 5 ] = level.index.length );
 	const counts = storage( args, 'uint' ).toAtomic();
 
 	const seed = uniform( 0, 'uint' ), candidates = uniform( 0, 'uint' ), phase = uniform( 0 ), metres = uniform( 1 ), camY = uniform( 0 );
@@ -477,31 +499,59 @@ function createEngine( renderer ) {
 	const scene = new THREE.Scene();
 	const camera = new THREE.PerspectiveCamera();
 	camera.coordinateSystem = renderer.coordinateSystem;
+	// One block's light and colour, read where it is shaded rather than carried from every vertex.
+	const shading = slot => {
+
+		const w1 = read.element( slot.add( 1 ) ), w2 = read.element( slot.add( 2 ) );
+		return {
+			lit: vec4( unpackHalf2x16( w1.z ), unpackHalf2x16( w1.w ) ), tone: unpackUnorm4x8( w2.z ), fills: unpackHalf2x16( w2.w ),
+			extra: vec4( unpackHalf2x16( w2.x ), uintBitsToFloat( read.element( slot ).w ), w2.y.shiftRight( 8 ).toFloat().div( 16777216 ) )
+		};
+
+	};
+
 	levels.forEach( ( level, l ) => {
 
 		const geometry = new THREE.BufferGeometry();
-		geometry.setAttribute( 'position', new THREE.BufferAttribute( level.positions, 3 ) );
-		geometry.setIndex( new THREE.BufferAttribute( level.index, 1 ) );
-		geometry.setIndirect( args, l * 20 );
 		const material = new THREE.MeshBasicNodeMaterial();
 		material.name = 'Ring ice';
 		const at = instanceIndex.add( BASE[ l ] ).mul( 3 );
-		const w0 = read.element( at ), w1 = read.element( at.add( 1 ) ), w2 = read.element( at.add( 2 ) );
+		const w0 = read.element( at );
 		const centre = vec3( uintBitsToFloat( w0.x ), uintBitsToFloat( w0.y ), uintBitsToFloat( w0.z ) ), scale = uintBitsToFloat( w0.w );
-		const q = vec4( unpackHalf2x16( w1.x ), unpackHalf2x16( w1.y ) );
-		const vertex = w2.y.bitAnd( 255 ).mul( level.count ).add( offsets[ l ] ).add( vertexIndex ).mul( 2 );
-		const shape = surfaces.element( vertex ), more = surfaces.element( vertex.add( 1 ) );
-		const object = positionGeometry.mul( shape.w );
-		const placed = ringTurn( { q, v: object } ).mul( scale ).add( centre );
-		material.positionNode = placed;
-		const lit = vec4( unpackHalf2x16( w1.z ), unpackHalf2x16( w1.w ) );
-		const extra = vec4( unpackHalf2x16( w2.x ), scale, w2.y.shiftRight( 8 ).toFloat().div( 16777216 ) );
-		material.colorNode = ringIce( {
-			grains, grainsSampler: sampler( grains ), normal: varying( ringTurn( { q, v: shape.xyz } ) ), at: varying( placed ), object: varying( object ), surface: varying( more.xy ),
-			lit: varying( lit ), tone: varying( unpackUnorm4x8( w2.z ) ), extra: varying( extra ), fills: varying( unpackHalf2x16( w2.w ) ), light, sunlight, body, planet,
-			// Blocks under eight pixels across need no grain, relief or glints.
-			detail: float( l >= 2 ? 1 : 0 )
-		} ).mul( gain );
+		const slot = varying( at );
+		if ( l === 0 ) {
+
+			// Under a few pixels a block is one triangle turned to the eye, as large as its shadow.
+			geometry.setAttribute( 'position', new THREE.BufferAttribute( new Float32Array( [ 0, 2, 0, - Math.sqrt( 3 ), - 1, 0, Math.sqrt( 3 ), - 1, 0 ] ), 3 ) );
+			geometry.setIndex( [ 0, 1, 2 ] );
+			material.side = THREE.DoubleSide;
+			material.positionNode = ringFace( { centre, corner: positionGeometry.xy, radius: scale.mul( 0.39 ) } );
+			const { lit, tone, extra, fills } = shading( slot );
+			material.colorNode = ringDot( { at: varying( centre ), lit, tone, extra, fills, light, sunlight, body, planet } ).mul( gain );
+
+		} else {
+
+			geometry.setAttribute( 'position', new THREE.BufferAttribute( level.positions, 3 ) );
+			geometry.setIndex( new THREE.BufferAttribute( level.index, 1 ) );
+			const w1 = read.element( at.add( 1 ) ), w2 = read.element( at.add( 2 ) );
+			const q = vec4( unpackHalf2x16( w1.x ), unpackHalf2x16( w1.y ) );
+			const vertex = w2.y.bitAnd( 255 ).mul( level.count ).add( offsets[ l ] ).add( vertexIndex ).mul( 2 );
+			const shape = surfaces.element( vertex ), more = surfaces.element( vertex.add( 1 ) );
+			const object = positionGeometry.mul( shape.w );
+			const placed = ringTurn( { q, v: object } ).mul( scale ).add( centre );
+			material.positionNode = placed;
+			const { lit, tone, extra, fills } = shading( slot );
+			material.colorNode = ringIce( {
+				grains, grainsSampler: sampler( grains ), normal: varying( ringTurn( { q, v: shape.xyz } ) ), at: varying( placed ), object: varying( object ), surface: varying( more.xy ),
+				lit, tone, extra, fills, light, sunlight, body, planet,
+				// Blocks under ten pixels across need no grain, relief or glints.
+				detail: float( l >= 2 ? 1 : 0 )
+			} ).mul( gain );
+
+		}
+
+		geometry.setIndirect( args, l * 20 );
+		args.array[ l * 5 ] = geometry.index.count;
 		const mesh = new THREE.Mesh( geometry, material );
 		mesh.name = 'Ring ice ' + l;
 		mesh.frustumCulled = false;
@@ -617,7 +667,7 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		map.magFilter = THREE.LinearFilter;
 		map.minFilter = THREE.LinearMipmapLinearFilter;
 		map.generateMipmaps = true;
-		map.anisotropy = 8;
+		map.anisotropy = 4;
 		map.needsUpdate = true;
 		const rings = texture( map, vec2( 0 ) );
 		const here = uniform( new THREE.Vector3() ), sun = uniform( new THREE.Vector3( 0, 1, 0 ) ), anchor = uniform( new THREE.Vector2() );

@@ -1090,8 +1090,8 @@ export function descent( site = {} ) {
 		{ id: 'grain', top: - 2, bottom: - 4, label: grainLabel },
 		{ id: 'microscope', top: - 4, bottom: - 6.3, label: microscopeLabel },
 		{ id: 'nanoscale', top: - 6.3, bottom: - 8.3, label: nanoscaleLabel },
-		{ id: 'molecule', top: - 8.3, bottom: - 9.7, label: matName, structure: mat.lattice, formula: matFormula, name: matName },
-		{ id: 'atom', top: - 9.7, bottom: - 11.3, label: el.name + ' atom', ...atomMeta },
+		{ id: 'molecule', top: - 8.3, bottom: - 9.3, label: matName, structure: mat.lattice, formula: matFormula, name: matName },
+		{ id: 'atom', top: - 9.3, bottom: - 11.3, label: el.name + ' atom', ...atomMeta },
 		{ id: 'electron-cloud', top: - 11.3, bottom: - 13.7, label: 'Electron cloud', ...atomMeta },
 		{ id: 'nucleus', top: - 13.7, bottom: - 14.8, label: el.name + '-' + A + ' nucleus', ...atomMeta },
 		{ id: 'nucleon', top: - 14.8, bottom: - 16.5, label: 'Proton', ...atomMeta },
@@ -1474,29 +1474,31 @@ function buildSulfur( count, rng ) {
 	const nRings = Math.max( 1, Math.round( count / 8 ) );
 	// The micro camera looks down about 37° off vertical, from whatever
 	// heading the ship landed on, so the crowns lie flat: from any heading
-	// they read as rings only mildly foreshortened. Crowns stacked a few
-	// ångström apart overlap in that close perspective view into a tangle
-	// of bonds, so they sit in sheets one view width deep at the molecule
-	// scale: the focal sheet reads as separate rings, and each deeper sheet
-	// is shifted half a cell so its smaller, dimmer crowns show in the gaps.
+	// they read as rings only mildly foreshortened. Close-packed hexagonal
+	// sheets keep every non-bonded S...S contact above van der Waals spacing
+	// (> 3.4 Å), while staggered deeper sheets at 6 Å intervals show smaller
+	// complete S8 crowns through the gaps without tangling into a mesh.
 	const baseTilt = 0;
 	const ct0 = Math.cos( baseTilt ), st0 = Math.sin( baseTilt );
-	const cell = 8.4;
-	const sheetGap = 13;
-	const sheets = 3;
+	const cell = 8.3;
+	const rowH = cell * Math.sqrt( 3 ) * 0.5;
+	const sheetGap = 6.0;
+	const sheets = 4;
 	const perSheet = Math.ceil( nRings / sheets );
-	const side = Math.ceil( Math.sqrt( perSheet ) / 2 ) + 1;
-	const shifts = [ [ 0, 0 ], [ 0.5, 0.5 ], [ 0.5, 0 ] ];
+	const side = Math.ceil( Math.sqrt( perSheet ) / 2 ) + 2;
+	const shifts = [ [ 0, 0 ], [ 1 / 3, 1 / 3 ], [ 2 / 3, 2 / 3 ], [ 0, 0 ] ];
 	const centres = [];
 	for ( let sheet = 0; sheet < sheets; sheet ++ ) {
 
 		const list = [];
+		const sx = shifts[ sheet ][ 0 ];
+		const sy = shifts[ sheet ][ 1 ];
 		for ( let iu = - side; iu <= side; iu ++ ) {
 
 			for ( let iv = - side; iv <= side; iv ++ ) {
 
-				const u = ( iu + shifts[ sheet ][ 0 ] ) * cell;
-				const v = ( iv + shifts[ sheet ][ 1 ] ) * cell;
+				const u = ( iu + sx + 0.5 * ( iv + sy ) ) * cell;
+				const v = ( iv + sy ) * rowH;
 				const w = - sheet * sheetGap;
 				// In-plane axes (1, 0, 0) and (0, -sin, cos); sheet normal (0, cos, sin).
 				const x = u;

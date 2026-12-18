@@ -13,7 +13,7 @@
 // hold still around it.
 import * as THREE from 'three/webgpu';
 import {
-	Continue, Discard, Fn, If, Loop, Return, atomicAdd, atomicLoad, atomicMin, atomicStore, cameraProjectionMatrix, cameraViewMatrix, float,
+	Continue, Fn, If, Loop, Return, atomicAdd, atomicLoad, atomicMin, atomicStore, cameraProjectionMatrix, cameraViewMatrix, float,
 	instanceIndex, instancedArray, int, ivec3, modelViewMatrix, mx_noise_float, normalGeometry, normalLocal, normalView, positionGeometry,
 	positionView, select, smoothstep, storage, uint, uniform, uniformArray, uv, uvec3, varying, vec3, vec4, wgslFn
 } from 'three/tsl';
@@ -24,7 +24,7 @@ const AU_M = 149597870700;
 const LEVELS = 9, GRID = 2 * DENSE_SPAN + 1, CELLS = GRID ** 3;
 // Bodies smaller than this many pixels across their radius are specks,
 // then small rocks, then mid rocks. Full rocks are larger.
-const SPECK_PX = 5, SMALL_PX = 14, FULL_PX = 48, SPECK_MIN = 1.25;
+const SPECK_PX = 6, SMALL_PX = 14, FULL_PX = 48, SPECK_MIN = 1.25;
 const SHAPES = 4;
 // Past the reach of the largest level. The haze is drawn at the far plane.
 const FAR = 1.5e6;
@@ -386,12 +386,8 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		const energy = varying( colour.rgb ), across = varying( drawn ), cover = varying( colour.w );
 		speckMaterial.colorNode = Fn( () => {
 
+			// Outside the disc the edge is zero, which costs less than discarding.
 			const q = uv(), r2 = q.dot( q );
-			If( r2.greaterThan( 1 ), () => {
-
-				Discard();
-
-			} );
 			const normal = vec3( q, r2.oneMinus().max( 0 ).sqrt() );
 			const toStar = cameraViewMatrix.mul( vec4( light, 0 ) ).xyz.normalize();
 			const lit = normal.dot( toStar ).max( 0 );
@@ -502,16 +498,17 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 		const cosine = positionGeometry.normalize().dot( lightFrame ).clamp( - 1, 1 );
 		const phase = cosine.negate().acos();
 		const lambert = float( Math.PI ).sub( phase ).mul( phase.cos() ).add( phase.sin() ).div( Math.PI );
-		const forward = cosine.max( 0 ).pow( 6 ).mul( 0.5 );
+		const forward = cosine.max( 0 ).pow( 8 );
 		// Squared, so the haze gathers along the belt's plane, where the view
 		// runs through the most of it, and the sky out of the plane stays dark.
+		// The light it scatters only shades it, so the layer always shows.
 		const veil = depth.negate().exp().oneMinus();
-		const glow = veil.mul( veil ).mul( lambert.mul( 0.8 ).add( forward ).mul( 3.5 ).add( 0.15 ) );
+		const glow = veil.mul( veil ).mul( lambert.mul( 0.55 ).add( forward.mul( 0.35 ) ).add( 0.45 ).mul( 3.2 ) );
 		hazeMaterial.colorNode = hazeColour.mul( sunlight.mul( glow ) ).mul( hazeLight );
 
 	}
 
-	const haze = new THREE.Mesh( new THREE.SphereGeometry( 1, 96, 64 ), hazeMaterial );
+	const haze = new THREE.Mesh( new THREE.SphereGeometry( 1, 72, 48 ), hazeMaterial );
 	haze.frustumCulled = false;
 	haze.raycast = () => {};
 	haze.renderOrder = 0;
@@ -522,11 +519,14 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 	// only writes depth, sharing its shape and instances.
 	const hidden = new THREE.MeshBasicNodeMaterial( { colorWrite: false } );
 	const proxies = new Map();
+	// Swarms of rocks hide what is behind them through a plain shape a little
+	// inside each rock, which costs a fraction of the rock's own.
+	const plain = new THREE.IcosahedronGeometry( 0.85, 1 );
 	function proxyOf( body ) {
 
 		let proxy = proxies.get( body );
 		if ( proxy ) return proxy;
-		proxy = body.isInstancedMesh ? new THREE.InstancedMesh( body.geometry, hidden, 0 ) : new THREE.Mesh( body.geometry, hidden );
+		proxy = body.isInstancedMesh ? new THREE.InstancedMesh( plain, hidden, 0 ) : new THREE.Mesh( body.geometry, hidden );
 		if ( body.isInstancedMesh ) proxy.instanceMatrix = body.instanceMatrix;
 		proxy.matrixAutoUpdate = false;
 		proxy.frustumCulled = false;
@@ -681,7 +681,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 
 				const level = source.levels[ i ];
 				const seconds = level.radius * focal.value / 10 / Math.max( speed, 1e-6 );
-				const wanted = THREE.MathUtils.smoothstep( seconds, 0.12, 0.5 );
+				const wanted = THREE.MathUtils.smoothstep( seconds, 0.06, 0.3 );
 				presence[ i ] = fresh ? wanted : presence[ i ] + ( wanted - presence[ i ] ) * Math.min( 1, dt * 4 );
 				const o = i * 16, { cell } = level;
 				const ci = Math.floor( local.x / cell ), cj = Math.floor( local.y / cell ), ck = Math.floor( local.z / cell );
@@ -785,6 +785,7 @@ export function createBeltField( { renderer, scene, camera, quality = 1 } ) {
 			hazeMaterial.dispose();
 			for ( const proxy of proxies.values() ) proxy.dispose?.();
 			hidden.dispose();
+			plain.dispose();
 			bodies.value.dispose?.();
 			root.removeFromParent();
 

@@ -1018,14 +1018,15 @@ export const BELT_MODES = [ 'stylised', 'realistic' ];
 // bodies of a few km. Within a level, sizes follow a steep power law: the
 // number larger than r falls as r^-3, as in a collisional cascade.
 const DENSE_STEP = 4, DENSE_SLOPE = 3, DENSE_SMALLEST = 0.012;
-// Each level is laid out in cells 96 of its smallest bodies across, out to 17
+// Each level is laid out in cells 96 of its smallest bodies across, out to 13
 // cells from the camera's cell. A body at the edge of its level's reach is
-// about a pixel across, so every level fills the view to the same depth in
-// pixels and a field looks alike at any scale.
-export const DENSE_CELL = 96, DENSE_SPAN = 17;
+// a pixel or so across, so every level fills the view to the same depth in
+// pixels and a field looks alike at any scale. Beyond that, the haze stands
+// in for the rest.
+export const DENSE_CELL = 96, DENSE_SPAN = 13;
 // How much of the sky each level covers at average density. The metre to
 // house sizes crowd the view most, with few hills and kilometre bodies.
-const DENSE_COVER = [ 0.05, 0.06, 0.07, 0.075, 0.07, 0.06, 0.045, 0.03, 0.02 ];
+const DENSE_COVER = [ 0.038, 0.046, 0.054, 0.057, 0.054, 0.046, 0.034, 0.023, 0.015 ];
 // Drifts hold up to this many times the average.
 export const CLUMP_PEAK = 2.7;
 // Mean of r² for the power law above, in units of a level's smallest radius.

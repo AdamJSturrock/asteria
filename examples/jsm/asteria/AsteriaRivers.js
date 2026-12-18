@@ -14,8 +14,9 @@ import { oceanColour } from './AsteriaWater.js';
  *
  * base( x, z ) returns the height of the untouched planet above the sea.
  * margin( x, z ) returns metres outside the prepared landing site.
+ * wear says how the planet wears down (AsteriaWear.js).
  */
-export function createBasin( { planet, radius, seed, natural, axes, base, margin } ) {
+export function createBasin( { planet, radius, seed, natural, axes, base, margin, wear } ) {
 
 	const local = axes.clone().transpose();
 	const vector = new THREE.Vector3();
@@ -40,7 +41,7 @@ export function createBasin( { planet, radius, seed, natural, axes, base, margin
 
 	}
 
-	const surveys = createSurveys( { radius, natural, seed: ( natural ? planet.seed ?? seed : seed ) >>> 0, base, margin, toPlanet, toFlight } );
+	const surveys = createSurveys( { radius, natural, seed: ( natural ? planet.seed ?? seed : seed ) >>> 0, base, margin, toPlanet, toFlight, wear } );
 
 	const starts = new THREE.StorageBufferAttribute( new Uint32Array( CELLS * CELLS + 1 ), 1 );
 	const links = new THREE.StorageBufferAttribute( new Uint32Array( MAX_LINKS ), 1 );
@@ -102,9 +103,9 @@ export function createBasin( { planet, radius, seed, natural, axes, base, margin
 
 	}
 
-	function shape( x, z, h, water ) {
+	function shape( x, z, h, water, limit ) {
 
-		return surveys.shape( x, z, h, water );
+		return surveys.shape( x, z, h, water, limit );
 
 	}
 

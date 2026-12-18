@@ -5,6 +5,8 @@ import { createRelief } from './AsteriaRelief.js';
 import { applyDistantWater } from './AsteriaWater.js';
 import { applyRivers, createBasin, findBanks } from './AsteriaRivers.js';
 import { applyShore, hasLiquidOcean } from './AsteriaShore.js';
+import { wearOf } from './AsteriaWear.js';
+import { applyStrata } from './AsteriaWeathering.js';
 
 // X and Z are tangent-plane metres. Keep one absolute height function for
 // contact, vegetation, shoreline depth and all levels of the terrain mesh.
@@ -260,16 +262,18 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
-	// Rivers wear their valleys into that ground once a survey is ready.
+	// Rivers wear their valleys into that ground once a survey is ready. Dry
+	// worlds keep the valleys, fans and screes of old floods and slides.
 	// Every caller reads the worn height: mesh, hull, plants and walker.
-	const basin = wet ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, 700 ), margin: landingMargin } ) : null;
+	const wear = wearOf( planet );
+	const basin = wear ? createBasin( { planet, radius, seed, natural, axes, base: ( x, z ) => original( x, z, wear.limit ), margin: landingMargin, wear } ) : null;
 	const river = { edge: Infinity, level: 0, width: 0, valley: Infinity };
 	let revision = 0, refresh = 0, woods = false;
 
 	function elevation( x, z, limit = 0 ) {
 
 		const h = original( x, z, limit );
-		return basin ? basin.shape( x, z, h, river ) : h;
+		return basin ? basin.shape( x, z, h, river, limit ) : h;
 
 	}
 
@@ -434,6 +438,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		south: natural ? frame.south.clone().applyMatrix3( inward ) : new THREE.Vector3( 0, 0, 1 ) } );
 	const solid = new THREE.MeshStandardNodeMaterial( { name: 'Planet ground' } );
 	ground.apply( solid, basin ? findBanks( basin, radius ).edge : null );
+	applyStrata( solid, radius, wear, planet.seed ?? seed );
 
 	const clock = TSL.uniform( 0 );
 	let tile = null;
@@ -480,7 +485,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	const water = wet ? applyDistantWater( solid, radius, seed, clock ) : null;
 	if ( water ) applyShore( solid, { radius, seed, water, clock, ground } );
-	if ( basin ) applyRivers( solid, basin, radius, water, clock );
+	if ( basin && wear.liquid === 'water' ) applyRivers( solid, basin, radius, water, clock );
 	const material = solid.clone();
 	material.transparent = true;
 	// Dissolve the tangent patch into the parent globe well before even

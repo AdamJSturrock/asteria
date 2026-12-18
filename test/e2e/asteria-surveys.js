@@ -70,8 +70,10 @@ function settle( { surveys, toFlight }, place ) {
 	for ( let i = 0; i < 20000; i ++ ) {
 
 		surveys.advance( at[ 0 ], at[ 1 ], 800, 1, false );
-		const near = [ ...surveys.entries.values() ].filter( entry => entry.used === [ ...surveys.entries.values() ].reduce( ( a, e ) => Math.max( a, e.used ), 0 ) );
-		if ( near.length >= 4 && near.every( entry => entry.applied ) ) return;
+		// The owner and the three that share its square of the lattice.
+		const newest = [ ...surveys.entries.values() ].reduce( ( a, e ) => Math.max( a, e.used ), 0 );
+		const near = [ ...surveys.entries.values() ].filter( entry => entry.used === newest && entry.rank < 4 );
+		if ( near.length === 4 && near.every( entry => entry.applied ) ) return;
 
 	}
 

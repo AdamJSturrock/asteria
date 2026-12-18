@@ -55,7 +55,8 @@ for ( const natural of process.argv.includes( 'sphere' ) ? [ true ] : [ false, t
 		} : shape;
 		const surveys = createSurveys( { radius, natural, seed, base: land, margin: () => Infinity, toPlanet, toFlight, worker: false } );
 		const start = performance.now();
-		for ( let i = 0; i < 20000 && ( surveys.entries.size < 4 || [ ...surveys.entries.values() ].some( e => ! e.applied ) ); i ++ ) surveys.advance( 0, 0, 500, 1, false );
+		const near = () => [ ...surveys.entries.values() ].filter( e => e.rank < 4 );
+		for ( let i = 0; i < 20000 && ( near().length < 4 || near().some( e => ! e.applied ) ); i ++ ) surveys.advance( 0, 0, 500, 1, false );
 		const seconds = ( performance.now() - start ) / 1000;
 
 		// The owner of the origin, and its neighbour along the first axis.

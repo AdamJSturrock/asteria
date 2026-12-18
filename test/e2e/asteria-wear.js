@@ -1,0 +1,120 @@
+// CPU checks for erosion on dry worlds. Run with node test/e2e/asteria-wear.js.
+import assert from 'node:assert/strict';
+import { WET, carve, finish, surveyDrainage } from '../../examples/jsm/asteria/AsteriaDrainage.js';
+import { REPOSE, wearOf, weather } from '../../examples/jsm/asteria/AsteriaWear.js';
+
+// Wet worlds wear exactly as they did. Lava worlds are not surveyed at all.
+assert.equal( wearOf( { surface: 'earth' } ), WET );
+assert.equal( wearOf( { surface: 'ocean' } ), WET );
+assert.equal( wearOf( { surface: 'lava' } ), null );
+const desert = wearOf( { surface: 'desert', air: { pressure: 0.01 } } );
+const moon = wearOf( { surface: 'rock', air: { pressure: 1e-14 } } );
+const frozen = wearOf( { surface: 'ice', air: { pressure: 1e-9 } } );
+assert( desert.liquid === null && desert.flow > 0.5 && desert.deposit > 0, 'A desert should keep the valleys of old floods' );
+// Airless ground was never rained on: it only slumps.
+for ( const airless of [ moon, frozen ] ) assert( airless.flow === 0 && airless.slides, 'An airless world has rivers' );
+
+// An upland with a long scarp across it and a few closed hollows.
+const n = 160, spacing = 80;
+function upland( x, y ) {
+
+	const scarp = 240 / ( 1 + Math.exp( - ( y - 80 - 9 * Math.sin( x / 11 ) ) / 0.35 ) );
+	return 900 + x * 1.6 + scarp + 35 * Math.sin( x / 6 + 1.3 * Math.sin( y / 9 ) ) * Math.cos( y / 7 );
+
+}
+
+const heights = Float32Array.from( { length: n * n }, ( _, i ) => upland( i % n, Math.floor( i / n ) ) );
+const survey = wear => finish( surveyDrainage( { heights, n, spacing, seed: 77, wear } ) );
+const dry = survey( desert ), still = survey( moon );
+
+// Steepness between neighbouring cells, in rise over run.
+function steepest( surface ) {
+
+	let over = 0;
+	for ( let y = 40; y < n - 40; y ++ ) for ( let x = 40; x < n - 40; x ++ ) {
+
+		const k = y * n + x, dx = surface[ k + 1 ] - surface[ k - 1 ], dy = surface[ k + n ] - surface[ k - n ];
+		if ( Math.hypot( dx, dy ) / ( 2 * spacing ) > 1 ) over ++;
+
+	}
+
+	return over;
+
+}
+
+// Valleys cut and fans laid down on the desert, inside the worn square.
+let cut = 0, laid = 0;
+for ( let y = 40; y < n - 40; y ++ ) for ( let x = 40; x < n - 40; x ++ ) {
+
+	const k = y * n + x, change = dry.surface[ k ] - heights[ k ];
+	cut = Math.max( cut, - change );
+	laid = Math.max( laid, change );
+
+}
+
+assert( cut > 15, 'Dry valleys are too shallow: ' + cut.toFixed( 1 ) + ' m' );
+assert( laid > 2, 'Nothing settled as fans or floors: ' + laid.toFixed( 1 ) + ' m' );
+// Rock steeper than 45 degrees has mostly fallen to the angle of repose.
+assert( steepest( dry.surface ) < steepest( heights ) * 0.5, 'Too much steep ground survived the slides' );
+assert( REPOSE > 0.6 && REPOSE < 0.65 );
+
+// The airless world has no valleys: gentle ground away from the cliff, where
+// no scree reaches, does not move.
+let moved = 0, apron = 0;
+for ( let y = 40; y < n - 40; y ++ ) for ( let x = 40; x < n - 40; x ++ ) {
+
+	const k = y * n + x, dx = heights[ k + 1 ] - heights[ k - 1 ], dy = heights[ k + n ] - heights[ k - n ];
+	const gentle = Math.hypot( dx, dy ) / ( 2 * spacing ) < 0.25, change = carve( still, x, y, heights[ k ] ) - heights[ k ];
+	if ( gentle && Math.abs( y - 80 ) > 20 ) moved = Math.max( moved, Math.abs( change ) );
+	if ( gentle && Math.abs( y - 80 ) < 12 ) apron = Math.max( apron, change );
+
+}
+
+assert( apron > 5, 'The cliff left no scree at its foot' );
+
+assert( moved < 1.5, 'Gentle airless ground moved ' + moved.toFixed( 2 ) + ' m, as if rivers had cut it' );
+assert.equal( still.rivers.count, 0, 'Airless ground has channels' );
+
+// A dry bed is the floor of its valley: no banks are raised beside it, and
+// no channel is cut. The ground is the same with or without the network.
+const water = { edge: 0, level: 0, width: 0, valley: 0 };
+const bare = { ...dry, rivers: { ...dry.rivers, starts: new Int32Array( n * n + 1 ) } };
+let banks = 0;
+for ( let k = 0; k < dry.rivers.count; k += 3 ) {
+
+	const x = dry.rivers.px[ k ], y = dry.rivers.py[ k ];
+	if ( x < 40 || y < 40 || x > n - 40 || y > n - 40 ) continue;
+	for ( let a = 0; a < 6.28; a += 0.9 ) {
+
+		const px = x + 0.4 * Math.cos( a ), py = y + 0.4 * Math.sin( a ), h = upland( px, py );
+		banks = Math.max( banks, Math.abs( carve( dry, px, py, h, water ) - carve( bare, px, py, h ) ) );
+
+	}
+
+}
+
+assert( banks < 1e-9, 'A dry channel reshaped its banks by ' + banks.toFixed( 2 ) + ' m' );
+assert( Number.isFinite( water.edge ), 'Dry channels should still say where they run' );
+
+// The finest wear adds gullies, benches and hollows that average out to
+// nothing, and that disappear on rings too coarse to draw them.
+dry.wind = [ 0.6, 0.8 ];
+let total = 0, count = 0, deepest = 0, coarse = 0;
+let random = 3;
+const next = () => ( random = random * 16807 % 2147483647 ) / 2147483647;
+for ( let q = 0; q < 20000; q ++ ) {
+
+	const x = 45 + next() * 70, y = 45 + next() * 70, h = upland( x, y ), worn = carve( dry, x, y, h );
+	const change = weather( dry, x, y, worn, 0 ) - worn;
+	total += change;
+	count ++;
+	deepest = Math.max( deepest, Math.abs( change ) );
+	coarse = Math.max( coarse, Math.abs( weather( dry, x, y, worn, 600 ) - worn ) );
+
+}
+
+assert( deepest > 2, 'No gullies were cut' );
+assert( Math.abs( total / count ) < 0.6, 'The finest wear moves the ground ' + ( total / count ).toFixed( 2 ) + ' m on average' );
+assert( coarse < 1e-9, 'Coarse rings draw detail they cannot show' );
+
+console.log( 'Asteria wear: dry valleys ' + cut.toFixed( 0 ) + ' m deep with ' + laid.toFixed( 0 ) + ' m of fans, airless ground only slumps, and gullies average out.' );

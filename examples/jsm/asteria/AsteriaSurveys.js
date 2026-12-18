@@ -9,7 +9,8 @@
 // owners blend over a kilometre either side of their border, so the ground is
 // the same whichever way the ship arrives.
 
-import { carve, finish, surveyDrainage } from './AsteriaDrainage.js';
+import { WET, carve, finish, surveyDrainage } from './AsteriaDrainage.js';
+import { weather } from './AsteriaWear.js';
 
 // One survey keeps 512 cells of 80 m. Centres are 256 cells apart, so the
 // coarser grids below line up between neighbours too.
@@ -222,27 +223,50 @@ function hillsOf( lattice, { face, i, j, seed } ) {
 const wideCell = c => 2 * ( c - SHIFT ) + 0.5 - HALF;
 const farCell = c => 4 * ( c - GAP ) + 1.5 - HALF;
 
+// The prevailing wind over a survey, along its own cells: from the east in
+// the tropics, from the west in middle latitudes and from the east again near
+// the poles, as on the Earth. The planet's own axis is Y.
+function windOf( lattice, { face, i, j, natural } ) {
+
+	if ( ! natural ) return [ 1, 0 ];
+	const p = lattice.point( face, i * STEP, j * STEP, [ 0, 0, 0 ] ), a = lattice.point( face, i * STEP + 1, j * STEP, [ 0, 0, 0 ] ), b = lattice.point( face, i * STEP, j * STEP + 1, [ 0, 0, 0 ] );
+	const size = Math.hypot( ...p ), lat = Math.asin( p[ 1 ] / size );
+	// East, then north, flat on the ground.
+	const east = [ - p[ 2 ], 0, p[ 0 ] ], e = Math.hypot( ...east ) || 1;
+	const north = [ - p[ 0 ] * p[ 1 ], p[ 0 ] * p[ 0 ] + p[ 2 ] * p[ 2 ], - p[ 2 ] * p[ 1 ] ], m = Math.hypot( ...north ) || 1;
+	const zonal = - Math.cos( 6 * lat ), meridional = - 0.3 * Math.sign( lat ) * ( 1 - smooth( Math.abs( lat ), 0.4, 0.6 ) );
+	const flow = [ 0, 1, 2 ].map( k => zonal * east[ k ] / e + meridional * north[ k ] / m );
+	const du = [ 0, 1, 2 ].map( k => a[ k ] - p[ k ] ), dv = [ 0, 1, 2 ].map( k => b[ k ] - p[ k ] );
+	const wu = ( flow[ 0 ] * du[ 0 ] + flow[ 1 ] * du[ 1 ] + flow[ 2 ] * du[ 2 ] ) / Math.hypot( ...du );
+	const wv = ( flow[ 0 ] * dv[ 0 ] + flow[ 1 ] * dv[ 1 ] + flow[ 2 ] * dv[ 2 ] ) / Math.hypot( ...dv );
+	const size2 = Math.hypot( wu, wv ) || 1;
+	return [ wu / size2, wv / size2 ];
+
+}
+
 /**
  * Run one survey. job: { face, i, j, radius, natural, seed, heights, wide,
- * guard }, with heights for both squares from the caller, who alone knows
- * the planet's shape.
+ * far, guard, wear }, with heights for all three squares from the caller, who
+ * alone knows the planet's shape.
  */
 export function* runSurvey( job ) {
 
 	const lattice = createLattice( job );
 	const hills = hillsOf( lattice, job );
 	yield;
-	return yield* surveyDrainage( {
+	const survey = yield* surveyDrainage( {
 		heights: job.heights, n: CELLS, spacing: SPACING, guard: job.guard ?? null, seed: job.seed,
 		hills: hills.fine, wide: { m: WIDE, heights: job.wide, ...hills.wide }, far: { m: FAR, heights: job.far, ...hills.far },
-		origin: [ job.i * STEP - HALF, job.j * STEP - HALF ]
+		origin: [ job.i * STEP - HALF, job.j * STEP - HALF ], wear: job.wear ?? WET
 	} );
+	survey.wind = windOf( lattice, job );
+	return survey;
 
 }
 
 function buffers( survey ) {
 
-	const list = [ survey.heights, survey.surface, survey.blend, survey.rock ];
+	const list = [ survey.heights, survey.surface, survey.blend, survey.rock, ...survey.keep ? [ survey.keep ] : [] ];
 	for ( const value of Object.values( survey.rivers ) ) if ( ArrayBuffer.isView( value ) ) list.push( value );
 	return list.map( array => array.buffer );
 
@@ -255,7 +279,7 @@ function buffers( survey ) {
  * place in the flight's frame into metres from the planet's centre in the
  * planet's own frame, and back.
  */
-export function createSurveys( { radius, natural, seed, base, margin, toPlanet, toFlight, worker = typeof Worker !== 'undefined' } ) {
+export function createSurveys( { radius, natural, seed, base, margin, toPlanet, toFlight, wear = WET, worker = typeof Worker !== 'undefined' } ) {
 
 	const lattice = createLattice( { radius, natural } );
 	const entries = new Map();
@@ -373,7 +397,7 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 
 	function jobOf( entry ) {
 
-		return { key: entry.key, face: entry.face, i: entry.i, j: entry.j, radius, natural, seed, heights: entry.heights, wide: entry.wide, far: entry.far, guard: entry.guard };
+		return { key: entry.key, face: entry.face, i: entry.i, j: entry.j, radius, natural, seed, heights: entry.heights, wide: entry.wide, far: entry.far, guard: entry.guard, wear };
 
 	}
 
@@ -393,10 +417,12 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 
 	}
 
-	// Survey centres around a place, nearest first: its owner, then the three
-	// that share its square of the lattice, on every face that meets there.
+	// Survey centres around a place, nearest first: its owner and the three
+	// that share its square of the lattice, on every face that meets there,
+	// then the rest of the owner's neighbours, so worn ground reaches 20 to
+	// 40 km in every direction.
 	const around = [];
-	function wanted( x, z ) {
+	function wanted( x, z, all = true ) {
 
 		around.length = 0;
 		const count = locate( x, z );
@@ -408,6 +434,16 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 
 				const a = i + ( n & 1 ), b = j + ( n >> 1 );
 				around.push( { face, i: a, j: b, d: Math.hypot( a - s, b - t ) } );
+
+			}
+
+			if ( ! all || count > 1 ) continue;
+			const oi = Math.round( s ), oj = Math.round( t );
+			for ( let n = 0; n < 9; n ++ ) {
+
+				const a = oi + n % 3 - 1, b = oj + Math.floor( n / 3 ) - 1;
+				if ( around.some( near => near.i === a && near.j === b ) ) continue;
+				around.push( { face, i: a, j: b, d: 2 + Math.hypot( a - s, b - t ) } );
 
 			}
 
@@ -539,8 +575,9 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 
 	// The worn height of a place, blended between its owners. X and Z are in
 	// the flight's frame. water receives the nearest river of the main owner.
-	const band = BORDER / STRIDE;
-	function shape( x, z, h, water = null ) {
+	// limit is the shortest wavelength the caller can show.
+	const band = BORDER / STRIDE, dry = wear !== WET;
+	function shape( x, z, h, water = null, limit = 0 ) {
 
 		if ( water ) water.edge = water.valley = Infinity;
 		const count = locate( x, z );
@@ -561,7 +598,8 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 				const w = weight * ( share + SPARE * cover );
 				if ( w <= 0 ) continue;
 				const main = water && w > best;
-				sum += w * carve( entry.survey, cx, cy, h, main ? water : null );
+				const worn = carve( entry.survey, cx, cy, h, main ? water : null );
+				sum += w * ( dry ? weather( entry.survey, cx, cy, worn, limit ) : worn );
 				total += w;
 				if ( main ) best = w;
 
@@ -577,7 +615,7 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 	// place, or the nearest finished one.
 	function focus( x, z ) {
 
-		for ( const near of wanted( x, z ) ) {
+		for ( const near of wanted( x, z, false ) ) {
 
 			const entry = entries.get( key( near.face, near.i, near.j ) );
 			if ( entry?.applied ) return entry;

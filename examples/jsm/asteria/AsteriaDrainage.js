@@ -3,7 +3,9 @@
 //
 // Original implementation of published methods: depressions are filled by
 // priority flood (Barnes et al. 2014), then valleys are cut with the implicit
-// stream-power step (Braun and Willett 2013). Every function is a generator,
+// stream-power step (Braun and Willett 2013). Dry worlds add slides at the
+// angle of repose (Musgrave et al. 1989) and channels that drop their load
+// where they slow (after Davy and Lague 2009). Every function is a generator,
 // so the caller can spread one survey over as many frames as it needs.
 
 const clamp = ( v, a, b ) => Math.max( a, Math.min( b, v ) );
@@ -160,7 +162,7 @@ function hash( i, j, seed ) {
 }
 
 // Gradient noise, in -1..1. Water needs slopes without a preferred axis.
-function noise( x, y, seed ) {
+export function noise( x, y, seed ) {
 
 	const i = Math.floor( x ), j = Math.floor( y );
 	const u = x - i, v = y - j;
@@ -216,52 +218,164 @@ function* blur( values, n, radius ) {
 }
 
 // Let rivers work on a landscape while it rises towards its first height.
-function* evolve( grid, ground, rise, passes, guard, work ) {
+// wear says how strongly they cut, and how loose ground settles after them.
+function* evolve( grid, ground, rise, passes, guard, work, wear = WET, seed = 0 ) {
 
 	const { n, spacing, outlet } = grid;
 	const total = n * n;
 	const { filled, area, receiver, order } = work;
+	const settle = wear.deposit > 0 ? work.start ??= new Float32Array( total ) : null;
+	const carried = settle ? work.carried ??= new Float32Array( total ) : null;
 	for ( let pass = 0; pass < passes; pass ++ ) {
 
-		const count = yield* flood( grid, ground, filled, receiver, order );
-		accumulate( grid, receiver, order, area );
-		yield;
-		for ( let k = 0; k < count; k ++ ) {
+		if ( wear.flow > 0 ) {
 
-			const i = order[ k ];
-			if ( outlet[ i ] ) continue;
-			const down = receiver[ i ];
-			const step = Math.abs( i - down ) === 1 || Math.abs( i - down ) === n ? spacing : spacing * Math.SQRT2;
-			const power = 92 * area[ i ] ** 0.48 / step;
-			// Silt settles in closed basins, leaving a level valley floor.
-			const h = filled[ i ] + rise[ i ] * ( guard && guard[ i ] > 0 ? 0 : 1 );
-			ground[ i ] = Math.max( ( h + power * ground[ down ] ) / ( 1 + power ), ground[ down ] + FALL, 1 );
+			const count = yield* flood( grid, ground, filled, receiver, order );
+			accumulate( grid, receiver, order, area );
+			if ( settle ) settle.set( ground );
+			yield;
+			for ( let k = 0; k < count; k ++ ) {
 
-		}
-
-		yield;
-		// Loose slopes slide once they are steeper than about 38 degrees,
-		// and creep gently below that, which rounds off the divides.
-		const talus = 0.78 * spacing;
-		for ( let j = 1; j < n - 1; j ++ ) {
-
-			for ( let i = j * n + 1; i < j * n + n - 1; i ++ ) {
-
+				const i = order[ k ];
 				if ( outlet[ i ] ) continue;
-				const h = ground[ i ];
-				const a = ground[ i - 1 ], b = ground[ i + 1 ], c = ground[ i - n ], d = ground[ i + n ];
-				const low = Math.min( a, b, c, d );
-				const creep = ( ( a + b + c + d ) / 4 - h ) * 0.11;
-				filled[ i ] = Math.max( 1, Math.min( h + creep, low + talus * 1.15 ) );
+				// On a dry world a hollow stays a hollow, filling only with what
+				// is washed into it: a playa, not a lake bed.
+				if ( wear !== WET && filled[ i ] > ground[ i ] + 0.5 ) continue;
+				const down = receiver[ i ];
+				const step = Math.abs( i - down ) === 1 || Math.abs( i - down ) === n ? spacing : spacing * Math.SQRT2;
+				// Soft beds wear away faster than the hard ones above them.
+				const power = 92 * wear.flow * area[ i ] ** 0.48 / step * ( wear.beds > 0 ? 1 + wear.beds * ( 0.7 - 1.3 * hardness( ground[ i ], seed, BED ) ) : 1 );
+				// Silt settles in closed basins, leaving a level valley floor.
+				const h = filled[ i ] + rise[ i ] * ( guard && guard[ i ] > 0 ? 0 : 1 );
+				ground[ i ] = Math.max( ( h + power * ground[ down ] ) / ( 1 + power ), ground[ down ] + FALL, 1 );
 
 			}
 
+			if ( settle ) {
+
+				// What this pass wore away travels down the channel, and settles
+				// wherever the slope can no longer carry it: fans where gullies
+				// leave the hills, and level floors in the wider valleys.
+				carried.fill( 0 );
+				for ( let k = count - 1; k >= 0; k -- ) {
+
+					const i = order[ k ];
+					if ( outlet[ i ] ) continue;
+					const down = receiver[ i ];
+					const step = Math.abs( i - down ) === 1 || Math.abs( i - down ) === n ? spacing : spacing * Math.SQRT2;
+					let load = carried[ i ] + Math.max( 0, settle[ i ] - ground[ i ] );
+					const room = 620 * Math.sqrt( area[ i ] ) * Math.max( 0, ground[ i ] - ground[ down ] ) / step;
+					if ( load > room ) {
+
+						const drop = Math.min( ( load - room ) * 0.5 * wear.deposit, step * 0.04 );
+						ground[ i ] += drop;
+						load -= drop;
+
+					}
+
+					carried[ down ] += load;
+
+				}
+
+			}
+
+			yield;
+
 		}
 
-		for ( let i = 0; i < total; i ++ ) if ( ! outlet[ i ] ) ground[ i ] = filled[ i ];
+		if ( wear === WET || ! ( wear.beds > 0 || wear.deposit > 0 || wear.slides ) ) {
+
+			// Loose slopes slide once they are steeper than about 38 degrees,
+			// and creep gently below that, which rounds off the divides.
+			const talus = wear.talus * spacing;
+			for ( let j = 1; j < n - 1; j ++ ) {
+
+				for ( let i = j * n + 1; i < j * n + n - 1; i ++ ) {
+
+					if ( outlet[ i ] ) continue;
+					const h = ground[ i ];
+					const a = ground[ i - 1 ], b = ground[ i + 1 ], c = ground[ i - n ], d = ground[ i + n ];
+					const low = Math.min( a, b, c, d );
+					const creep = ( ( a + b + c + d ) / 4 - h ) * wear.creep;
+					filled[ i ] = Math.max( 1, Math.min( h + creep, low + talus * 1.15 ) );
+
+				}
+
+			}
+
+			for ( let i = 0; i < total; i ++ ) if ( ! outlet[ i ] ) ground[ i ] = filled[ i ];
+
+		} else {
+
+			// Rock that is too steep falls to the foot of its slope and piles up
+			// there at the angle of repose. Hard beds hold out as cliffs, so a
+			// layered wall weathers into benches with screes below each one.
+			const soft = wear.talus * spacing, hard = wear.cliff * spacing;
+			filled.set( ground );
+			for ( let j = 1; j < n - 1; j ++ ) {
+
+				for ( let i = j * n + 1; i < j * n + n - 1; i ++ ) {
+
+					if ( outlet[ i ] ) continue;
+					const h = ground[ i ];
+					let low = Infinity, lowest = i, far = 1;
+					for ( let k = 0; k < 8; k ++ ) {
+
+						const o = NEIGHBOURS[ k ], g = ground[ i + ( o[ 1 ] * n + o[ 0 ] ) ];
+						const scaled = h - ( h - g ) / o[ 2 ];
+						if ( scaled < low ) {
+
+							low = scaled;
+							lowest = i + o[ 1 ] * n + o[ 0 ];
+							far = o[ 2 ];
+
+						}
+
+					}
+
+					const limit = wear.beds > 0 ? soft + ( hard - soft ) * wear.beds * hardness( h, seed, BED ) : soft;
+					const excess = ( h - ground[ lowest ] ) - limit * far;
+					if ( excess > 0 ) {
+
+						const fall = excess * 0.4;
+						filled[ i ] -= fall;
+						if ( ! outlet[ lowest ] ) filled[ lowest ] += fall;
+
+					}
+
+					const mean = ( ground[ i - 1 ] + ground[ i + 1 ] + ground[ i - n ] + ground[ i + n ] ) / 4;
+					filled[ i ] += ( mean - h ) * wear.creep;
+
+				}
+
+			}
+
+			for ( let i = 0; i < total; i ++ ) if ( ! outlet[ i ] ) ground[ i ] = Math.max( 1, filled[ i ] );
+
+		}
+
 		yield;
 
 	}
+
+}
+
+// The eight neighbours of a cell, with their distance in cells.
+const NEIGHBOURS = [ [ - 1, 0, 1 ], [ 1, 0, 1 ], [ 0, - 1, 1 ], [ 0, 1, 1 ], [ - 1, - 1, Math.SQRT2 ], [ 1, - 1, Math.SQRT2 ], [ - 1, 1, Math.SQRT2 ], [ 1, 1, Math.SQRT2 ] ];
+
+// How today's wet worlds wear down. AsteriaWear.js describes the others.
+export const WET = Object.freeze( { liquid: 'water', flow: 1, hills: 1, talus: 0.78, cliff: 0.78, beds: 0, creep: 0.11, deposit: 0, detail: 0.08, wind: 0, slides: false, limit: 700, smoothing: 4 } );
+
+// Hard and soft beds by height above the sea, about thick metres apart.
+// Layers lie level, as they were laid down, and vary in thickness so no two
+// benches are alike. Returns 0 for soft beds and 1 for the hardest.
+export function hardness( height, seed, thick ) {
+
+	const bed = height / thick + 0.35 * Math.sin( height / thick * 0.61 + seed );
+	const i = Math.floor( bed ), f = bed - i;
+	// Each bed is hard or soft, with a sharp change between them.
+	const a = hash( i, 0, seed ), b = hash( i + 1, 0, seed );
+	return smooth( a + ( b - a ) * smooth( f, 0.72, 0.9 ), 0.48, 0.62 );
 
 }
 
@@ -279,14 +393,15 @@ function* evolve( grid, ground, rise, passes, guard, work ) {
  * where the largest basins find the level at which they spill.
  * origin: the planet's own index of the first cell, so that bends and crags
  * belong to the place and not to this square.
+ * wear: how this kind of planet wears down (AsteriaWear.js). Wet by default.
  * Returns the new ground for each cell and the river network.
  */
-export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, hills = null, wide = null, far = null, origin = null } ) {
+export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, hills = null, wide = null, far = null, origin = null, wear = WET } ) {
 
 	const total = n * n;
 	const outlet = new Uint8Array( total );
 	const base = Float32Array.from( heights, h => Math.max( 0, h ) );
-	yield* blur( base, n, 4 );
+	if ( wear.smoothing > 0 ) yield* blur( base, n, wear.smoothing );
 
 	// The planet's own hills are kept above half a kilometre across. Finer
 	// slopes start as plain noise and take their shape from running water.
@@ -311,7 +426,7 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 
 		}
 
-		const relief = reliefOf( base[ i ], region );
+		const relief = reliefOf( base[ i ], region ) * wear.hills;
 		const h = base[ i ] + rough * relief;
 		// Water goes around protected ground instead of through it.
 		ground[ i ] = outlet[ i ] ? heights[ i ] : Math.max( 1, h + 180 * protect );
@@ -329,7 +444,7 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 	const shield = guard ? new Float32Array( size ) : null;
 	const work = size => ( { filled: new Float32Array( size ), area: new Float32Array( size ), receiver: new Int32Array( size ), order: new Int32Array( size ) } );
 	let settled = null;
-	if ( far ) {
+	if ( far && wear === WET ) {
 
 		// Wider still, on every fourth cell: fill the large basins to the
 		// level where they really spill. Cutting valleys here as well would
@@ -341,7 +456,7 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 		for ( let k = 0; k < span * span; k ++ ) {
 
 			grid.outlet[ k ] = far.heights[ k ] <= 0 || rimOf( k, span ) === 0 ? 1 : 0;
-			settled[ k ] = grid.outlet[ k ] ? far.heights[ k ] : Math.max( 1, flat[ k ] + far.rough[ k ] * reliefOf( flat[ k ], far.region[ k ] ) );
+			settled[ k ] = grid.outlet[ k ] ? far.heights[ k ] : Math.max( 1, flat[ k ] + far.rough[ k ] * reliefOf( flat[ k ], far.region[ k ] ) * wear.hills );
 
 		}
 
@@ -367,7 +482,7 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 		yield* blur( flat, m, 2 );
 		for ( let k = 0; k < size; k ++ ) {
 
-			const relief = reliefOf( flat[ k ], wide.region[ k ] );
+			const relief = reliefOf( flat[ k ], wide.region[ k ] ) * wear.hills;
 			coarse.outlet[ k ] = wide.heights[ k ] <= 0 || rimOf( k, m ) === 0 ? 1 : 0;
 			low[ k ] = coarse.outlet[ k ] ? wide.heights[ k ] : Math.max( 1, flat[ k ] + wide.rough[ k ] * relief );
 			lift[ k ] = 2.2 * 0.034 * relief * ( 1 + 0.7 * wide.rough[ k ] );
@@ -395,7 +510,7 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 	yield;
 	const before = low.slice();
 	if ( settled ) for ( let k = 0; k < size; k ++ ) if ( ! coarse.outlet[ k ] ) low[ k ] = Math.max( 1, low[ k ] + settled( k ) );
-	yield* evolve( coarse, low, lift, 14, shield, work( size ) );
+	yield* evolve( coarse, low, lift, 14, shield, work( size ), wear, seed );
 	for ( let k = 0; k < size; k ++ ) low[ k ] -= before[ k ];
 	for ( let i = 0; i < total; i ++ ) {
 
@@ -408,7 +523,9 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 	yield;
 	const fine = work( total );
 	const grid = { n, spacing, outlet };
-	yield* evolve( grid, ground, rise, 5, guard, fine );
+	yield* evolve( grid, ground, rise, 5, guard, fine, wear, seed );
+	// Dry ground goes on slumping long after the last flood.
+	if ( wear !== WET ) yield* evolve( grid, ground, rise, 10, guard, fine, { ...wear, flow: 0, deposit: 0 }, seed );
 	// One more pass settles the channels on the finished ground.
 	yield* flood( grid, ground, fine.filled, fine.receiver, fine.order );
 	accumulate( grid, fine.receiver, fine.order, fine.area );
@@ -419,7 +536,8 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 
 		const worn = outlet[ i ] ? 0 : smooth( rimOf( i, n ), 1, 34 ) * ( 1 - ( guard ? guard[ i ] : 0 ) );
 		blend[ i ] = worn;
-		surface[ i ] = heights[ i ] + ( Math.max( 1, fine.filled[ i ] ) - heights[ i ] ) * worn;
+		// Wet hollows are filled to their brims. Dry ones stay hollow.
+		surface[ i ] = heights[ i ] + ( Math.max( 1, wear === WET ? fine.filled[ i ] : ground[ i ] ) - heights[ i ] ) * worn;
 
 	}
 
@@ -438,11 +556,24 @@ export function* surveyDrainage( { heights, n, spacing, guard = null, seed = 1, 
 	}
 
 	yield;
-	const survey = { n, spacing, heights: Float32Array.from( heights ), surface, blend, rock, rivers: null, origin: origin ?? [ 0, 0 ] };
-	survey.rivers = yield* traceRivers( survey, outlet, fine, guard, seed );
+	const survey = { n, spacing, heights: Float32Array.from( heights ), surface, blend, rock, rivers: null, origin: origin ?? [ 0, 0 ], wear, seed };
+	// Ground that only ever slumped has no channels at all.
+	survey.rivers = wear.flow > 0 ? yield* traceRivers( survey, outlet, fine, guard, seed ) : dryLand( n );
+	if ( wear !== WET ) {
+
+		// A dry world keeps its own finer relief on every slope, ridge and
+		// plateau. Only its channel beds, floored with gravel, are smooth.
+		const keep = survey.keep = new Float32Array( total ), { near } = survey.rivers;
+		for ( let i = 0; i < total; i ++ ) keep[ i ] = 1 - blend[ i ] * ( 1 - wear.detail ) * ( 1 - smooth( near[ i ], 20, 160 ) );
+
+	}
+
 	return survey;
 
 }
+
+// Hard beds are about BED metres apart at the scale of a cell.
+const BED = 160;
 
 // Height of the hills a square starts with, from the smoothed planet below.
 const reliefOf = ( base, region ) => ( 62 + 0.25 * Math.min( base, 900 ) ) * region * smooth( base, 0, 60 ) + 8;
@@ -617,6 +748,15 @@ function* traceRivers( { n, spacing, heights, surface, origin: [ ox, oy ] }, out
 
 }
 
+// A river network with nothing in it.
+function dryLand( n ) {
+
+	const none = new Int32Array( 0 ), empty = new Float32Array( 0 );
+	return { count: 0, px: empty, py: empty, bend: empty, level: empty, width: empty, next: none, trunk: none,
+		starts: new Int32Array( n * n + 1 ), links: new Int32Array( 1 ), near: new Float32Array( n * n ).fill( 2000 ) };
+
+}
+
 // Points along one link, as a quadratic curve split into short chords.
 export const CHORDS = 5;
 export function chord( rivers, k, t, out ) {
@@ -692,7 +832,7 @@ export function carve( survey, x, y, h, water = null ) {
 	const worn = sampleGrid( blend, n, x, y );
 	if ( worn <= 0 ) return h;
 	const detail = h - sampleGrid( heights, n, x, y );
-	let ground = sampleGrid( surface, n, x, y ) + detail * ( 1 - 0.92 * worn );
+	let ground = sampleGrid( surface, n, x, y ) + detail * ( survey.keep ? sampleGrid( survey.keep, n, x, y ) : 1 - 0.92 * worn );
 	const steep = sampleGrid( rock, n, x, y );
 	if ( steep > 0.004 ) {
 
@@ -706,6 +846,22 @@ export function carve( survey, x, y, h, water = null ) {
 	ground = Math.max( Math.min( h, 1 ), ground );
 	const first = rivers.starts[ cell ], last = rivers.starts[ cell + 1 ];
 	if ( first === last ) return ground;
+	if ( survey.wear && survey.wear.liquid !== 'water' ) {
+
+		// A dry bed is the floor of its own valley. Only say how far off it is.
+		if ( water ) for ( let i = first; i < last; i ++ ) {
+
+			const { edge, level, width } = measure( survey, rivers.links[ i ], x, y, hit );
+			if ( edge >= water.edge ) continue;
+			water.edge = edge;
+			water.level = level;
+			water.width = width;
+
+		}
+
+		return ground;
+
+	}
 
 	// Raise hollows beside a river first, or its water would hang in the air.
 	let lift = - Infinity;

@@ -330,6 +330,7 @@
 			@media(min-width:781px) { #flight-deck { position:static } #flight-bar { position:absolute; bottom:26px; left:0; right:0 } }
 			@media(max-height:480px) { #pilot-hint { display:none } #flight-deck #instruments { top:auto; bottom:calc(100% + 8px) } #flight-radius { display:none } }
 			#flight-hud[data-mode=ascent] :is(#flight-chart,#flight-elements), #flight-elements[hidden] { display:none }
+			#flight-hud[data-mode=space] #flight-chart { display:none }
 			#flight-route[hidden], #flight-hud[data-mode=ascent] #flight-route { display:none }
 			#flight-hud[data-mode=micro] :is(#flight-chart,#flight-vision,#flight-route,#flight-projection) { display:none !important }
 			#flight-hud[data-mode=micro] #flight-status { color:#9ef5ea }
@@ -7074,7 +7075,21 @@
 			el( 'pilot-planet' ).onclick = () => launchShip( false, true );
 			const systemPanel = el( 'system-panel' );
 			const orbitMap = createOrbitMap( el( 'orbit-map' ), moveToPlanet );
-			createAssay( [ el( 'planet-elements' ), el( 'flight-elements' ) ], () => smallTarget()?.body ?? planetary?.bodies[ planetary.selected ]?.planet );
+			const assayTarget = () => smallTarget()?.body ?? planetary?.bodies[ planetary.selected ]?.planet ?? planetObserver()?.body?.planet;
+			const assay = createAssay( [ el( 'planet-elements' ), el( 'flight-elements' ) ], assayTarget );
+			const scanButton = el( 'flight-scan' );
+			if ( scanButton ) {
+
+				scanButton.hidden = true;
+				scanButton.addEventListener( 'click', () => {
+
+					if ( ! assayTarget()?.makeup ) return;
+					if ( scanButton._sweep ) scanButton._sweep( () => assay.open() );
+					else assay.open();
+
+				} );
+
+			}
 			const systemDistance = () => ( planetary?.outerRadius ?? intro?.outerRadius ?? 30.08 ) * unitsPerAU() * 3.25 / Math.min( 1, camera.aspect );
 
 			const chartButton = el( 'flight-chart' );
@@ -7299,6 +7314,8 @@
 
 			function updateChart() {
 
+				const hideScan = ! assayTarget()?.makeup;
+				if ( scanButton && scanButton.hidden !== hideScan ) scanButton.hidden = hideScan;
 				if ( document.body.classList.contains( 'clean' ) ) {
 
 					hologram.update( null );
@@ -9587,6 +9604,16 @@
 						! e.target.closest?.( 'input,textarea,select' ) && el( 'planet-scan' ).getClientRects().length ) {
 
 						el( 'planet-scan' ).click();
+						return;
+
+					}
+
+					if ( e.code === 'KeyK' && ! e.ctrlKey && ! e.metaKey && ! e.altKey && ! e.repeat &&
+						! e.target.isContentEditable && ! e.target.closest?.( 'input,textarea,select' ) &&
+						! document.body.classList.contains( 'clean' ) && ! el( 'flight-hud' ).hidden &&
+						scanButton?.getClientRects().length ) {
+
+						scanButton.click();
 						return;
 
 					}

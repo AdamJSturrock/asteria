@@ -22,6 +22,7 @@ const SHORTCUT_GROUPS = {
 		{ id: 'flight-rear', label: 'Look back in space' },
 		{ id: 'nozzles', label: 'Cycle engine tilt' },
 		{ id: 'flight-chart', label: 'Open navigation chart' },
+		{ id: 'flight-scan', label: 'Scan planet' },
 		{ id: 'flight-vision', label: 'Toggle near-infrared vision' },
 		{ id: 'planet-scan', label: 'Open planet scanner' },
 		{ id: 'flight-low-orbit', label: 'Enter or release low orbit' },

@@ -486,6 +486,7 @@ export function keyHintsForMode( mode, flags = {} ) {
 		push( [ { label: 'Space', codes: [ 'Space' ] } ], 'Jump' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Run' );
 		push( [ { label: 'E', codes: [ 'KeyE' ] } ], 'Board' );
+		if ( flags.canScan ) push( [ { label: 'K', codes: [ 'KeyK' ] } ], 'Scan planet', true );
 
 	} else if ( mode === 'landed' ) {
 
@@ -494,6 +495,7 @@ export function keyHintsForMode( mode, flags = {} ) {
 		push( [ { label: 'E', codes: [ 'KeyE' ] } ], 'Walk' );
 		if ( flags.canShrink ) push( [ { label: 'Z', codes: [ 'KeyZ' ] } ], 'Shrink' );
 		if ( flags.canDive ) push( [ { label: 'B', codes: [ 'KeyB' ] } ], 'Dive' );
+		if ( flags.canScan ) push( [ { label: 'K', codes: [ 'KeyK' ] } ], 'Scan planet', true );
 
 	} else if ( mode === 'micro' ) {
 
@@ -509,6 +511,7 @@ export function keyHintsForMode( mode, flags = {} ) {
 		push( arrows, 'Steer' );
 		push( [ { label: 'Space', codes: [ 'Space' ] }, { label: 'X', codes: [ 'KeyX' ] } ], 'Climb / descend' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Boost' );
+		if ( flags.canScan ) push( [ { label: 'K', codes: [ 'KeyK' ] } ], 'Scan planet', true );
 
 	} else if ( mode === 'space' ) {
 
@@ -517,11 +520,13 @@ export function keyHintsForMode( mode, flags = {} ) {
 		push( arrows, 'Steer' );
 		push( [ { label: 'Space', codes: [ 'Space' ] }, { label: 'X', codes: [ 'KeyX' ] } ], 'Climb / descend' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Boost' );
+		if ( flags.canScan ) push( [ { label: 'K', codes: [ 'KeyK' ] } ], 'Scan planet', true );
 
 	} else if ( mode === 'entry' || mode === 'approach' || mode === 'landing' || mode === 'ascent' ) {
 
 		if ( flags.canCamera ) push( [ { label: 'V', codes: [ 'KeyV' ] } ], 'Camera' );
 		if ( flags.canNavChart ) push( [ { label: 'N', codes: [ 'KeyN' ] } ], 'Nav chart' );
+		if ( flags.canScan ) push( [ { label: 'K', codes: [ 'KeyK' ] } ], 'Scan planet' );
 
 	} else {
 
@@ -531,6 +536,7 @@ export function keyHintsForMode( mode, flags = {} ) {
 		push( arrows, 'Steer' );
 		push( [ { label: 'Space', codes: [ 'Space' ] }, { label: 'X', codes: [ 'KeyX' ] } ], 'Climb / descend' );
 		push( [ { label: 'Shift', codes: [ 'ShiftLeft', 'ShiftRight' ] } ], 'Boost' );
+		if ( flags.canScan ) push( [ { label: 'K', codes: [ 'KeyK' ] } ], 'Scan planet', true );
 
 	}
 
@@ -557,14 +563,13 @@ const HUD_CSS = `
 }
 
 .fhud-root {
-	position: fixed;
+	position: absolute;
 	inset: 0;
 	pointer-events: none;
 	user-select: none;
 	color: var( --hud-ink, #f1f5fb );
 	font-family: var( --hud-font, system-ui, sans-serif );
 	font-variant-numeric: tabular-nums;
-	z-index: 1;
 }
 .fhud-root[hidden] { display: none !important; }
 
@@ -573,6 +578,7 @@ const HUD_CSS = `
 	position: absolute;
 	top: max( 20px, env( safe-area-inset-top ) );
 	left: max( 24px, env( safe-area-inset-left ) );
+	z-index: 1;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -626,12 +632,136 @@ const HUD_CSS = `
 	color: var( --hud-ink, #f1f5fb );
 }
 
+/* Planet scan dock: shares the top-left dial geometry for both minimap and nav chart */
+.fhud-scan-dock {
+	position: absolute;
+	top: max( 20px, env( safe-area-inset-top ) );
+	left: max( 24px, env( safe-area-inset-left ) );
+	width: 180px;
+	height: 180px;
+	z-index: 3;
+	pointer-events: none;
+}
+.fhud-scan-dock[hidden] { display: none; }
+.fhud-scan-sweep {
+	position: absolute;
+	inset: 0;
+	border-radius: 50%;
+	overflow: hidden;
+	pointer-events: none;
+	display: none;
+}
+.fhud-scan-dock.scanning .fhud-scan-sweep {
+	display: block;
+}
+.fhud-scan-sweep::before {
+	content: '';
+	position: absolute;
+	inset: 2px;
+	border-radius: 50%;
+	background: conic-gradient(
+		from 0deg,
+		rgba( 184, 245, 232, 0 ) 0deg,
+		rgba( 184, 245, 232, 0.04 ) 255deg,
+		rgba( 184, 245, 232, 0.28 ) 332deg,
+		rgba( 216, 255, 247, 0.8 ) 357deg,
+		rgba( 244, 255, 252, 0.94 ) 360deg
+	);
+	animation: fhud-radar-sweep 700ms linear 1 forwards;
+}
+.fhud-scan-sweep::after {
+	content: '';
+	position: absolute;
+	inset: 2px;
+	border-radius: 50%;
+	border: 1.5px solid rgba( 184, 245, 232, 0.86 );
+	box-shadow: 0 0 12px rgba( 184, 245, 232, 0.45 );
+	animation: fhud-radar-ring 700ms ease-out 1 forwards;
+}
+@keyframes fhud-radar-sweep {
+	0% {
+		opacity: 0;
+		transform: rotate( 0deg );
+	}
+	12% {
+		opacity: 1;
+	}
+	86% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+		transform: rotate( 360deg );
+	}
+}
+@keyframes fhud-radar-ring {
+	0% {
+		opacity: 0.72;
+		transform: scale( 0.25 );
+	}
+	100% {
+		opacity: 0;
+		transform: scale( 1 );
+	}
+}
+.fhud-scan-btn {
+	position: absolute;
+	left: -4px;
+	bottom: 18px;
+	width: 34px;
+	height: 34px;
+	padding: 0;
+	display: grid;
+	place-items: center;
+	border-radius: 50%;
+	border: 1px solid rgba( 220, 236, 255, 0.34 );
+	background: rgba( 10, 18, 32, 0.76 );
+	color: var( --hud-accent, #b8f5e8 );
+	backdrop-filter: blur( 12px );
+	box-shadow: 0 4px 14px rgba( 2, 7, 18, 0.5 );
+	pointer-events: auto;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+.fhud-scan-btn[hidden] { display: none; }
+.fhud-scan-btn svg {
+	width: 18px;
+	height: 18px;
+	display: block;
+}
+.fhud-scan-btn:hover {
+	background: rgba( 18, 38, 54, 0.88 );
+	border-color: rgba( 206, 252, 242, 0.7 );
+	color: #ebfffb;
+}
+.fhud-scan-btn:focus-visible {
+	outline: 2px solid var( --hud-accent, #b8f5e8 );
+	outline-offset: 2px;
+}
+.fhud-scan-dock.scanning .fhud-scan-btn {
+	background: rgba( 22, 54, 62, 0.92 );
+	border-color: rgba( 194, 245, 235, 0.9 );
+	color: #f4fffd;
+}
+html[data-input="touch"] .fhud-scan-btn {
+	left: -9px;
+	bottom: 14px;
+	width: 44px;
+	height: 44px;
+}
+html[data-input="touch"] .fhud-scan-btn svg {
+	width: 21px;
+	height: 21px;
+}
+
 /* Right-edge altitude tape, tucked just left of #scale-ruler and its .sr-readout pill */
 .fhud-alt {
 	position: absolute;
 	top: 50%;
 	right: calc( max( 10px, env( safe-area-inset-right ) ) + var( --fhud-ruler-clear, 112px ) );
 	transform: translateY( -50% );
+	z-index: 1;
 	width: 92px;
 	height: 210px;
 }
@@ -728,6 +858,7 @@ const HUD_CSS = `
 	position: absolute;
 	left: max( 24px, env( safe-area-inset-left ) );
 	bottom: max( var( --fhud-status-base ), var( --fhud-status-min-bottom, 0px ) );
+	z-index: 1;
 	width: 236px;
 	max-width: calc( 100vw - 48px );
 	transition: bottom 0.2s ease;
@@ -839,6 +970,7 @@ const HUD_CSS = `
 /* Bottom-centre key hints: quiet, borderless single row aligned with the bottom baseline */
 .fhud-hints {
 	position: absolute;
+	z-index: 1;
 	left: var( --fhud-hints-left, 274px );
 	right: var( --fhud-hints-right, calc( min( 560px, 44vw ) + 40px ) );
 	bottom: var( --fhud-hints-bottom, max( 20px, env( safe-area-inset-bottom ) ) );
@@ -898,6 +1030,7 @@ const HUD_CSS = `
 	position: absolute;
 	top: 0;
 	left: 0;
+	z-index: 1;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -944,6 +1077,14 @@ const HUD_CSS = `
 	:root:not( [data-input="keyboard"] ):not( [data-input="gamepad"] ) .fhud-status-block {
 		bottom: max( var( --fhud-touch-lift ), var( --fhud-status-min-bottom, 0px ) );
 	}
+	:root:not( [data-input="keyboard"] ):not( [data-input="gamepad"] ) .fhud-scan-btn {
+		width: 44px;
+		height: 44px;
+	}
+	:root:not( [data-input="keyboard"] ):not( [data-input="gamepad"] ) .fhud-scan-btn svg {
+		width: 21px;
+		height: 21px;
+	}
 }
 
 /* Responsive compactness so screen zones never overlap */
@@ -982,6 +1123,20 @@ const HUD_CSS = `
 	.fhud-map-frame {
 		width: 132px;
 		height: 132px;
+	}
+	.fhud-scan-dock {
+		top: max( 12px, env( safe-area-inset-top ) );
+		left: max( 14px, env( safe-area-inset-left ) );
+		width: 132px;
+		height: 132px;
+	}
+	.fhud-scan-btn {
+		left: -6px;
+		bottom: 12px;
+	}
+	html[data-input="touch"] .fhud-scan-btn {
+		left: -8px;
+		bottom: 8px;
 	}
 	.fhud-alt {
 		width: 84px;
@@ -1024,6 +1179,19 @@ const HUD_CSS = `
 	.fhud-map-frame {
 		width: 100px;
 		height: 100px;
+	}
+	.fhud-scan-dock {
+		top: max( 10px, env( safe-area-inset-top ) );
+		width: 100px;
+		height: 100px;
+	}
+	.fhud-scan-btn {
+		left: -6px;
+		bottom: 8px;
+	}
+	html[data-input="touch"] .fhud-scan-btn {
+		left: -8px;
+		bottom: 4px;
 	}
 	.fhud-map-caption {
 		margin-top: -7px;
@@ -1260,6 +1428,69 @@ export function createFlightHud( { root, pilot } ) {
 	mapCaption.append( mapWorldEl, mapHeadingEl );
 	mapSection.append( mapFrame, mapCaption );
 
+	// 1b. Planet scan button and radar sweep docked to the top-left dial.
+	const scanDock = doc.createElement( 'div' );
+	scanDock.className = 'fhud-scan-dock';
+	scanDock.hidden = true;
+	const scanSweep = doc.createElement( 'div' );
+	scanSweep.className = 'fhud-scan-sweep';
+	scanSweep.setAttribute( 'aria-hidden', 'true' );
+	const scanButton = doc.createElement( 'button' );
+	scanButton.id = 'flight-scan';
+	scanButton.className = 'fhud-scan-btn';
+	scanButton.type = 'button';
+	scanButton.setAttribute( 'aria-haspopup', 'dialog' );
+	scanButton.setAttribute( 'aria-label', 'Scan planet' );
+	scanButton.title = 'Scan planet (K)';
+	scanButton.setAttribute( 'aria-keyshortcuts', 'K' );
+	scanButton.innerHTML =
+		'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+			'<path d="M12 21a9 9 0 1 1 6.36-2.64"/>' +
+			'<path d="M12 16.5a4.5 4.5 0 1 1 3.18-1.32"/>' +
+			'<path d="M12 12l6.2-6.2"/>' +
+			'<circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>' +
+		'</svg>';
+	scanDock.append( scanSweep, scanButton );
+
+	let scanTimer = 0;
+	function stopScanSweep() {
+
+		if ( scanTimer ) {
+
+			view?.clearTimeout?.( scanTimer );
+			scanTimer = 0;
+
+		}
+
+		scanDock.classList.remove( 'scanning' );
+
+	}
+
+	function triggerScanSweep( onComplete ) {
+
+		if ( scanTimer ) return;
+		const reduced = Boolean( view?.matchMedia?.( '(prefers-reduced-motion: reduce)' )?.matches );
+		if ( reduced || typeof view?.setTimeout !== 'function' ) {
+
+			onComplete?.();
+			return;
+
+		}
+
+		scanDock.classList.remove( 'scanning' );
+		scanDock.classList.add( 'scanning' );
+		scanTimer = view.setTimeout( () => {
+
+			scanTimer = 0;
+			scanDock.classList.remove( 'scanning' );
+			if ( ! container.hidden && ! scanDock.hidden && ! scanButton.hidden ) onComplete?.();
+
+		}, 700 );
+
+	}
+
+	scanButton._sweep = triggerScanSweep;
+
 	// 2. Right-edge altitude tape.
 	const altSection = doc.createElement( 'section' );
 	altSection.className = 'fhud-alt';
@@ -1367,7 +1598,7 @@ export function createFlightHud( { root, pilot } ) {
 	waypointTag.className = 'fhud-waypoint-tag';
 	waypointEl.append( waypointIcon, waypointTag );
 
-	container.append( mapSection, altSection, statusSection, hintsSection, waypointEl );
+	container.append( mapSection, scanDock, altSection, statusSection, hintsSection, waypointEl );
 	root.appendChild( container );
 
 	// Minimap canvas contexts, double-buffered sliced relief cache, and cached static bezel overlay.
@@ -1392,7 +1623,7 @@ export function createFlightHud( { root, pilot } ) {
 	const rgbScratch = [ 128, 128, 128 ];
 
 	// Event-driven geometry cache (ResizeObserver + resize) so update() never forces a layout reflow.
-	const defaultMapSize = ( w, h ) => h <= 440 ? 100 : ( w <= 720 || h <= 560 ) ? 132 : 180;
+	const defaultMapSize = ( w, h ) => h <= 480 ? 100 : ( w <= 720 || h <= 560 ) ? 132 : 180;
 	let viewportWidth = view?.innerWidth || 1280;
 	let viewportHeight = view?.innerHeight || 720;
 	let mapCssSize = defaultMapSize( viewportWidth, viewportHeight );
@@ -1421,6 +1652,7 @@ export function createFlightHud( { root, pilot } ) {
 	let lastTapeReading = NaN;
 	let lastTapeUnderwater = null;
 	let lastMapHidden = null;
+	let lastScanDockHidden = true;
 	let lastThrustBarHidden = null;
 	let lastHeatHidden = true;
 	let lastHeatScale = '';
@@ -1623,7 +1855,8 @@ export function createFlightHud( { root, pilot } ) {
 
 		const sig = mode + ':' + Number( !! flags.canLand ) + Number( !! flags.canDive ) +
 			Number( !! flags.canShrink ) + Number( !! flags.canCamera ) +
-			Number( !! flags.canFreeLook ) + Number( !! flags.canNavChart );
+			Number( !! flags.canFreeLook ) + Number( !! flags.canNavChart ) +
+			Number( !! flags.canScan );
 		if ( sig === hintSignature ) return;
 		hintSignature = sig;
 		hintsSection.replaceChildren();
@@ -2226,6 +2459,15 @@ export function createFlightHud( { root, pilot } ) {
 
 		}
 
+		const hasDial = state.mode !== 'micro' && ( Boolean( state.space ) || ! hideMap || root.classList.contains( 'chart-open' ) );
+		if ( ! hasDial !== lastScanDockHidden ) {
+
+			lastScanDockHidden = ! hasDial;
+			scanDock.hidden = ! hasDial;
+			if ( ! hasDial ) stopScanSweep();
+
+		}
+
 		if ( hideMap ) return;
 
 		if ( state.worldKey !== lastWorldKey ) {
@@ -2553,7 +2795,8 @@ export function createFlightHud( { root, pilot } ) {
 
 		if ( ! isTouch ) {
 
-			rebuildHints( state.mode || 'flight', state );
+			const canScan = ! scanDock.hidden && ! scanButton.hidden;
+			rebuildHints( state.mode || 'flight', canScan ? { ...state, canScan: true } : state );
 			updateKeyHighlights();
 
 		}
@@ -2570,6 +2813,7 @@ export function createFlightHud( { root, pilot } ) {
 
 		} else {
 
+			stopScanSweep();
 			resetMapState();
 			lastWorldKey = null;
 			clearHeld();
@@ -2589,6 +2833,7 @@ export function createFlightHud( { root, pilot } ) {
 
 		}
 
+		stopScanSweep();
 		resizeObserver?.disconnect();
 		listeners.abort();
 		for ( const node of replaced ) node.classList.remove( 'hud-replaced' );

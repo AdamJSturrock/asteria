@@ -31,7 +31,7 @@ const BASE = LIMIT.map( ( _, l ) => LIMIT.slice( 0, l ).reduce( ( a, b ) => a + 
 const TOTAL = LIMIT.reduce( ( a, b ) => a + b, 0 ), MAX_TILES = 8192;
 // Blocks clear out of the way of the eye, and in chase view of the hull and the line to it:
 // round the eye, round the hull for the sheet behind it, and off the line. Metres.
-const COCKPIT = [ 5, 0, 0 ], CHASE = [ 3, 45, 1.5 ];
+const COCKPIT = [ 5, 0, 0 ], CHASE = [ 6, 45, 1.5 ];
 // The hull's own shape, as an ellipsoid in the ship's frame, in metres: its centre and half widths.
 const HULL_CENTRE = new THREE.Vector3( 0, 22.6, - 0.4 ), HULL_HALF = new THREE.Vector3( 64, 19, 80 );
 // Grains too fine to draw stay in the sheet, except right around an eye down in the layer.
@@ -532,11 +532,11 @@ fn ringSparkle(dir: vec3f, light: vec3f) -> f32 {
 // Where the floor meets the horizon it thins into separate grains instead of
 // ending in a line: cells of the sky about a pixel across, fixed to the ring,
 // which thin and vary the more the closer to the horizon they lie. s: how far
-// below the horizon, as a sine. Returns cover and brightness.
+// from the horizon, as a sine; span: from how far it starts. Returns cover and brightness.
 const ringThin = wgslFn( `
-fn ringThin(dir: vec3f, s: f32) -> vec2f {
+fn ringThin(dir: vec3f, s: f32, span: f32) -> vec2f {
 	let size = max(length(fwidth(dir))*1.15,1e-5);
-	let t = 1.0-smoothstep(0.003,0.06,s);
+	let t = 1.0-smoothstep(0.003,span,s);
 	if (t <= 0.0) { return vec2f(1.0); }
 	let a = vec2f(atan2(dir.z,dir.x),asin(clamp(dir.y,-1.0,1.0)));
 	let c = bitcast<vec2u>(vec2i(floor(a/size)));
@@ -937,7 +937,10 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		// From inside the layer the material near the eye lies in the shade of what is above it, as the blocks do.
 		const shade = mix( float( 1 ), dim, float( 1 ).sub( smoothstep( HAZE * 0.5, HAZE, d ) ) );
 		// Towards the horizon the floor thins into grains.
-		const thin = ringThin( { dir: rel.normalize(), s: rel.y.abs().div( d.max( 1e-3 ) ) } );
+		// Seen from its shadowed side the ring's edge has no bright haze to merge
+		// into, so it thins out over a wider band, the planet showing between grains.
+		const below = select( drop.y.negate().mul( sun.y ).lessThan( 0 ), float( 1 ), float( 0 ) );
+		const thin = ringThin( { dir: rel.normalize(), s: rel.y.abs().div( d.max( 1e-3 ) ), span: mix( float( 0.06 ), float( 0.13 ), below ) } );
 		const day = colour.rgb.mul( grain.y ).mul( shade ).mul( thin.y );
 		material.colorNode = day.add( sunlight.mul( ringGlint( { at: rel, anchor, light: sun } ).mul( low ).mul( 9 ) ) ).mul( gain ?? 1 );
 		// Its grain thins it only where the ring is thin: never see stars through a dense one.
@@ -967,19 +970,21 @@ export function createRingField( { planet, eye, light, sunlight, gain = null } )
 		// From the side away from the sun the dust is in the ring's shadow, lit
 		// only by sunlight scattered through the ring: a faint glow, not none.
 		const shadowed = select( height.mul( sun.y ).lessThan( 0 ), float( 1 ), float( 0 ) );
-		const faint = sunlight.mul( vec3( 0.85, 0.8, 0.72 ) ).mul( shadowed.mul( 0.016 ) );
+		const faint = sunlight.mul( vec3( 0.85, 0.8, 0.72 ) ).mul( shadowed.mul( 0.05 ) );
 		const bright = glow.rgb.mul( mix( float( 1 ), dim, smoothstep( 0.05, 0.4, rise ) ) ).max( faint ).mul( forward );
-		// The haze ends a little below the horizon, where it has faded away.
-		const hazy = ringHaze( { dir: view, height, tau } ).mul( smoothstep( - 0.06, - 0.035, rise ) );
-		// Grains catch the sun where the haze is.
-		const spark = ringSparkle( { dir: view, light: sun } ).mul( smoothstep( 0.03, 0.4, hazy ) ).mul( 0.85 );
-		const cover = hazy.max( spark );
+		// The haze fades out a little past the horizon, towards the plane.
+		const hazy = ringHaze( { dir: view, height, tau } ).mul( smoothstep( - 0.1, - 0.02, rise ) );
+		// Grains catch the sun where the haze is; in the ring's shadow, barely.
+		const spark = ringSparkle( { dir: view, light: sun } ).mul( smoothstep( 0.03, 0.4, hazy ) ).mul( mix( float( 0.85 ), float( 0.08 ), shadowed ) );
+		// Dust in shadow adds its faint light but hides little of what is behind it.
+		const hides = hazy.mul( mix( float( 1 ), float( 0.3 ), shadowed ) );
+		const cover = hides.max( spark );
 		veil.colorNode = mix( bright, vec3( bright.dot( vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.3 ).mul( 1.15 ).mul( hazy )
 			.add( sunlight.mul( spark ).mul( 7 ) ).div( cover.max( 1e-3 ) ).mul( gain ?? 1 );
 		veil.opacityNode = cover;
 		// Only the half of the sky away from the plane, and a thin band below the
 		// horizon: towards the plane the sheet and blocks stand for the ring.
-		const dome = new THREE.SphereGeometry( 1, 64, 20, 0, Math.PI * 2, 0, Math.PI / 2 + 0.065 );
+		const dome = new THREE.SphereGeometry( 1, 64, 22, 0, Math.PI * 2, 0, Math.PI / 2 + 0.11 );
 		const haze = new THREE.Mesh( dome, veil );
 		haze.name = 'Ring haze near';
 		haze.frustumCulled = false;

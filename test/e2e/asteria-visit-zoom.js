@@ -143,6 +143,13 @@ function makeDefaultEnv( { currentGalaxy = 0, diameterMap = { 0: 100 }, mass = 4
 
 	const regionSalt = atlasHash( regionId );
 	const localHash = id => ! regionId && id === 0 ? 0 : atlasHash( id ^ regionSalt );
+	// The page identifies galaxies by grid address; in this test ids are
+	// indices in the current cell, and the Milky Way is index 0 of cell 0.
+	const galaxyCell = () => regionId;
+	const galaxyIndex = id => id;
+	const isMilkyWay = id => ! regionId && id === 0;
+	const galaxySeed = id => isMilkyWay( id ) ? 0 : atlasHash( id ^ regionSalt );
+	const surveyHash = atlasHash;
 
 	const camera = {
 		aspect,
@@ -157,7 +164,13 @@ function makeDefaultEnv( { currentGalaxy = 0, diameterMap = { 0: 100 }, mass = 4
 		camera,
 		nearbyBinary,
 		regionId,
-		localHash
+		localHash,
+		isMilkyWay,
+		galaxySeed,
+		surveyHash,
+		galaxyCell,
+		galaxyIndex,
+		homeDestinations: {}
 	};
 
 }

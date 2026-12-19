@@ -9,57 +9,66 @@ import {
 
 // Packed forest LOD. Millimetre-scale XYZ, repeating bark UVs or normalized leaf UVs,
 // canopy occlusion, then the bark index buffer. Foliage uses a regular quad pattern.
+const decodedParts = [];
 function readPart( index ) {
 
-	const leaf = index % 2 === 1;
-	const bytes = Uint8Array.from( atob( species[ index ] ), c => c.charCodeAt( 0 ) );
-	const stream = new DataView( bytes.buffer );
-	const count = stream.getUint16( 0, true ), elements = stream.getUint16( 2, true );
-	const side = leaf ? 128 : 64;
-	const pixels = new Uint8Array( side * side * 4 );
-	let cursor = 4;
-	for ( let i = 0; i < pixels.length; i += 4 ) {
+	let decoded = decodedParts[ index ];
+	if ( ! decoded ) {
 
-		const texel = bytes[ cursor ++ ];
-		pixels[ i ] = pixels[ i + 1 ] = pixels[ i + 2 ] = ( texel & 240 ) + 8;
-		pixels[ i + 3 ] = ( texel & 15 ) * 17;
+		const leaf = index % 2 === 1;
+		const bytes = Uint8Array.from( atob( species[ index ] ), c => c.charCodeAt( 0 ) );
+		const stream = new DataView( bytes.buffer );
+		const count = stream.getUint16( 0, true ), elements = stream.getUint16( 2, true );
+		const side = leaf ? 128 : 64;
+		const pixels = new Uint8Array( side * side * 4 );
+		let cursor = 4;
+		for ( let i = 0; i < pixels.length; i += 4 ) {
+
+			const texel = bytes[ cursor ++ ];
+			pixels[ i ] = pixels[ i + 1 ] = pixels[ i + 2 ] = ( texel & 240 ) + 8;
+			pixels[ i + 3 ] = ( texel & 15 ) * 17;
+
+		}
+
+		const position = new Float32Array( count * 3 ), uv = new Float32Array( count * 2 ), color = new Float32Array( count * 3 );
+		const palette = [ 0xffdbb9, 0xc5ff79, 0xf2f3ef, 0xcfff86, 0xffbf90, 0x9afd9b, 0xffddbe, 0xa1ffd7 ];
+		const tint = new THREE.Color( palette[ index ] );
+		for ( let i = 0; i < count; i ++ ) {
+
+			for ( let j = 0; j < 3; j ++, cursor += 2 ) position[ i * 3 + j ] = stream.getInt16( cursor, true ) / 1024;
+			for ( let j = 0; j < 2; j ++ ) {
+
+				uv[ i * 2 + j ] = leaf ? bytes[ cursor ] / 255 : stream.getInt16( cursor, true ) / 128;
+				cursor += leaf ? 1 : 2;
+
+			}
+
+			const light = ( 0.45 + bytes[ cursor ++ ] / 185 ) * ( leaf ? 1.48 : 1 );
+			color[ 3 * i ] = light * tint.r;
+			color[ 3 * i + 1 ] = light * tint.g;
+			color[ 3 * i + 2 ] = light * tint.b;
+
+		}
+
+		const indices = new Uint16Array( elements || count / 4 * 6 );
+		const corners = [ 0, 1, 3, 0, 3, 2 ];
+		for ( let i = 0; i < indices.length; i ++ ) {
+
+			indices[ i ] = leaf ? Math.floor( i / 6 ) * 4 + corners[ i % 6 ] : stream.getUint16( cursor + i * 2, true );
+
+		}
+
+		decoded = decodedParts[ index ] = { leaf, side, pixels, position, uv, color, indices };
 
 	}
 
+	const { leaf, side, pixels, position, uv, color, indices } = decoded;
 	const map = new THREE.DataTexture( pixels, side, side );
 	map.wrapS = map.wrapT = THREE.RepeatWrapping;
 	map.colorSpace = THREE.SRGBColorSpace;
 	map.magFilter = THREE.LinearFilter;
 	map.minFilter = THREE.LinearMipmapLinearFilter;
 	map.generateMipmaps = map.needsUpdate = true;
-
-	const position = new Float32Array( count * 3 ), uv = new Float32Array( count * 2 ), color = new Float32Array( count * 3 );
-	const palette = [ 0xffdbb9, 0xc5ff79, 0xf2f3ef, 0xcfff86, 0xffbf90, 0x9afd9b, 0xffddbe, 0xa1ffd7 ];
-	const tint = new THREE.Color( palette[ index ] );
-	for ( let i = 0; i < count; i ++ ) {
-
-		for ( let j = 0; j < 3; j ++, cursor += 2 ) position[ i * 3 + j ] = stream.getInt16( cursor, true ) / 1024;
-		for ( let j = 0; j < 2; j ++ ) {
-
-			uv[ i * 2 + j ] = leaf ? bytes[ cursor ] / 255 : stream.getInt16( cursor, true ) / 128;
-			cursor += leaf ? 1 : 2;
-
-		}
-
-		const light = ( 0.45 + bytes[ cursor ++ ] / 185 ) * ( leaf ? 1.48 : 1 );
-		color[ 3 * i ] = light * tint.r;
-		color[ 3 * i + 1 ] = light * tint.g;
-		color[ 3 * i + 2 ] = light * tint.b;
-
-	}
-
-	const indices = new Uint16Array( elements || count / 4 * 6 );
-	const corners = [ 0, 1, 3, 0, 3, 2 ];
-	for ( let i = 0; i < indices.length; i ++ ) {
-
-		indices[ i ] = leaf ? Math.floor( i / 6 ) * 4 + corners[ i % 6 ] : stream.getUint16( cursor + i * 2, true );
-
-	}
 
 	const geometry = new THREE.BufferGeometry();
 	geometry.setIndex( new THREE.BufferAttribute( indices, 1 ) );
@@ -146,7 +155,7 @@ function meadow( flowers, foliage ) {
 // Cache only CPU data across landings. Each world owns its GPU resources.
 const projections = [];
 
-export function createFlora( { scene, planet, radius, seed, terrain, camera, sun, alien = false } ) {
+export function createFlora( { scene, planet, radius, seed, terrain, camera, sun, alien = false, staged = false } ) {
 
 	if ( planet.surface !== 'earth' && planet.surface !== 'ocean' ) return { update() {}, dispose() {} };
 
@@ -265,6 +274,7 @@ export function createFlora( { scene, planet, radius, seed, terrain, camera, sun
 	// The same woods from the canopy's edge to the horizon (AsteriaForest.js).
 	const forest = alien ? null : createForest( { scene, camera, planet, radius, seed, terrain, sun, kinds: own ? own.length : 4, shares: own ? [ 0.4, 0.66, 0.84, 0.93, 1 ] : null } );
 	const queue = [];
+	const builtIn = [];
 	let disposed = false;
 	if ( alien ) {
 
@@ -283,7 +293,21 @@ export function createFlora( { scene, planet, radius, seed, terrain, camera, sun
 
 		} ) );
 
+	} else if ( staged ) {
+
+		for ( let k = 0; k < species.length; k += 2 ) builtIn.push( k );
+
 	} else for ( let k = 0; k < species.length; k += 2 ) addKind( [ readPart( k ), readPart( k + 1 ) ], k );
+
+	function step() {
+
+		if ( ! builtIn.length ) return false;
+		const k = builtIn.shift();
+		addKind( [ readPart( k ), readPart( k + 1 ) ], k );
+		treeX = canopyX = Infinity;
+		return true;
+
+	}
 
 	// Stands of one species, with a few strangers in between.
 	const shares = [ 0.4, 0.66, 0.84, 0.93, 1 ];
@@ -514,7 +538,8 @@ export function createFlora( { scene, planet, radius, seed, terrain, camera, sun
 	function update( x, z, altitude, time, craft = null ) {
 
 		// Unpack one species a frame, in order, so the mix stays the same.
-		if ( ! alien && own && kinds.length < own.length ) {
+		if ( builtIn.length ) step();
+		else if ( ! alien && own && kinds.length < own.length ) {
 
 			const at = queue.findIndex( item => item.order === kinds.length );
 			if ( at >= 0 ) {
@@ -595,7 +620,11 @@ export function createFlora( { scene, planet, radius, seed, terrain, camera, sun
 
 	}
 
-	return { update, dispose, forest };
+	return { update, step, dispose, forest, get pending() {
+
+		return builtIn.length > 0;
+
+	} };
 
 }
 

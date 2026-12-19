@@ -666,8 +666,12 @@ export function createForestField( {
 	 *  for them, once the GPU reports them. One timer over every step would also
 	 *  count the GPU waiting between them. Drawing is left untimed: Apple GPUs
 	 *  overlap one frame's drawing with the next, so its timestamps overstate it. */
+	let warming = null, computeWarmed = false;
+
 	function search( renderer ) {
 
+		if ( warming ) return;
+		computeWarmed = true;
 		const list = steps( renderer );
 		if ( ! timer.gpu && renderer.backend?.isWebGPUBackend && renderer.backend.device?.features.has( 'timestamp-query' ) ) timer.gpu = new THREE.GPUTimer( renderer );
 		// Reading the GPU's clock back costs a little; sample one frame in `every`.
@@ -717,7 +721,15 @@ export function createForestField( {
 	/** Build the search's compute shaders ahead of its first frame. */
 	function warm( renderer ) {
 
-		return renderer.compileComputeAsync?.( [ reset, blocksPass, aim, treesPass, everyPass, finish ] );
+		if ( warming || computeWarmed || ! renderer?.compileComputeAsync ) return warming;
+		warming = Promise.resolve( renderer.compileComputeAsync( [ reset, blocksPass, aim, treesPass, everyPass, finish ] ) )
+			.finally( () => {
+
+				warming = null;
+				computeWarmed = true;
+
+			} );
+		return warming;
 
 	}
 

@@ -1039,6 +1039,7 @@ describe( 'sound and help helpers', () => {
 			'micro-up': [ 'X' ],
 			'micro-full': [ 'G' ],
 			'board': [ 'E' ],
+			'walk-jump': [ 'Space' ],
 			'touchdown': [ 'L' ],
 			'takeoff': [ 'Space' ],
 			'flight-camera': [ 'V' ],

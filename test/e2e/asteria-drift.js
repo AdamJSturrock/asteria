@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
 	AU_PER_DAY, GALAXY_SYSTEM_FLOOR, NORTH_CELESTIAL_POLE, NORTH_ECLIPTIC_POLE, SYSTEM_TIME_MODES, discTurn, driftRandom,
 	driftScale, flatSpeed, galacticAxes, galacticDirection, galacticVelocity, galaxyClockWeight, systemPlane, trailPoint,
-	trailSamples, trailSpan
+	trailSamples, trailSpan, zoomGalaxyClockWeight
 } from '../../examples/jsm/asteria/AsteriaDrift.js';
 import { positionAt } from '../../examples/jsm/asteria/AsteriaOrbits.js';
 
@@ -173,5 +173,21 @@ const turnMinutes = ( Math.abs( turnAngleAt( 1800 ) ) / ( 2 * Math.PI ) );
 assert( turnMinutes > 0.75 && turnMinutes < 1.5, 'Milky Way full turn from t=0 takes 20-40 minutes: ' + ( 30 / turnMinutes ).toFixed( 1 ) + ' min' );
 const steadyTurnSeconds = 2 * Math.PI / ( Math.abs( discTurn( 10001, 54, - 1 ) - discTurn( 10000, 54, - 1 ) ) * GALAXY_SYSTEM_FLOOR );
 assert( steadyTurnSeconds >= 1200 && steadyTurnSeconds <= 2400, 'steady Milky Way full turn in 20-40 minutes: ' + ( steadyTurnSeconds / 60 ).toFixed( 1 ) + ' min' );
+
+// Zoom-scaled galactic and cosmic-web clock: calm inside star systems and next
+// to nearby stars, ramping up smoothly to full rotation at galaxy scale and
+// slightly faster across the cosmic web.
+near( zoomGalaxyClockWeight( 0.001, 1 ), 0, 1e-12, 'solar system scale holds stars still' );
+near( zoomGalaxyClockWeight( 10, 1 ), 0, 1e-12, 'individual star close-up holds stars still' );
+const cluster = zoomGalaxyClockWeight( 200, 1 );
+const arm = zoomGalaxyClockWeight( 5000, 1 );
+const galaxy = zoomGalaxyClockWeight( 200000, 1 );
+const localGroup = zoomGalaxyClockWeight( 3e6, 1 );
+const cosmicWeb = zoomGalaxyClockWeight( 5e8, 1 );
+assert( cluster > 0 && cluster < 0.15, 'star cluster drifts gently: ' + cluster );
+assert( arm > cluster && arm < galaxy, 'spiral arm scales smoothly between cluster and galaxy' );
+near( galaxy, 1, 1e-12, 'whole-galaxy view keeps unity speed' );
+assert( localGroup > galaxy && cosmicWeb > localGroup && cosmicWeb <= 2.21, 'intergalactic scale gently accelerates' );
+near( zoomGalaxyClockWeight( 200000, 0 ), 0, 1e-12, 'outsideWeight=0 always stops galaxy clock' );
 
 console.log( 'asteria-drift: ok' );

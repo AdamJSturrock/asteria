@@ -629,6 +629,7 @@
 					<button id="micro-up" type="button" aria-keyshortcuts="X" title="Hold to grow (X)" hidden>▲ Grow</button>
 					<button id="micro-full" type="button" class="burn" aria-keyshortcuts="G" title="Return to full size (G)" hidden>Full size</button>
 					<button id="board" type="button" class="burn" aria-keyshortcuts="E" title="Board ship (E)">Board ship</button>
+					<button id="walk-jump" type="button" aria-keyshortcuts="Space" title="Jump (Space)" hidden>Jump</button>
 					<button id="manual" type="button" class="burn">Take control</button>
 					<button id="touchdown" type="button" aria-keyshortcuts="L" title="Land (L)" class="burn">Land</button>
 					<button id="takeoff" type="button" aria-keyshortcuts="Space" title="Lift off (Space)">Lift off</button>
@@ -886,7 +887,7 @@
 				<label for="gs-motion" title="Zoom out from a star system to see the paths its planets trace as it moves through the galaxy">Motion through galaxy
 					<select id="gs-motion"><option value="styled">Stylised</option><option value="real">Realistic</option><option value="off">Off</option></select>
 				</label>
-				<label for="gs-system-time" title="Animate planet orbits, the galactic trail and the slow turn of the galaxy while viewing a star system">Time in systems
+				<label for="gs-system-time" title="Scale orbital, stellar and galactic motion smoothly by your zoom level, or keep fixed realistic time">Time in systems
 					<select id="gs-system-time"><option value="styled">Stylised</option><option value="real">Realistic</option></select>
 				</label>
 				<label for="gs-belts" title="Fly into an asteroid belt to see it crowded with rock, or nearly empty as real belts are">Asteroid belts
@@ -966,7 +967,7 @@
 		</script>
 		<script type="module">
 			import * as THREE from 'three/webgpu';
-			import { scaleSystem, positionAt, solarMoons, orbitalSpeedKmS, systemTimeRate, advanceMoonDays, AU_KM } from 'three/addons/asteria/AsteriaOrbits.js';
+			import { scaleSystem, positionAt, solarMoons, orbitalSpeedKmS, systemTimeRate, zoomSystemTimeRate, advanceMoonDays, AU_KM, SYSTEM_MAX_DAYS_PER_SECOND } from 'three/addons/asteria/AsteriaOrbits.js';
 			import { createPhotometry } from 'three/addons/asteria/AsteriaPhotometry.js';
 			import { createHologram } from 'three/addons/asteria/AsteriaHologram.js';
 			import { createPlanetScanner } from 'three/addons/asteria/AsteriaScanner.js';
@@ -984,7 +985,7 @@
 			import { createBeltField } from 'three/addons/asteria/AsteriaBeltField.js';
 			import { createSmallBodies } from 'three/addons/asteria/AsteriaBelts.js';
 			import { beltSource, createDebris } from 'three/addons/asteria/AsteriaDebris.js';
-			import { MOTION_MODES, SYSTEM_TIME_MODES, discTurn, driftRandom, driftScale, flatSpeed, galacticAxes as galacticFrame, galacticVelocity, galaxyClockWeight, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
+			import { MOTION_MODES, SYSTEM_TIME_MODES, discTurn, driftRandom, driftScale, flatSpeed, galacticAxes as galacticFrame, galacticVelocity, galaxyClockWeight, zoomGalaxyClockWeight, systemPlane } from 'three/addons/asteria/AsteriaDrift.js';
 			import { createTrails } from 'three/addons/asteria/AsteriaTrails.js';
 			import { createFlightAudio, clampVolume, rampGain } from 'three/addons/asteria/AsteriaSound.js';
 			import { createHelp } from 'three/addons/asteria/AsteriaHelp.js';
@@ -4085,7 +4086,8 @@
 			const webOrigin = uniform( new THREE.Vector3() );
 			const skyRange = uniform( 15000 );
 			const skyTime = uniform( 0 );
-			let orbitalDays = 0;
+			let orbitalDays = 0, nucleusTime = 0;
+			let smoothedDaysPerSecond = 1 / 60;
 			const spinDays = [ 58.646, - 243.025, 0.99727, 1.02596, 0.41354, 0.444, - 0.7183, 0.6713 ];
 			const lookbackTexels = new Uint8Array( 256 * 4 );
 			const lightConeMap = new THREE.DataTexture( lookbackTexels, 256, 1 );
@@ -6705,7 +6707,7 @@
 				const angle = Math.atan2( - normalView.x, normalView.y );
 				discAxis.value.set( Math.cos( angle ), Math.sin( angle ) );
 				const tilt = Math.asin( THREE.MathUtils.clamp( camera.position.y / camera.position.length(), - 1, 1 ) );
-				lensView.value.set( tilt, Math.atan2( camera.position.x, camera.position.z ), skyTime.value, radiusPixels );
+				lensView.value.set( tilt, Math.atan2( camera.position.x, camera.position.z ), nucleusTime, radiusPixels );
 				if ( binary ) {
 
 					// A circular orbit in the local XZ plane. Project once per frame.
@@ -6714,7 +6716,7 @@
 					// Accelerated presentation clock, as for stellar orbits. Keep
 					// close pairs from aliasing and massive pairs visibly in motion.
 					const cycle = THREE.MathUtils.clamp( binary.period / 1440, 12, 48 );
-					const phase = 0.2 + skyTime.value * turn / cycle;
+					const phase = 0.2 + nucleusTime * turn / cycle;
 					pairDirection.set( Math.cos( phase ), 0, Math.sin( phase ) )
 						.transformDirection( camera.matrixWorldInverse ).multiplyScalar( binary.separation );
 					const { x, y, z } = pairDirection;
@@ -7088,7 +7090,7 @@
 				flying = false;
 				dustOn = true;
 				seconds = 0;
-				skyTime.value = orbitalDays = 0;
+				skyTime.value = orbitalDays = nucleusTime = 0;
 				dirty = true;
 				frozen = false;
 				choose( 'auto' );
@@ -8482,21 +8484,23 @@
 
 				}
 
-				// Yield to the camera flight between short batches of scanlines.
+				// Yield to the camera flight between short batches of scanlines, and
+				// pause background preloads for other worlds while actively flying.
 				async function promote() {
 
 					let row = 0;
 					while ( row < h ) {
 
+						while ( expedition?.active ) await new Promise( resolve => setTimeout( resolve, 150 ) );
 						const begin = performance.now();
 						do {
 
 							paint( row, row + 4 );
 							row += 4;
 
-						} while ( row < h && performance.now() - begin < ( preload ? 1.4 : 4 ) );
+						} while ( row < h && performance.now() - begin < ( preload ? 1.4 : 2.5 ) );
 
-						if ( row < h ) await new Promise( resolve => preload ? requestAnimationFrame( resolve ) : setTimeout( resolve, 0 ) );
+						if ( row < h ) await new Promise( resolve => requestAnimationFrame( resolve ) );
 
 					}
 
@@ -9716,10 +9720,14 @@
 				} );
 				overview.dataset.stars = binary ? 2 : 1;
 				orbitalScene.add( group );
+				const periods = planets.map( planet => planet.period ).filter( p => p > 0 );
+				const innerPeriod = binary?.period > 0 ? Math.min( binary.period, ...periods ) : ( periods.length ? Math.min( ...periods ) : 0 );
+				const starMass = ( star.mass || 1 ) + ( binary?.secondary || 0 );
 				const system = {
 					group, star, center, sunMesh, corona, protostar, binary, suns, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback, small, irradiance, luminosity,
 					au, radius, outerRadius, selected: - 1, moon: - 1, focus: new THREE.Vector3(), origin: new THREE.Vector3(), anchored: false, weight: 0,
 					motion, trails, drift: null, driftVelocity: new THREE.Vector3(),
+					innerPeriod, starMass,
 					timeRate: systemTimeRate( planets.map( planet => planet.period ), binary?.period || 0 )
 				};
 				system.photometry = createPhotometry( system );
@@ -10149,7 +10157,7 @@
 
 						// Cap a moon's drawn speed only during the time-lapse. Outside it, and
 						// after a jump such as the Timeline, moons rejoin the real clock.
-						const jump = Math.abs( deltaDays ) > 4 * dt * planetary.timeRate + 1;
+						const jump = Math.abs( deltaDays ) > 4 * dt * Math.max( planetary.timeRate, SYSTEM_MAX_DAYS_PER_SECOND ) + 1;
 						if ( moon.days === undefined || systemTimeBlend <= 0 || jump ) moon.days = days;
 						else moon.days = advanceMoonDays( moon.days, deltaDays, moon.period, dt );
 						positionAt( moon.mesh.position, moon, moon.days, moon.phase, moon.tilt, moon.d * size ).applyQuaternion( tilt ).add( mesh.position );
@@ -11524,15 +11532,91 @@
 					const targetBlend = inOrbitView ? planetary.weight : 0;
 					systemTimeBlend += Math.sign( targetBlend - systemTimeBlend ) * Math.min( Math.abs( targetBlend - systemTimeBlend ), dt );
 					const systemEase = THREE.MathUtils.smoothstep( systemTimeBlend, 0, 1 );
-					// Ease out of the galaxy time-lapse as we enter a star system, keeping
-					// a small floor in Stylised orbit view so the Milky Way turns calmly.
-					const galaxyDt = dt * galaxyClockWeight( galaxyWeight(), systemEase );
+					// Scale galactic and intergalactic motion by the camera's zoom distance:
+					// calm inside star systems & near stars, full speed at galaxy scale,
+					// and gently accelerated across the cosmic web.
+					const spanLy = camera.position.distanceTo( controls.target ) * 1000 / scaleFactor.value;
+					const galaxyRate = systemTimeMode === 'real' ?
+						galaxyClockWeight( galaxyWeight(), 0 ) :
+						zoomGalaxyClockWeight( spanLy, galaxyWeight() );
+					const galaxyDt = dt * galaxyRate;
 					if ( ! systemFlight?.heading ) seconds += galaxyDt * design.speed;
 					flightTime += dt;
+					nucleusTime += dt;
 					skyTime.value += galaxyDt;
 					const baseDaysPerSecond = expedition.cruising ? 1 / 86400 : 1 / 60;
-					const daysPerSecond = planetary ? THREE.MathUtils.lerp( baseDaysPerSecond, planetary.timeRate, systemEase ) : baseDaysPerSecond;
-					orbitalDays += dt * daysPerSecond;
+					let targetDaysPerSecond = baseDaysPerSecond;
+					if ( planetary && systemEase > 0 ) {
+
+						const distToTarget = camera.position.distanceTo( controls.target );
+						const au = planetary.au || unitsPerAU();
+						let cameraDistAU = distToTarget / au;
+						let bodyRadiusAU = 0, spinDays = 0, planetMass = 0, isMoon = false, moonPeriod = 0;
+						const host = planetary.bodies[ planetary.selected ];
+						const focusedMoon = host?.moons[ planetary.moon ];
+						if ( focusedMoon ) {
+
+							bodyRadiusAU = focusedMoon.size * host.size;
+							isMoon = true;
+							moonPeriod = focusedMoon.period;
+
+						} else if ( host ) {
+
+							bodyRadiusAU = host.size;
+							spinDays = host.spin;
+							planetMass = host.moons.length ? host.planet.mass : 0;
+
+						} else {
+
+							// Even in overview, slow down smoothly if the camera zooms close to any planet.
+							let bestRatio = 180;
+							for ( const body of planetary.bodies ) {
+
+								const dist = camera.position.distanceTo( body.worldCenter );
+								const ratio = body.worldSize > 0 ? dist / body.worldSize : Infinity;
+								if ( ratio < bestRatio ) {
+
+									bestRatio = ratio;
+									cameraDistAU = dist / au;
+									bodyRadiusAU = body.size;
+									spinDays = body.spin;
+									planetMass = body.moons.length ? body.planet.mass : 0;
+
+								}
+
+							}
+
+						}
+
+						const zoomRate = zoomSystemTimeRate( {
+							cameraDistAU,
+							starMass: planetary.starMass,
+							innerPeriod: planetary.innerPeriod,
+							baseRate: planetary.timeRate,
+							bodyRadiusAU,
+							spinDays,
+							planetMass,
+							isMoon,
+							moonPeriod
+						} );
+						targetDaysPerSecond = baseDaysPerSecond * ( Math.max( 1e-6, zoomRate ) / baseDaysPerSecond ) ** systemEase;
+
+					}
+
+					// Smoothly damp orbital clock rate in log space so zooming in/out never jerks.
+					if ( dt > 0 && smoothedDaysPerSecond > 0 && targetDaysPerSecond > 0 ) {
+
+						const logNow = Math.log( smoothedDaysPerSecond );
+						const logGoal = Math.log( targetDaysPerSecond );
+						smoothedDaysPerSecond = Math.exp( THREE.MathUtils.damp( logNow, logGoal, 8, dt ) );
+
+					} else {
+
+						smoothedDaysPerSecond = targetDaysPerSecond;
+
+					}
+
+					orbitalDays += dt * smoothedDaysPerSecond;
 					dirty = true;
 
 				}
@@ -12597,7 +12681,7 @@
 				if ( query.has( 'time' ) ) {
 
 					const at = Number( query.get( 'time' ) );
-					skyTime.value = orbitalDays = seconds = Number.isFinite( at ) ? at : 0;
+					skyTime.value = orbitalDays = seconds = nucleusTime = Number.isFinite( at ) ? at : 0;
 					frozen = true;
 
 				}

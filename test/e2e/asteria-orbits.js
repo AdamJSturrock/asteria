@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { Vector3 } from 'three/webgpu';
 import {
 	AU_KM, MOON_MIN_ORBIT_SECONDS, REALISTIC_DAYS_PER_SECOND, SYSTEM_MAX_DAYS_PER_SECOND, SYSTEM_MIN_ORBIT_SECONDS,
-	SYSTEM_ORBIT_SECONDS, advanceMoonDays, orbitalSpeedKmS, positionAt, scaleSystem, solarMoons, systemTimeRate
+	SYSTEM_ORBIT_SECONDS, advanceMoonDays, orbitalSpeedKmS, positionAt, scaleSystem, solarMoons, systemTimeRate,
+	zoomSystemTimeRate
 } from '../../examples/jsm/asteria/AsteriaOrbits.js';
 
 function near( actual, expected, tolerance = 1e-10 ) {
@@ -87,3 +88,24 @@ near( ( phobosNext - 10 ) / dt, 0.3187 / MOON_MIN_ORBIT_SECONDS, 1e-12 );
 const ioNext = advanceMoonDays( 10, solStep, 1.769, dt );
 near( ( ioNext - 10 ) / dt, 1.769 / MOON_MIN_ORBIT_SECONDS, 1e-12 );
 near( advanceMoonDays( 10, solStep, 0.3187, 0 ), 10 + solStep );
+
+// Zoom-scaled orbital speed: calm close to planets and moons, faster when
+// zoomed out to inner and outer planetary orbits, and monotonic with zoom.
+const earthR = 6371 / AU_KM;
+const jupiterR = 69911 / AU_KM;
+const moonR = 1737.4 / AU_KM;
+const earthClose = zoomSystemTimeRate( { cameraDistAU: 6.8 * earthR, starMass: 1, innerPeriod: 87.969, baseRate: solRate, bodyRadiusAU: earthR, spinDays: 1, planetMass: 1 } );
+const earthMoons = zoomSystemTimeRate( { cameraDistAU: 80 * earthR, starMass: 1, innerPeriod: 87.969, baseRate: solRate, bodyRadiusAU: earthR, spinDays: 1, planetMass: 1 } );
+const innerSystem = zoomSystemTimeRate( { cameraDistAU: 3.25, starMass: 1, innerPeriod: 87.969, baseRate: solRate } );
+const outerSystem = zoomSystemTimeRate( { cameraDistAU: 100, starMass: 1, innerPeriod: 87.969, baseRate: solRate } );
+assert( earthClose > 0.008 && earthClose < 0.025, 'Earth close-up turns calmly (~1 rev per 40-120 s): ' + earthClose );
+assert( earthMoons > earthClose * 2 && earthMoons < innerSystem, 'Planet + moon view sits between close-up and inner system: ' + earthMoons );
+assert( innerSystem > solRate && outerSystem > innerSystem, 'Zooming out speeds up planetary orbits monotonically' );
+assert( 87.969 / outerSystem >= 2.5 - 1e-9, 'Innermost planet does not strobe even at full outer-system zoom' );
+const jupiterClose = zoomSystemTimeRate( { cameraDistAU: 6.8 * jupiterR, starMass: 1, innerPeriod: 87.969, baseRate: solRate, bodyRadiusAU: jupiterR, spinDays: 0.41, planetMass: 317.8 } );
+const jupiterMoons = zoomSystemTimeRate( { cameraDistAU: 45 * jupiterR, starMass: 1, innerPeriod: 87.969, baseRate: solRate, bodyRadiusAU: jupiterR, spinDays: 0.41, planetMass: 317.8 } );
+assert( jupiterClose < earthClose, 'Fast-spinning Jupiter slows further in close-up so storms stay readable: ' + jupiterClose );
+assert( jupiterMoons > jupiterClose * 2 && jupiterMoons < innerSystem, 'Galilean moon zoom sits between Jupiter close-up and inner system: ' + jupiterMoons );
+const moonClose = zoomSystemTimeRate( { cameraDistAU: 6.8 * moonR, starMass: 1, innerPeriod: 87.969, baseRate: solRate, bodyRadiusAU: moonR, isMoon: true, moonPeriod: 27.322 } );
+const phobosClose = zoomSystemTimeRate( { cameraDistAU: 6.8 * ( 11 / AU_KM ), starMass: 1, innerPeriod: 87.969, baseRate: solRate, bodyRadiusAU: 11 / AU_KM, isMoon: true, moonPeriod: 0.3187 } );
+assert( moonClose <= 0.015 && phobosClose < moonClose, 'Short-period moons slow proportionally in close-up' );

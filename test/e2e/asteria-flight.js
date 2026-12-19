@@ -460,6 +460,11 @@ try {
 	await page.click( '#disembark' );
 	const before = await advance( 1 );
 	assert.equal( before.mode, 'walk' );
+	assert.equal( await page.$eval( '#walk-jump', b => b.hidden ), false, 'Jump button should be visible in walk mode' );
+	await page.click( '#walk-jump' );
+	const jumped = await advance( 0.2, 0.05 );
+	assert( Number( jumped.altitude ) > 0.2, 'Jump button should launch the walker off the ground' );
+	await advance( 1.2, 0.1 );
 	await page.keyboard.down( 'w' );
 	const after = await advance( 1, 0.08 );
 	await page.keyboard.up( 'w' );
@@ -542,6 +547,7 @@ try {
 	assert.equal( hover.mode, 'flight' );
 	assert( Number( hover.altitude ) > 3 );
 	await page.click( '#flight-camera' );
+	await page.click( '#flight-more' );
 	await page.click( '#flight-weather' );
 	assert( ( await advance( 1 ) ).cockpit );
 	await page.select( '#flight-route', '3' );
@@ -554,6 +560,7 @@ try {
 	// action in space hands the scene back to the explorer camera.
 	assert.equal( destination.cockpit, true );
 	assert.equal( await page.$eval( '#flight-low-orbit', button => button.hidden ), true );
+	await page.click( '#flight-more' );
 	await page.click( '#orbit' );
 	assert.equal( ( await advance( 1 ) ).mode, 'ascent' );
 	const returned = await advance( 13, 0.1 );
@@ -629,6 +636,7 @@ try {
 
 			await page.click( '#disembark' );
 			assert.equal( ( await advance( 0.5 ) ).mode, 'walk' );
+			await page.click( '#flight-more' );
 			await page.click( '#orbit' );
 
 		}
@@ -681,6 +689,7 @@ try {
 
 	} );
 	assert.equal( ( await advance( 26, 0.3 ) ).mode, 'landed' );
+	await page.click( '#flight-more' );
 	await page.click( '#flight-weather' );
 	await advance( 8, 0.1 );
 	assert.match( await page.$eval( '#flight-weather', button => button.textContent ), /Storm/ );

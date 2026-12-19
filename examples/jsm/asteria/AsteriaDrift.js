@@ -162,6 +162,32 @@ export function galaxyClockWeight( outsideWeight, systemEase = 0 ) {
 
 }
 
+function smooth( x, edge0, edge1 ) {
+
+	const t = Math.max( 0, Math.min( 1, ( x - edge0 ) / ( edge1 - edge0 ) ) );
+	return t * t * ( 3 - 2 * t );
+
+}
+
+// Zoom-scaled galactic and intergalactic clock weight from the camera's
+// physical viewing distance in light-years:
+// - <= 10 ly (star systems & individual stars): 0, keeping the night sky calm.
+// - 10 ly to 150 kly (star clusters & spiral arms): ramps up smoothly so nearby
+//   stars drift gracefully instead of whipping across the viewport.
+// - 150 kly to 250 kly (whole galaxy): 1.0, full galactic rotation speed.
+// - > 250 kly (Local Group & cosmic web): gently rises up to 2.2x so distant
+//   spiral galaxies stay visibly alive across intergalactic distances.
+export function zoomGalaxyClockWeight( spanLy, outsideWeight = 1 ) {
+
+	const outside = Math.max( 0, Math.min( 1, outsideWeight ) );
+	if ( outside <= 0 || ! ( spanLy > 0 ) ) return 0;
+	const logLy = Math.log10( Math.max( 1e-12, spanLy ) );
+	const arm = smooth( logLy, 1.0, 5.18 );
+	const web = 1 + 1.2 * smooth( logLy, 5.4, 8.5 );
+	return outside * arm * arm * web;
+
+}
+
 // AU a day for each km/s.
 export const AU_PER_DAY = SECONDS_PER_DAY / AU_KM;
 

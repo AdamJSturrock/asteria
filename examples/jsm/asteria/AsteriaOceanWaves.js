@@ -693,13 +693,13 @@ export function createOceanWaves( seed = 1337 ) {
 	const initPasses = [ initH0, fftHorizontal, fftVertical, mipSlopeHi, mipSlopeLo ];
 	const stepPasses = [ fftHorizontal, fftVertical, mipSlopeHi, mipSlopeLo ];
 
-	let initialized = false;
+	let initialized = false, warming = null;
 	let lastTime = NaN;
 	let lastStorm = NaN;
 
 	function step( renderer, time, storm = 0, dt = 0.016 ) {
 
-		if ( ! renderer || ! renderer.compute ) return;
+		if ( ! renderer || ! renderer.compute || warming ) return;
 		const wrapped = ( ( time % LOOP_SECONDS ) + LOOP_SECONDS ) % LOOP_SECONDS;
 		if ( initialized && wrapped === lastTime && storm === lastStorm ) return;
 		const chop = 0.76 + 0.42 * THREE.MathUtils.clamp( storm, 0, 1 );
@@ -721,6 +721,14 @@ export function createOceanWaves( seed = 1337 ) {
 
 	}
 
+	function warm( renderer ) {
+
+		if ( warming || initialized || ! renderer?.compileComputeAsync ) return warming;
+		warming = Promise.resolve( renderer.compileComputeAsync( initPasses ) ).finally( () => warming = null );
+		return warming;
+
+	}
+
 	function dispose() {
 
 		dispTex.dispose();
@@ -735,7 +743,7 @@ export function createOceanWaves( seed = 1337 ) {
 		maxMip: OCEAN_MAX_MIP,
 		step,
 		// Build the compute shaders ahead of the first step.
-		warm: renderer => renderer.compileComputeAsync?.( initPasses ),
+		warm,
 		dispose
 	};
 

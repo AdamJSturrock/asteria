@@ -1,5 +1,194 @@
 // One screen quad for the flowing gas, then one perspective ribbon per star or ember.
 // Depth and parallax are reconstructed from a stable seed. No particle state is uploaded.
+const wgsl = /* wgsl */`
+struct Uniforms {
+	resolution: vec2<f32>,
+	_pad0: vec2<f32>,
+	drive: vec4<f32>,
+	clock: vec4<f32>,
+	motion: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+struct VertexOut {
+	@builtin(position) pos: vec4<f32>,
+	@location(0) uv: vec2<f32>,
+	@location(1) @interpolate(flat) tint: vec4<f32>,
+};
+
+fn random3(seed: f32) -> vec3<f32> {
+	var p = fract(seed * vec3<f32>(0.1031, 0.11369, 0.13787));
+	p = p + dot(p, p.yzx + 19.19);
+	return fract((p.xxy + p.yzz) * p.zyx);
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) instanceIndex: u32) -> VertexOut {
+	var out: VertexOut;
+	let uv = vec2<f32>(f32(vertexIndex & 1u), f32(vertexIndex >> 1u));
+	out.uv = uv;
+	out.tint = vec4<f32>(-1.0);
+	if (instanceIndex == 0u) {
+		out.pos = vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+		return out;
+	}
+
+	let ember = instanceIndex <= 224u;
+	let intensity = select(u.drive.x, u.drive.y, ember);
+	if (intensity < 0.002) {
+		out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+		return out;
+	}
+
+	let id = f32(instanceIndex);
+	let a = random3(id);
+	let b = random3(id + 1223.0);
+	var azimuth = 6.2831853 * a.x;
+	let travel = select(u.clock.x, u.clock.y, ember);
+	let phase = fract(a.y + travel);
+	let z = mix(2.2, 0.12, phase);
+	var distanceXY = mix(0.24, 1.17, a.z);
+	var lag = (0.07 + b.x * b.x * 0.52) * (0.24 + intensity + u.drive.z * 0.4 + 0.22 * u.drive.w);
+	if (ember) {
+		distanceXY = distanceXY * 1.7;
+		lag = lag * 0.25;
+		azimuth = azimuth + 0.046 * sin(phase * 11.0 + b.y * 32.0);
+	}
+
+	let farEnd = distanceXY / (z + lag);
+	let nearEnd = distanceXY / z;
+	let radial = vec2<f32>(cos(azimuth), sin(azimuth));
+	let tangent = vec2<f32>(-radial.y, radial.x);
+	let radius = mix(farEnd, nearEnd, uv.x);
+	let width = (1.8 + 4.6 * b.y * b.y) * (0.72 + 0.32 * min(nearEnd, 2.0));
+	let extent = u.resolution / min(u.resolution.x, u.resolution.y);
+	// Keep the vanishing point continuous as the pilot looks off axis.
+	let focus = u.motion.xy * select(0.66, 0.39, ember);
+	var p = (radial * radius + focus) / extent;
+	if (ember) {
+		p = p + tangent * (uv.x - 0.5) * 0.028 * sin(azimuth * 13.0 + phase * 4.0);
+	}
+	p = p + tangent * (uv.y * 2.0 - 1.0) * width / u.resolution;
+	out.pos = vec4<f32>(p, 0.0, 1.0);
+
+	let fade = smoothstep(0.0, 0.22, phase) * (1.0 - smoothstep(0.92, 1.0, phase));
+	let cold = mix(vec3<f32>(0.12, 0.56, 1.0), vec3<f32>(0.57, 0.18, 1.0), b.z);
+	let hot = mix(vec3<f32>(1.0, 0.16, 0.013), vec3<f32>(1.0, 0.82, 0.28), b.z);
+	let leading = clamp(0.72 + dot(radial, u.motion.xy) * 0.34, 0.25, 1.0);
+	let alpha = select(0.80, leading * 0.31, ember);
+	out.tint = vec4<f32>(select(cold, hot, ember), intensity * fade * (0.24 + b.y * b.y) * alpha);
+	return out;
+}
+
+fn hash2(p: vec2<f32>) -> f32 {
+	var v = fract(p.xyx * vec3<f32>(0.1031, 0.103, 0.0973));
+	v = v + dot(v, v.yzx + 33.33);
+	return fract((v.x + v.y) * v.z);
+}
+
+// Periodic in azimuth so the tunnel has no seam at the wrap.
+fn noise2(pIn: vec2<f32>, count: f32) -> f32 {
+	let p = vec2<f32>(pIn.x * count, pIn.y);
+	var f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	var a = floor(p);
+	var b = a + 1.0;
+	a.x = a.x - count * floor(a.x / count);
+	b.x = b.x - count * floor(b.x / count);
+	return mix(
+		mix(hash2(a), hash2(vec2<f32>(b.x, a.y)), f.x),
+		mix(hash2(vec2<f32>(a.x, b.y)), hash2(b), f.x),
+		f.y
+	);
+}
+
+fn bell(x: f32) -> f32 {
+	return exp2(-x * x);
+}
+
+fn corridor(angle: f32, r: f32) -> vec3<f32> {
+	let depth = log2(r) - 2.4 * u.clock.x;
+	let wave = noise2(vec2<f32>(angle + 0.007 * depth, depth * 0.65), 17.0);
+	let arc = angle + 0.012 * wave + 0.008 * sin(depth * 1.4);
+	let gas = noise2(vec2<f32>(arc, depth), 63.0);
+	let ice = noise2(vec2<f32>(arc, depth * 2.0), 215.0);
+	let caustic = bell(12.0 * (gas + ice * 0.21 - 0.94));
+	let hue = mix(vec3<f32>(0.05, 0.27, 1.0), vec3<f32>(0.56, 0.055, 0.94), wave);
+	var light = hue * (0.12 + 0.63 * gas * gas + 0.24 * wave) * (0.45 + 0.55 * ice);
+	light = light + vec3<f32>(0.25, 0.75, 1.0) * caustic * wave * 0.63;
+	return light * smoothstep(0.26, 1.46, r);
+}
+
+fn plasma(angle: f32, edge: f32) -> vec3<f32> {
+	let t = u.clock.y;
+	let stream = 2.75 * edge - 4.1 * t;
+	let gust = noise2(vec2<f32>(angle, stream), 12.0);
+	let curl = angle + 0.032 * gust + 0.005 * sin(stream * 4.0);
+	let eddy = noise2(vec2<f32>(curl, stream * 2.25), 31.0);
+	let flame = noise2(vec2<f32>(curl + eddy * 0.014, stream * 3.0), 86.0);
+	let grit = noise2(vec2<f32>(curl + flame * 0.008, stream * 7.0), 212.0);
+	let flow = 0.49 * gust + 0.26 * eddy + 0.18 * flame + 0.07 * grit;
+	let shock = edge - (1.14 - u.drive.y * 0.38) + (flow - 0.5) * 0.6;
+	let sheath = smoothstep(-0.22, 0.17, shock);
+	let rim = bell(shock * 17.0) * (0.44 + flame);
+	let heat = sheath * (0.24 + 0.9 * eddy + 0.46 * grit);
+	var light = vec3<f32>(1.0, 0.105, 0.018) * (heat + 0.58 * bell(shock * 6.0));
+	light = light + vec3<f32>(1.0, 0.68, 0.15) * (rim + 0.65 * heat * heat);
+	light = light + vec3<f32>(0.56, 0.72, 1.0) * bell((shock + 0.034) * 43.0) * flow;
+	return light * smoothstep(0.4, 0.79, edge);
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+	let q = vec2<f32>(
+		in.pos.x * 2.0 / u.resolution.x - 1.0,
+		1.0 - in.pos.y * 2.0 / u.resolution.y
+	);
+	let p = q * u.resolution / min(u.resolution.x, u.resolution.y);
+	let axis = p - u.motion.xy * 0.66;
+	let r = max(length(axis), 0.0001);
+	let edge = pow(dot(q * q, q * q), 0.25);
+	if (edge < 0.16) {
+		discard;
+	}
+	var light = vec3<f32>(0.0);
+	if (in.tint.a >= 0.0) {
+		let v = 2.0 * in.uv.y - 1.0;
+		let reverse = smoothstep(0.02, 0.4, u.motion.z) * (1.0 - u.drive.y);
+		let trail = mix(in.uv.x * in.uv.x, (1.0 - in.uv.x) * (1.0 - in.uv.x), reverse)
+			* smoothstep(0.0, 0.06, in.uv.x) * (1.0 - smoothstep(0.94, 1.0, in.uv.x));
+		let core = bell(v * 5.0);
+		light = (in.tint.rgb * (0.38 * bell(v * 2.0) + core) + 0.53 * core * trail)
+			* in.tint.a * trail;
+		light = light * smoothstep(0.16, 0.51, r) * smoothstep(0.21 + 0.36 * u.drive.y, 0.84, edge);
+	} else {
+		let angle = atan2(axis.y, axis.x + 0.000001) / 6.2831853;
+		if (u.drive.x > 0.001) {
+			light = light + corridor(angle, r) * u.drive.x * smoothstep(0.22, 0.82, edge);
+		}
+		if (u.drive.y > 0.001 && edge > 0.57) {
+			// Compression brightens the leading side of the canopy. The
+			// centre stays clear through the hottest part of atmospheric entry.
+			let facing = dot(q / max(length(q), 0.001), u.motion.xy);
+			let buffet = sin(25.0 * u.clock.z) * sin(17.0 * u.clock.z) * 0.009;
+			let shock = edge + 0.073 * facing + u.drive.y * buffet;
+			let rim = smoothstep(0.57, 0.99, edge) * (0.33 + 0.16 * facing);
+			light = light + plasma(angle, shock) * u.drive.y * rim;
+		}
+		if (u.clock.w < 1.0) {
+			let d = r - (0.21 + 2.65 * u.clock.w);
+			let pulse = 0.62 * (1.0 - smoothstep(0.1, 1.0, u.clock.w)) * smoothstep(0.16, 0.58, edge);
+			light = light + pulse * (vec3<f32>(0.35, 0.7, 1.0) * bell(d * 19.0)
+				+ vec3<f32>(0.38, 0.22, 0.75) * bell(d * 5.0)
+				+ vec3<f32>(0.36, 0.58, 0.8) * bell(p.y * 40.0) * bell(u.clock.w * 4.0));
+		}
+		light = 1.0 - exp(-light);
+	}
+	return vec4<f32>(light, max(light.r, max(light.g, light.b)));
+}
+`;
+
 const vertex = `#version 300 es
 precision highp float;
 uniform vec2 resolution;
@@ -174,16 +363,75 @@ void main() {
 	color = vec4(light, max(light.r, max(light.g, light.b)));
 }`;
 
-export function createDrive( { canvas } ) {
+export function createDrive( { canvas, renderer } ) {
 
 	const layer = document.createElement( 'canvas' );
 	layer.setAttribute( 'aria-hidden', 'true' );
 	layer.style.cssText = 'display:none;position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;mix-blend-mode:screen';
 
+	// Share the existing WebGPU device when available so the overlay never
+	// creates a second GPU API context (a WebGL2 getContext stalls ~600 ms on
+	// macOS when WebGPU is already active) and compiles its pipeline async.
+	let gpuCtx = null, gpuPipeline = null, gpuBuffer = null, gpuBindGroup = null, gpuBuilding = false;
+	const gpuUniforms = new Float32Array( 16 );
+
 	let gl, program, resolution, drive, clock, motion;
 	let dx = 0, dy = 0, dz = - 1;
 	let warp = 0, heat = 0, travel = 0, flow = 0, arrival = 1;
 	let armed = false, visible = false, disposed = false;
+
+	function initWebGPU() {
+
+		const device = renderer?.backend?.device;
+		if ( ! device || typeof navigator === 'undefined' || ! navigator.gpu ) return false;
+		if ( gpuCtx ) return true;
+		gpuCtx = layer.getContext( 'webgpu' );
+		if ( ! gpuCtx ) return false;
+
+		const format = navigator.gpu.getPreferredCanvasFormat();
+		gpuCtx.configure( { device, format, alphaMode: 'premultiplied' } );
+		document.body.prepend( layer );
+
+		gpuBuffer = device.createBuffer( {
+			size: 64,
+			usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+		} );
+		const module = device.createShaderModule( { code: wgsl } );
+		gpuBuilding = true;
+		device.createRenderPipelineAsync( {
+			layout: 'auto',
+			vertex: { module, entryPoint: 'vs_main' },
+			fragment: {
+				module,
+				entryPoint: 'fs_main',
+				targets: [ {
+					format,
+					blend: {
+						color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+						alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }
+					}
+				} ]
+			},
+			primitive: { topology: 'triangle-strip' }
+		} ).then( pipeline => {
+
+			gpuBuilding = false;
+			if ( disposed ) return;
+			gpuPipeline = pipeline;
+			gpuBindGroup = device.createBindGroup( {
+				layout: pipeline.getBindGroupLayout( 0 ),
+				entries: [ { binding: 0, resource: { buffer: gpuBuffer } } ]
+			} );
+
+		} ).catch( error => {
+
+			gpuBuilding = false;
+			console.warn( 'Asteria drive WebGPU', error );
+
+		} );
+		return true;
+
+	}
 
 	function build() {
 
@@ -228,6 +476,26 @@ export function createDrive( { canvas } ) {
 
 	}
 
+	function ensureContext() {
+
+		if ( gpuCtx || gl ) return true;
+		if ( initWebGPU() ) return true;
+		gl = layer.getContext( 'webgl2', { alpha: true, premultipliedAlpha: true, depth: false, antialias: false } );
+		if ( ! gl ) {
+
+			disposed = true;
+			return false;
+
+		}
+
+		layer.addEventListener( 'webglcontextlost', lost );
+		layer.addEventListener( 'webglcontextrestored', build );
+		document.body.prepend( layer );
+		build();
+		return true;
+
+	}
+
 	function update( dt, { warp: targetWarp, heat: targetHeat, speed, thrust, time, viewX = 0, viewY = 0, viewZ = - 1 } ) {
 
 		if ( disposed ) return;
@@ -255,25 +523,7 @@ export function createDrive( { canvas } ) {
 
 		}
 
-		if ( ! gl ) {
-
-			gl = layer.getContext( 'webgl2', { alpha: true, premultipliedAlpha: true, depth: false, antialias: false } );
-
-			if ( ! gl ) {
-
-				disposed = true;
-				return;
-
-			}
-
-			layer.addEventListener( 'webglcontextlost', lost );
-			layer.addEventListener( 'webglcontextrestored', build );
-			document.body.prepend( layer );
-			build();
-
-		}
-
-		if ( ! program ) return;
+		if ( ! ensureContext() ) return;
 
 		// Camera-space velocity, with a short lag on changes of heading.
 		const follow = 1 - Math.exp( - 9 * dt );
@@ -283,10 +533,54 @@ export function createDrive( { canvas } ) {
 		const velocity = Math.min( 1, Math.log10( 1 + speed ) / 9 );
 		travel -= dz * dt * ( .23 + warp * .71 + velocity * .35 + thrust * .24 );
 		flow += dt * ( .25 + heat * .73 + velocity * .53 );
-		const ratio = Math.min( 1, Math.sqrt( 1800000 / ( canvas.width * canvas.height ) ) );
+		const ratio = Math.min( 1, Math.sqrt( 1800000 / Math.max( 1, canvas.width * canvas.height ) ) );
 		const width = Math.max( 1, Math.round( canvas.width * ratio ) );
 		const height = Math.max( 1, Math.round( canvas.height * ratio ) );
 
+		if ( gpuCtx ) {
+
+			if ( ! gpuPipeline || ! gpuBindGroup || gpuBuilding ) return;
+			const device = renderer?.backend?.device;
+			if ( ! device ) return;
+			if ( layer.width !== width ) layer.width = width;
+			if ( layer.height !== height ) layer.height = height;
+			if ( ! visible ) layer.style.display = 'block';
+			visible = true;
+
+			gpuUniforms[ 0 ] = width;
+			gpuUniforms[ 1 ] = height;
+			gpuUniforms[ 4 ] = warp;
+			gpuUniforms[ 5 ] = heat;
+			gpuUniforms[ 6 ] = velocity;
+			gpuUniforms[ 7 ] = thrust;
+			gpuUniforms[ 8 ] = travel;
+			gpuUniforms[ 9 ] = flow;
+			gpuUniforms[ 10 ] = time;
+			gpuUniforms[ 11 ] = arrival;
+			gpuUniforms[ 12 ] = dx;
+			gpuUniforms[ 13 ] = dy;
+			gpuUniforms[ 14 ] = dz;
+			device.queue.writeBuffer( gpuBuffer, 0, gpuUniforms );
+
+			const encoder = device.createCommandEncoder();
+			const pass = encoder.beginRenderPass( {
+				colorAttachments: [ {
+					view: gpuCtx.getCurrentTexture().createView(),
+					clearValue: { r: 0, g: 0, b: 0, a: 0 },
+					loadOp: 'clear',
+					storeOp: 'store'
+				} ]
+			} );
+			pass.setPipeline( gpuPipeline );
+			pass.setBindGroup( 0, gpuBindGroup );
+			pass.draw( 4, warp > .001 ? 1185 : 225 );
+			pass.end();
+			device.queue.submit( [ encoder.finish() ] );
+			return;
+
+		}
+
+		if ( ! program ) return;
 		if ( layer.width !== width ) layer.width = width;
 		if ( layer.height !== height ) layer.height = height;
 		if ( ! visible ) layer.style.display = 'block';
@@ -302,17 +596,29 @@ export function createDrive( { canvas } ) {
 
 	}
 
+	function warm() {
+
+		if ( disposed || gpuCtx || gl ) return;
+		ensureContext();
+
+	}
+
 	function dispose() {
 
 		disposed = true;
 		layer.removeEventListener( 'webglcontextlost', lost );
 		layer.removeEventListener( 'webglcontextrestored', build );
+		if ( gpuBuffer ) gpuBuffer.destroy();
+		gpuBuffer = null;
+		gpuPipeline = null;
+		gpuBindGroup = null;
+		gpuCtx = null;
 		if ( program ) gl.deleteProgram( program );
 		program = null;
 		layer.remove();
 
 	}
 
-	return { update, dispose };
+	return { update, warm, dispose };
 
 }

@@ -69,6 +69,8 @@ export function detachRings( globe, radius ) {
 
 }
 
+let globeUnitSphere = null;
+
 // Rebase the selected sphere from the host scene's physical coordinates
 // at its sub-camera point, preserving angular size, pole, spin and viewing ray.
 // All coordinates in this frame, including camera clearance, are in metres.
@@ -145,7 +147,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	const rim = globe.getObjectByName( 'Orbital air' );
 	if ( rim ) rim.renderOrder = - 600;
-	globe.geometry = new THREE.SphereGeometry( 1, 384, 256 );
+	globe.geometry = globeUnitSphere ??= new THREE.SphereGeometry( 1, 384, 256 );
 	globe.quaternion.premultiply( north );
 	globe.position.set( 0, - radius, 0 );
 	globe.scale.setScalar( radius );
@@ -234,7 +236,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	}
 
 	const alien = hasBotany( planet );
-	const outpost = solid ? createOutpost( options ) : null;
+	let outpost = null;
 	const { ship, jets } = rig;
 	// Ground layers use transparent materials during the terrain crossfade.
 	// Blend the contact haze and exhaust over them, retaining depth tests.
@@ -257,22 +259,35 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	let water = null, flora = null, scatter = null, reef = null, shoals = null;
 	const unbuilt = solid ? [
 		() => water = createWater( options ),
-		() => flora = createFlora( { ...options, alien } ),
+		() => outpost = createOutpost( options ),
+		() => flora = createFlora( { ...options, alien, staged: true } ),
 		() => scatter = createScatter( { ...options, alien } )
 	] : [];
 	if ( wet ) unbuilt.push( () => reef = createReef( options ), () => shoals = createShoals( options ) );
-	let orbiting = 4;
+	let orbiting = 2;
 	function build( altitude ) {
 
-		if ( -- orbiting > 0 && altitude > 200000 ) return;
+		if ( -- orbiting > 0 && altitude > 200000 ) return false;
+		let built = false;
 		do {
 
 			const before = scene.children.length;
-			unbuilt.shift()();
+			if ( unbuilt.length > 0 ) {
+
+				unbuilt.shift()();
+				built = true;
+
+			} else if ( flora?.step?.() ) {
+
+				built = true;
+
+			}
+
 			// Reefs and fish live below the light that casts shadows.
 			if ( ! reef ) for ( const added of scene.children.slice( before ) ) added.traverse( shadeable );
 
-		} while ( unbuilt.length > 0 && altitude < 200000 );
+		} while ( ( unbuilt.length > 0 || flora?.pending ) && altitude < 200000 );
+		return built;
 
 	}
 
@@ -280,50 +295,74 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	// the frame: a quarter of a second for the ground, more for everything lit.
 	// Build them while the view is still high and the ground is hidden, a few
 	// milliseconds a frame, so nothing new has to be built in the descent.
-	// The ship is drawn on its own above 4 km and in this scene below it.
-	// Some layers add meshes as their models arrive, so look again each frame.
-	const warmed = new WeakSet(), warming = [];
-	let computeWarmed = false, looked = 0, waited = 0;
+	// Prioritize terrain & water first and deduplicate by material so all
+	// high-altitude pipelines finish compiling long before crossing 88 km.
+	const warmed = new WeakSet(), warmedMaterials = new WeakSet(), warming = [];
+	let wavesWarmed = false, forestWarmed = false, terrainPrepared = false, looked = 0;
+	function queueWarm( root, priority = false ) {
+
+		if ( ! root ) return;
+		root.traverse( object => {
+
+			if ( ! ( object.isMesh || object.isPoints || object.isLine || object.isSprite ) ) return;
+			if ( warmed.has( object ) ) return;
+			warmed.add( object );
+			const mat = object.material;
+			if ( mat && ! Array.isArray( mat ) && warmedMaterials.has( mat ) ) return;
+			if ( mat && ! Array.isArray( mat ) ) warmedMaterials.add( mat );
+			if ( priority ) warming.unshift( object );
+			else warming.push( object );
+
+		} );
+
+	}
+
 	function warm( renderer, high ) {
 
-		if ( ! renderer.compileAsync || unbuilt.length > 0 ) return;
-		// Let the first frames of the flight, which build the scene, pass first.
-		if ( ++ waited < 45 ) return;
-		if ( high ) terrain?.prepare?.( renderer );
-		if ( ! computeWarmed ) {
+		if ( ! renderer.compileAsync ) return;
+		if ( ! terrainPrepared && high ) {
 
-			computeWarmed = true;
-			for ( const job of [ flora?.forest?.field, terrain?.water?.waves ] ) {
+			terrainPrepared = true;
+			terrain?.prepare?.( renderer );
+			// Queue the terrain shader stand-ins immediately on frame 0/1.
+			for ( const child of scene.children ) {
 
-				if ( job?.warm ) Promise.resolve( job.warm( renderer ) ).catch( () => {} );
+				if ( child.name === 'Terrain' || child.children?.some?.( c => c.name === 'Ground shader warm-up' ) ) queueWarm( child, true );
 
 			}
 
 		}
 
-		// Low down, look again now and then for meshes that arrived late.
-		if ( warming.length === 0 && ( high || ++ looked % 30 === 0 ) ) {
+		if ( ! wavesWarmed && water && terrain?.water?.waves?.warm ) {
+
+			wavesWarmed = true;
+			Promise.resolve( terrain.water.waves.warm( renderer ) ).catch( () => {} );
+			const ocean = scene.getObjectByName( 'Ocean waves' );
+			if ( ocean ) queueWarm( ocean, true );
+
+		}
+
+		if ( ! forestWarmed && unbuilt.length === 0 && ! flora?.pending && flora?.forest?.field?.warm ) {
+
+			forestWarmed = true;
+			Promise.resolve( flora.forest.field.warm( renderer ) ).catch( () => {} );
+
+		}
+
+		// Scan remaining layers once built, and periodically check for late-arriving models.
+		if ( unbuilt.length === 0 && ! flora?.pending && warming.length === 0 && ( high || ++ looked % 20 === 0 ) ) {
 
 			for ( const layer of [ ...scene.children, ship.group ] ) {
 
 				if ( layer.isLight || layer === camera ) continue;
-				layer.traverse( object => {
-
-					if ( ( object.isMesh || object.isPoints || object.isLine || object.isSprite ) && ! warmed.has( object ) ) {
-
-						warmed.add( object );
-						warming.push( object );
-
-					}
-
-				} );
+				queueWarm( layer, false );
 
 			}
 
 		}
 
-		const start = performance.now();
-		while ( warming.length > 0 && performance.now() - start < 4 ) {
+		const start = performance.now(), budget = high ? 6 : 2.5;
+		while ( warming.length > 0 && performance.now() - start < budget ) {
 
 			const object = warming.shift();
 			const changed = [];
@@ -369,7 +408,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	const sea = ( x, z ) => - ( x * x + z * z ) / ( radius + Math.sqrt( Math.max( 0, radius ** 2 - x ** 2 - z ** 2 ) ) );
 	const botany = alien ? createBotany( { ...options, sea } ) : null;
-	const bed = ( x, z ) => solid ? Math.max( terrain.heightAt( x, z ), outpost.heightAt( x, z ) ) : sea( x, z ) + 620;
+	const bed = ( x, z ) => solid ? Math.max( terrain.heightAt( x, z ), outpost ? outpost.heightAt( x, z ) : - Infinity ) : sea( x, z ) + 620;
 	const ground = ( x, z ) => wet ? Math.max( bed( x, z ), sea( x, z ) ) : bed( x, z );
 	// Sample the keel and both wings so a submerged bank or a shoal
 	// can stop the hull before the pilot's seat hits the bottom.
@@ -543,8 +582,8 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		}
 
-		if ( unbuilt.length > 0 ) build( altitude );
-		else warm( renderer, altitude > 90000 );
+		const built = ( unbuilt.length > 0 || flora?.pending ) && build( altitude );
+		if ( ! built || altitude <= 120000 ) warm( renderer, altitude > 90000 );
 		sky.update( x, z, altitude, time );
 		// Above the far range there is nothing near enough to shade. Measure from
 		// the ground, not the sea, or shadows on high land never move.
@@ -619,7 +658,6 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		shadow.geometry.dispose();
 		rings?.removeFromParent();
 		for ( const material of clonedMaterials ) material.dispose();
-		globe.geometry.dispose();
 		globe.material.dispose();
 		body.localEye.value.copy( eye );
 
@@ -633,7 +671,11 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		return flora?.forest ?? null;
 
-	}, radius, orbit, planet, solid, wet, natural, geography: options.geography, scene, camera, ship, sky, terrain, botany, ground, sea, bed, clearance, outpost, draw, dispose };
+	}, get outpost() {
+
+		return outpost;
+
+	}, radius, orbit, planet, solid, wet, natural, geography: options.geography, scene, camera, ship, sky, terrain, botany, ground, sea, bed, clearance, draw, dispose };
 
 }
 
@@ -814,7 +856,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( cruising && ! freeLook && ! document.pointerLockElement ) onTap( x, y );
 
 	} } );
-	const drive = createDrive( { canvas } );
+	const drive = createDrive( { canvas, renderer } );
 	const stage = createStage( renderer );
 	const hud = element( 'flight-hud' );
 	const flightHud = createFlightHud( { root: hud, pilot } );
@@ -867,6 +909,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const cameraButton = element( 'flight-camera' );
 	const weatherButton = element( 'flight-weather' );
 	const orbitExitButton = element( 'orbit' );
+	const jumpButton = element( 'walk-jump' );
+	let jumpQueued = false;
 	let micro = null, microPrepared = '', microReady = Promise.resolve();
 	let microS = 0.5, microStartS = 2.6, microYaw = 0, microPitch = - 0.92;
 	let microAutoPitch = true, microChase = 1, microTravel = null, microReturning = false;
@@ -893,6 +937,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		held = false;
 		wheel = 0;
 		shrinkKey = growKey = shrinkTouch = growTouch = shrinkFromLand = false;
+		jumpQueued = false;
 		microWheel = 0;
 		boosting = false;
 		if ( microDownPointer !== null ) {
@@ -981,13 +1026,19 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		const lookActive = lookButton?.getAttribute( 'aria-pressed' ) === 'true';
 		const rearActive = rearButton?.getAttribute( 'aria-pressed' ) === 'true';
 
-		placeControl( burn, isSpace || cruise, cameraButton?.parentNode === actionsRow ? cameraButton : orbitExitButton );
-		placeControl( cameraButton, isSpace || mode === 'flight', weatherButton?.parentNode === actionsRow ? weatherButton : orbitExitButton );
-		placeControl( weatherButton, ! isSpace && ( mode === 'flight' || mode === 'landed' ), orbitExitButton );
-		placeControl( nozzles, nozzleMode !== 0, orbitExitButton );
-		placeControl( visionButton, visionActive, orbitExitButton );
-		placeControl( lookButton, lookActive, orbitExitButton );
-		placeControl( rearButton, rearActive, orbitExitButton );
+		placeControl( orbitExitButton, isSpace, moreButton );
+		const primaryEnd = orbitExitButton?.parentNode === actionsRow ? orbitExitButton : moreButton;
+		placeControl( burn, isSpace || cruise, cameraButton?.parentNode === actionsRow ? cameraButton : primaryEnd );
+		placeControl( cameraButton, isSpace || mode === 'flight', primaryEnd );
+		placeControl( weatherButton, false, primaryEnd );
+		placeControl( nozzles, nozzleMode !== 0, primaryEnd );
+		placeControl( visionButton, visionActive, primaryEnd );
+		placeControl( lookButton, lookActive, primaryEnd );
+		placeControl( rearButton, rearActive, primaryEnd );
+
+		const scanDock = element( 'flight-scan' );
+		const elementsButton = element( 'flight-elements' );
+		if ( ! isSpace && elementsButton && scanDock && ! scanDock.hidden ) elementsButton.hidden = true;
 
 		if ( moreButton ) {
 
@@ -1003,13 +1054,18 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	if ( moreButton && morePanel ) {
 
-		moreButton.onclick = () => setMoreOpen( morePanel.hidden );
+		moreButton.onclick = () => {
+
+			if ( morePanel.hidden ) syncFlightBar();
+			setMoreOpen( morePanel.hidden );
+
+		};
 		document.addEventListener( 'pointerdown', event => {
 
 			if ( ! morePanel.hidden && controlsBar && ! controlsBar.contains( event.target ) ) setMoreOpen( false );
 
 		}, true );
-		for ( const id of [ 'flight-chart', 'flight-elements', 'flight-help-button' ] ) {
+		for ( const id of [ 'flight-chart', 'flight-elements', 'flight-help-button', 'orbit' ] ) {
 
 			element( id )?.addEventListener( 'click', () => setMoreOpen( false ) );
 
@@ -1203,13 +1259,16 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		element( 'flight-weather' ).hidden = shrunk || ! world.planet.atmosphere || ! world.wet && world.planet.surface !== 'cloud';
 		element( 'takeoff' ).hidden = ! parked;
 		element( 'flight-day' ).hidden = ! parked && ! walk && ! flight;
-		element( 'flight-elements' ).hidden = false;
+		const hasScanDock = Boolean( element( 'flight-scan' ) && ! element( 'flight-scan' ).hidden );
+		element( 'flight-elements' ).hidden = hasScanDock;
 		element( 'disembark' ).hidden = ! parked;
 		if ( shrinkButton ) shrinkButton.hidden = ! parked || ! world.solid;
 		if ( microDownButton ) microDownButton.hidden = ! shrunk;
 		if ( microUpButton ) microUpButton.hidden = ! shrunk;
 		if ( microFullButton ) microFullButton.hidden = ! shrunk;
 		element( 'board' ).hidden = ! walk;
+		if ( jumpButton ) jumpButton.hidden = ! walk;
+		jumpQueued = false;
 		element( 'orbit' ).hidden = mode === 'ascent';
 		element( 'manual' ).hidden = mode !== 'landing';
 		element( 'touchdown' ).hidden = ! flight || ! world.solid;
@@ -1565,6 +1624,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		microReturning = false;
 		popActive = false;
 		shrinkKey = growKey = shrinkTouch = growTouch = shrinkFromLand = false;
+		jumpQueued = false;
 		microWheel = 0;
 		microVel.set( 0, 0 );
 		restoreRigDefaults();
@@ -1686,6 +1746,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		rig.sparks.visible = false;
 		rig.halo.visible = false;
 		shrinkKey = growKey = shrinkTouch = growTouch = shrinkFromLand = false;
+		jumpQueued = false;
 		microWheel = 0;
 		const travelDuration = reduce.matches ? 0.18 : clamp( 1.5 + Math.abs( microStartS - microS ) * 0.02, 1.6, 2.2 );
 		microTravel = {
@@ -1820,6 +1881,26 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	element( 'manual' ).onclick = element( 'takeoff' ).onclick = manual;
 	element( 'touchdown' ).onclick = touchdown;
 	element( 'board' ).onclick = board;
+	if ( jumpButton ) {
+
+		jumpButton.onpointerdown = event => {
+
+			if ( event.button <= 0 ) {
+
+				event.preventDefault();
+				jumpQueued = true;
+
+			}
+
+		};
+
+		jumpButton.onclick = () => {
+
+			jumpQueued = true;
+
+		};
+
+	}
 	element( 'disembark' ).onclick = walk;
 	if ( shrinkButton ) shrinkButton.onclick = () => shrink();
 	if ( microFullButton ) microFullButton.onclick = () => fullSize();
@@ -2115,9 +2196,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		}
 		if ( walk ) {
 
-			const jumpNow = input.lift > 0 && ! jump && position.y < ground( position.x, position.z ) + 0.03;
-			velocity.y = jumpNow ? 4 : fall - dt * clamp( world.planet.gravity * 9.81, 1, 60 );
+			const wantJump = input.lift > 0 || jumpQueued;
+			const jumpNow = wantJump && ! jump && position.y < ground( position.x, position.z ) + 0.08;
+			velocity.y = jumpNow ? 4.4 : fall - dt * clamp( world.planet.gravity * 9.81, 1, 60 );
 			jump = input.lift > 0;
+			jumpQueued = false;
 
 		}
 
@@ -2458,7 +2541,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		document.body.classList.add( 'piloting' );
 		hud.dataset.mode = 'space';
 		hud.classList.toggle( 'cockpit', cockpit );
-		for ( const key of [ 'takeoff', 'disembark', 'board', 'manual', 'touchdown', 'flight-weather', 'flight-day', 'flight-elements', 'flight-map', 'flight-heat', 'shrink', 'micro-down', 'micro-up', 'micro-full' ] ) {
+		for ( const key of [ 'takeoff', 'disembark', 'board', 'walk-jump', 'manual', 'touchdown', 'flight-weather', 'flight-day', 'flight-elements', 'flight-map', 'flight-heat', 'shrink', 'micro-down', 'micro-up', 'micro-full' ] ) {
 
 			const node = element( key );
 			if ( node ) node.hidden = true;
@@ -3252,6 +3335,9 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		}
 
+		// Pre-warm the WebGL2 atmospheric plasma overlay while still in orbit
+		// so the first frame of reentry heating never pauses to link GLSL.
+		if ( world.planet.atmosphere > 0 && height > 120000 && time > 0.15 ) drive.warm?.();
 		effects( dt );
 		display();
 		return true;

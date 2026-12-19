@@ -136,3 +136,74 @@ export function advanceMoonDays( moonDays, deltaDays, period, dt, minOrbitSecond
 	return moonDays + Math.sign( deltaDays ) * Math.min( Math.abs( deltaDays ), maxStep );
 
 }
+
+function smooth( x, edge0, edge1 ) {
+
+	const t = Math.max( 0, Math.min( 1, ( x - edge0 ) / ( edge1 - edge0 ) ) );
+	return t * t * ( 3 - 2 * t );
+
+}
+
+// Zoom-scaled orbital time rate (days per real second) for Stylised orbit view.
+// Close-up planet/moon inspection slows down to a calm ~75 s rotation so globes
+// never blur, moon-system distances glide moons gracefully, and zooming out to
+// inner/outer planetary orbits scales by Kepler's third law so whichever orbits
+// fill the viewport visibly move without inner planets strobing.
+export function zoomSystemTimeRate( {
+	cameraDistAU,
+	starMass = 1,
+	innerPeriod = 0,
+	baseRate = REALISTIC_DAYS_PER_SECOND,
+	bodyRadiusAU = 0,
+	spinDays = 0,
+	planetMass = 0,
+	isMoon = false,
+	moonPeriod = 0
+} ) {
+
+	const distAU = Math.max( 1e-8, cameraDistAU );
+	const viewOrbitAU = Math.max( 1e-6, distAU / 3.25 );
+	const mass = Math.max( 0.08, starMass );
+	const keplerPeriod = 365.256 * Math.sqrt( viewOrbitAU ** 3 / mass );
+	const keplerRate = keplerPeriod / 55;
+	const maxRate = innerPeriod > 0 ?
+		Math.min( SYSTEM_MAX_DAYS_PER_SECOND, Math.max( baseRate, innerPeriod / 2.5 ) ) :
+		SYSTEM_MAX_DAYS_PER_SECOND;
+	const systemRate = Math.min( maxRate, Math.max( 0.002, keplerRate ) );
+
+	if ( ! ( bodyRadiusAU > 0 ) ) return systemRate;
+
+	const bodyRatio = Math.max( 1, distAU / bodyRadiusAU );
+	let closeRate;
+	if ( isMoon ) {
+
+		closeRate = moonPeriod > 0 ? Math.min( moonPeriod / 90, 0.015 ) : 0.01;
+
+	} else {
+
+		const spin = Math.abs( spinDays ) || 1;
+		const limbEase = 0.4 + 0.6 * smooth( bodyRatio, 2.6, 5 );
+		closeRate = Math.min( 0.03, Math.max( 0.002, spin / 75 ) ) * limbEase;
+
+	}
+
+	// Between close-up planet inspection and solar-orbit scale, Kepler's third
+	// law around the planet sets a natural moon-system pace (e.g. Earth-Moon,
+	// Galilean moons) so satellites visibly orbit when framed around their host.
+	let moonRate = 0;
+	if ( ! isMoon && planetMass > 0 ) {
+
+		const viewMoonKm = viewOrbitAU * AU_KM;
+		const moonKepler = 27.322 * Math.sqrt( ( viewMoonKm / 384400 ) ** 3 / planetMass );
+		// Fade out once far beyond typical satellite systems so solar Kepler rules.
+		const hillFade = 1 - smooth( Math.log10( Math.max( 1e-6, distAU ) ), - 1.5, - 0.5 );
+		moonRate = Math.min( 0.8, moonKepler / 55 ) * hillFade;
+
+	}
+
+	const logRatio = Math.log10( bodyRatio );
+	const blend = smooth( logRatio, 1.0, 2.48 );
+	const farRate = Math.min( maxRate, Math.max( closeRate, systemRate, moonRate ) );
+	return closeRate * ( farRate / closeRate ) ** blend;
+
+}

@@ -7,8 +7,11 @@ import { createBridge } from './AsteriaCockpit.js';
 
 // A four-metre repeating sheet, generated once on the CPU. Surface detail
 // is in object space and follows the ship even when crossing sector origins.
-function skin( geometry, material ) {
+let cachedSkin = null;
 
+function buildSkinPixels() {
+
+	if ( cachedSkin ) return cachedSkin;
 	const size = 1024, length = size * size;
 	const pigment = new Uint8ClampedArray( length );
 	const relief = new Uint8ClampedArray( length );
@@ -166,6 +169,15 @@ function skin( geometry, material ) {
 		}
 
 	}
+
+	cachedSkin = { size, paint, normals, rough };
+	return cachedSkin;
+
+}
+
+function skin( geometry, material ) {
+
+	const { size, paint, normals, rough } = buildSkinPixels();
 
 	function texture( pixels, resolution ) {
 

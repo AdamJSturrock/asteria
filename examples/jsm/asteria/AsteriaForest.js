@@ -266,7 +266,7 @@ export function createForest( { scene, camera, planet, radius, seed, terrain, su
 	 *  rather than the globe, from 1 near the ground to 0 in orbit. */
 	function frame( renderer, cover = 1 ) {
 
-		const show = ready && cover > 0 && terrain.rings.levels.some( ( level ) => level?.mesh.visible );
+		const show = ready && cover > 0.35 && terrain.rings.levels.some( ( level ) => level?.mesh.visible );
 		field.group.visible = show;
 		handover.value = show && near ? 1 : 0;
 		if ( ! show ) return;

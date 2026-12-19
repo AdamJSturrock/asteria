@@ -468,6 +468,80 @@ function largeScaleMod( x, y, z, salt ) {
 
 }
 
+// --- Superclusters and supervoids (150-450 Mly) ---
+// Two octaves of smooth value noise, exponentiated so rich superclusters and
+// near-empty supervoids sit beside each other, as in the real web. Divided
+// by its mean so the average density, and every census total, is unchanged.
+// Only feature counts use it; cell totals keep largeScaleMod, since a 700 Mly
+// cell spans several of these features and averages them out.
+
+const STRUCTURE_SCALES = [ 150000, 420000 ];
+const STRUCTURE_GAINS = [ 1.7, 2.1 ];
+
+function smooth01( t ) {
+
+	return t * t * ( 3 - 2 * t );
+
+}
+
+function valueNoise( x, y, z, scale, salt ) {
+
+	const fx = x / scale, fy = y / scale, fz = z / scale;
+	const ix = Math.floor( fx ), iy = Math.floor( fy ), iz = Math.floor( fz );
+	const tx = smooth01( fx - ix ), ty = smooth01( fy - iy ), tz = smooth01( fz - iz );
+	let sum = 0;
+	for ( let c = 0; c < 8; c ++ ) {
+
+		const dx = c & 1, dy = ( c >> 1 ) & 1, dz = c >> 2;
+		const h = hash4( ix + dx, iy + dy, iz + dz, salt ) * INV_2P32 * 2 - 1;
+		sum += h * ( dx ? tx : 1 - tx ) * ( dy ? ty : 1 - ty ) * ( dz ? tz : 1 - tz );
+
+	}
+
+	return sum;
+
+}
+
+function rawStructure( x, y, z, salt ) {
+
+	let e = 0;
+	for ( let o = 0; o < STRUCTURE_SCALES.length; o ++ ) e += STRUCTURE_GAINS[ o ] * valueNoise( x, y, z, STRUCTURE_SCALES[ o ], ( salt ^ Math.imul( o + 1, 0x632be5ab ) ) | 0 );
+	return Math.exp( e );
+
+}
+
+const structureMeans = new Map();
+
+function structureMean( salt ) {
+
+	let mean = structureMeans.get( salt );
+	if ( mean === undefined ) {
+
+		// Sample far apart so the mean covers many independent features.
+		let sum = 0;
+		const n = 20000;
+		for ( let i = 0; i < n; i ++ ) {
+
+			const h = hash2( i, salt ^ 0x51ed270b );
+			sum += rawStructure( ( hash32( h ) * INV_2P32 - 0.5 ) * 8e7, ( hash32( h ^ 0x1b873593 ) * INV_2P32 - 0.5 ) * 8e7, ( hash32( h ^ 0xcc9e2d51 ) * INV_2P32 - 0.5 ) * 8e7, salt );
+
+		}
+
+		mean = sum / n;
+		structureMeans.set( salt, mean );
+
+	}
+
+	return mean;
+
+}
+
+function featureMod( x, y, z, salt ) {
+
+	return largeScaleMod( x, y, z, salt ) * rawStructure( x, y, z, salt ) / structureMean( salt );
+
+}
+
 // --- BCC Tetrahedral Honeycomb Dual (Global Cosmic Web) ---
 
 // For each axis (0=X, 1=Y, 2=Z) and cyclic slot s in 0..3, odd-vertex offsets
@@ -985,7 +1059,7 @@ function collectCellFeatures( ci, cj, ck, salt, density ) {
 			wy + pad < minY || wy - pad >= maxY ||
 			wz + pad < minZ || wz - pad >= maxZ ) return;
 
-		const mod = largeScaleMod( wx, wy, wz, salt );
+		const mod = featureMod( wx, wy, wz, salt );
 		const lambda = nodeRate * mass * mass * mod;
 		const base = Math.floor( lambda );
 		const nh = nodeHash[ s ];
@@ -1030,7 +1104,7 @@ function collectCellFeatures( ci, cj, ck, salt, density ) {
 
 		const uStr = ( eh & 0xffff ) * ( 1 / 65536 );
 		const strength = ( 0.09 + 0.5 * ( nodeMass[ slotA ] + nodeMass[ slotB ] ) ) * ( 0.08 + 2.5 * uStr * uStr );
-		const mod = largeScaleMod( 0.5 * ( ax + bx ) - webOx, 0.5 * ( ay + by ) - webOy, 0.5 * ( az + bz ) - webOz, salt );
+		const mod = featureMod( 0.5 * ( ax + bx ) - webOx, 0.5 * ( ay + by ) - webOy, 0.5 * ( az + bz ) - webOz, salt );
 		const lambda = edgeRate * len * strength * mod;
 		const base = Math.floor( lambda );
 		const count = base + ( hash32( eh ^ 0xbb67ae85 ) * INV_2P32 < lambda - base ? 1 : 0 );
@@ -1080,7 +1154,7 @@ function collectCellFeatures( ci, cj, ck, salt, density ) {
 
 		const invN = 1 / nVerts;
 		cx *= invN; cy *= invN; cz *= invN;
-		const mod = largeScaleMod( cx - webOx, cy - webOy, cz - webOz, salt );
+		const mod = featureMod( cx - webOx, cy - webOy, cz - webOz, salt );
 		const baseRate = wallRate * opacity * mod;
 
 		for ( let i = 0; i < nVerts; i ++ ) {

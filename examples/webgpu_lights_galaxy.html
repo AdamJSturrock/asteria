@@ -4293,7 +4293,19 @@
 			// sphere, so no cell edge shows. Cells list their galaxies
 			// brightest first, so the drawn ones are always the same galaxies.
 			// Positions are survey units; ids keep their grid addresses.
-			const webFull = 180000, webFade = 850000, webEdge = 1050000;
+			// One thinning rule from near to far, as a galaxy draws its stars: every
+			// galaxy within webFull, then only the brightest, falling steeply past
+			// webKnee, out to webEdge (5 Gly), where each cell becomes one point.
+			// Only real galaxies are drawn, so voids stay dark at every zoom. Soft
+			// glows of the galaxies left out (and gas) stay within glowEdge.
+			const webFull = 180000, webKnee = 600000, webFade = 4500000, webEdge = 5000000;
+			const glowFade = 850000, glowEdge = 1050000;
+			const webBudget = 250000;
+			let planReach = 0, lastPlanEye = null;
+			// Where the drawn galaxies end: the cell glows take over beyond it.
+			// World kly for the cell glows, survey units for the galaxies.
+			const drawnCentre = uniform( new THREE.Vector3() ), drawnCentreMap = uniform( new THREE.Vector3() );
+			const drawnInner = uniform( webFade ), drawnOuter = uniform( webEdge );
 			// The near zone shrinks where the web is dense (on a giant strand), so
 			// about the same number of galaxies is drawn wherever you are.
 			function webFullFor( cell ) {
@@ -4306,7 +4318,8 @@
 			function webShare( distance, full = webFull ) {
 
 				const fall = distance < full ? 1 : ( full / distance ) ** 2.4;
-				return fall * ( 1 - THREE.MathUtils.smoothstep( distance, webFade, webEdge ) );
+				const far = distance > webKnee ? ( webKnee / distance ) ** 3 : 1;
+				return fall * far * ( 1 - THREE.MathUtils.smoothstep( distance, webFade, webEdge ) );
 
 			}
 
@@ -4338,7 +4351,41 @@
 				const half = Universe.CELL_SIZE / 2;
 				const jobs = [], loaded = new Set();
 				const needed = cell => [ ...new Set( include.filter( a => a.cell === cell ).map( a => a.index ) ) ];
-				const span = single ? 0 : 2;
+				const span = single ? 0 : Math.ceil( ( webEdge + half ) / Universe.CELL_SIZE );
+				if ( options.eye && ! single ) {
+
+					// Like the stars: detail by distance from the camera. planView gives
+					// each cell nearest the eye a limit of its brightest galaxies so the
+					// density on screen stays even, within a fixed budget.
+					const plan = Universe.planView( options.eye, innerHeight / 2 / Math.tan( camera.fov * Math.PI / 360 ), webBudget );
+					const [ ex, ey, ez ] = options.eye;
+					let reach = 0;
+					for ( const { cell } of plan.cells ) {
+
+						const [ cx, cy, cz ] = Universe.cellCenterKly( cell );
+						reach = Math.max( reach, Math.hypot( ex - cx, ey - cy, ez - cz ) );
+
+					}
+
+					planReach = reach;
+					for ( const { cell, limit } of plan.cells ) {
+
+						const must = needed( cell );
+						loaded.add( cell );
+						const [ cx, cy, cz ] = Universe.cellCenterKly( cell );
+						jobs.push( { cell, limit: Math.max( limit, cell === centerCell ? 1 : 0, ...must.map( n => n + 1 ) ), must, distance: Math.hypot( ex - cx, ey - cy, ez - cz ), inRange: true, keepAll: true } );
+
+					}
+
+					if ( ! loaded.has( centerCell ) ) {
+
+						loaded.add( centerCell );
+						const must = needed( centerCell );
+						jobs.push( { cell: centerCell, limit: Math.max( 1, ...must.map( n => n + 1 ) ), must, distance: 0, inRange: true, keepAll: true } );
+
+					}
+
+				} else
 				for ( let dk = - span; dk <= span; dk ++ ) for ( let dj = - span; dj <= span; dj ++ ) for ( let di = - span; di <= span; di ++ ) {
 
 					const i = ci + di, j = cj + dj, k = ck + dk;
@@ -4386,8 +4433,15 @@
 
 				const ox = data.originKly[ 0 ], oy = data.originKly[ 1 ], oz = data.originKly[ 2 ];
 				const pos = data.positions, totalCount = data.totalCount;
-				const hasMust = must.length > 0;
+				const hasMust = must.length > 0, all = nearFull === Infinity;
 				for ( let n = start; n < end; n ++ ) {
+
+					if ( all ) {
+
+						keep.push( n );
+						continue;
+
+					}
 
 					const g = n * 3;
 					const d = Math.hypot( ox + pos[ g ] - fx, oy + pos[ g + 1 ] - fy, oz + pos[ g + 2 ] - fz );
@@ -4425,7 +4479,7 @@
 					const r = Math.max( 0, residual[ b3 ] ), gr = Math.max( 0, residual[ b3 + 1 ] ), bl = Math.max( 0, residual[ b3 + 2 ] );
 					if ( r + gr + bl < 1 ) continue;
 					const x = dx0 + a.positions[ b3 ], y = dy0 + a.positions[ b3 + 1 ], z = dz0 + a.positions[ b3 + 2 ];
-					const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), webFade, webEdge );
+					const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), glowFade, glowEdge );
 					if ( edge > 0 ) {
 
 						unresolved.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, r * edge, gr * edge, bl * edge );
@@ -4445,7 +4499,7 @@
 					const light = a.rgb[ b3 ] + a.rgb[ b3 + 1 ] + a.rgb[ b3 + 2 ];
 					if ( light <= 0 ) continue;
 					const x = dx0 + a.positions[ b3 ], y = dy0 + a.positions[ b3 + 1 ], z = dz0 + a.positions[ b3 + 2 ];
-					const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), webFade, webEdge );
+					const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), glowFade, glowEdge );
 					if ( edge > 0 ) gas.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, light * edge, a.rgb[ b3 ], a.rgb[ b3 + 2 ] );
 
 				}
@@ -4507,7 +4561,7 @@
 
 					// Keep galaxy n when it is among the brightest webShare(d) of its cell.
 					const keep = [];
-					filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, nearFull, maxLimit, must, keep, 0, data.count );
+					filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, job.keepAll ? Infinity : nearFull, maxLimit, must, keep, 0, data.count );
 
 					// Light of the galaxies left out, per light bin.
 					const a = data.anchors;
@@ -4568,7 +4622,7 @@
 					for ( let n = 0; n < data.count; n += 4096 ) {
 
 						const end = Math.min( data.count, n + 4096 );
-						filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, nearFull, maxLimit, must, keep, n, end );
+						filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, job.keepAll ? Infinity : nearFull, maxLimit, must, keep, n, end );
 						if ( performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
 
 							await yieldToMain();
@@ -4946,7 +5000,7 @@
 				// surrounding filaments and compensate for projected point density.
 				const range = skyRange.div( scaleFactor.mul( expansion.max( 0.001 ) ) ).mul( 0.25 );
 				// Real galaxies thin out to webEdge, where the cell glows take over.
-				const rim = smoothstep( webFade / surveyRadius, webEdge / surveyRadius, data.xyz.length() ).mul( smoothstep( 260000, 790000, range ) ).oneMinus();
+				const rim = smoothstep( drawnInner.div( surveyRadius ), drawnOuter.div( surveyRadius ), data.xyz.sub( drawnCentreMap ).length() ).mul( smoothstep( 260000, 790000, range ) ).oneMinus();
 				// Roll off as projected area, without a slope change at the handoff.
 				const density = float( 1 ).div( range.div( 740000 ).pow2().pow2().add( 1 ).sqrt() );
 				// The share of its own light a disc keeps once its image is blurred.
@@ -5428,11 +5482,15 @@
 					const showWeb = surveyMesh.visible && skyFade.value > 0;
 					const showLocal = homeFade.value > 0 || ( showWeb && galaxyBlend.value > 0 );
 					let visible = 0, visibleStars = 0n;
+					const fm = webFocus ? new THREE.Vector3().fromArray( webFocus ).sub( originRegion ).divideScalar( surveyRadius ) : new THREE.Vector3();
+					const fmx = fm.x, fmy = fm.y, fmz = fm.z, glowReach = ( glowEdge / surveyRadius ) ** 2;
 
 					// Galaxy zero is at the origin and has no entry in map.positions.
 					for ( let id = 0, i = - 3; id < total; id ++, i += 3 ) {
 
 						if ( id === currentGalaxy ? ! showLocal : ! showWeb ) continue;
+						// Far drawn galaxies are counted through their whole cells below.
+						if ( id && ( positions[ i ] - fmx ) ** 2 + ( positions[ i + 1 ] - fmy ) ** 2 + ( positions[ i + 2 ] - fmz ) ** 2 > glowReach ) continue;
 
 						const x = ( id ? positions[ i ] : 0 ) - origin.x;
 						const y = ( id ? positions[ i + 1 ] : 0 ) - origin.y;
@@ -5480,7 +5538,7 @@
 
 							const wx = values[ c * 4 ], wy = values[ c * 4 + 1 ], wz = values[ c * 4 + 2 ];
 							// Cells inside the loaded web are already counted, galaxy by galaxy.
-							if ( showWeb && ( wx - near.x ) ** 2 + ( wy - near.y ) ** 2 + ( wz - near.z ) ** 2 < webEdge * webEdge ) continue;
+							if ( showWeb && ( wx - near.x ) ** 2 + ( wy - near.y ) ** 2 + ( wz - near.z ) ** 2 < glowEdge * glowEdge ) continue;
 							if ( inFrame( ( wx - originRegion.x ) / surveyRadius - origin.x, ( wy - originRegion.y ) / surveyRadius - origin.y, ( wz - originRegion.z ) / surveyRadius - origin.z ) ) {
 
 								seen += atlas.counts[ c ];
@@ -5580,7 +5638,7 @@
 				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.58, 1.33, distance ).mul( 0.78 ).oneMinus() );
 				const transfer = lightFrom( data.xyz.sub( atlasOrigin ).length() );
 				const shifted = redshiftColour( tint, transfer );
-				const hole = mix( float( 1 ), smoothstep( webFade, webEdge, data.xyz.sub( atlasOrigin ).length() ), atlasHole );
+				const hole = mix( float( 1 ), smoothstep( drawnInner, drawnOuter, data.xyz.sub( drawnCentre ).length() ), atlasHole );
 				const glow = varying( shifted.mul( strength ).mul( depth ).mul( atlasOpacity ).mul( hole ).mul( withinReach( data.xyz.sub( atlasOrigin ).length() ) ) );
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 10 ).exp().add( r.mul( - 4 ).exp().mul( 0.19 ) ) );
@@ -5765,12 +5823,16 @@
 			let lastFollow = 0;
 			function followWeb() {
 
-				if ( journey || ! distant || inAtlas || performance.now() - lastFollow < 1500 ) return;
+				// Re-plan in the universe view too while galaxies are still drawn there.
+				if ( journey || ! distant || atlasHole.value <= 0 || performance.now() - lastFollow < 1500 ) return;
 				const s = scaleFactor.value * Math.max( expansion.value, 0.001 );
 				const focus = controls.target.clone().applyMatrix3( worldToDisc.value.clone().transpose() ).divideScalar( s ).add( atlasOrigin.value );
 				const anchor = webInFlight ? webInFlight.focus : webFocus;
 				const from = anchor ? new THREE.Vector3().fromArray( anchor ) : originRegion;
-				if ( focus.distanceTo( from ) < 260000 ) return;
+				const eye = camera.position.clone().applyMatrix3( worldToDisc.value.clone().transpose() ).divideScalar( s ).add( atlasOrigin.value );
+				const moved = ! lastPlanEye || eye.distanceTo( lastPlanEye ) > Math.max( 120000, 0.3 * eye.distanceTo( focus ) );
+				if ( focus.distanceTo( from ) < 260000 && ! moved ) return;
+				lastPlanEye = eye.clone();
 				lastFollow = performance.now();
 				const cell = Universe.cellIdOfPoint( focus.x, focus.y, focus.z );
 				if ( ! Universe.cellIdExists( cell ) ) return;
@@ -5779,7 +5841,17 @@
 				const current = { cell: galaxyCell( currentGalaxy ), index: galaxyIndex( currentGalaxy ) };
 				const picked = pick?.galaxy !== undefined ? { cell: galaxyCell( pick.galaxy ), index: galaxyIndex( pick.galaxy ) } : null;
 				const include = picked && ( picked.cell !== current.cell || picked.index !== current.index ) ? [ current, picked ] : [ current ];
-				streamWeb( include, ( next, built ) => swapWeb( next, nextCell, nextFocus, built ), { cell: nextCell, focus: nextFocus } );
+				const nextEye = eye.toArray();
+				streamWeb( include, ( next, built ) => {
+
+					swapWeb( next, nextCell, nextFocus, built );
+					// Galaxies are drawn out to the plan's reach; cell glows beyond.
+					drawnCentre.value.fromArray( nextEye );
+					drawnCentreMap.value.fromArray( nextEye ).sub( originRegion ).divideScalar( surveyRadius );
+					drawnOuter.value = Math.max( glowEdge, planReach - Universe.CELL_SIZE / 2 );
+					drawnInner.value = drawnOuter.value * 0.8;
+
+				}, { cell: nextCell, focus: nextFocus, eye: nextEye } );
 
 			}
 
@@ -6076,6 +6148,7 @@
 
 					if ( inAtlas ) {
 
+						followWeb();
 						el( 'caption' ).textContent = 'Select a point to fly closer · Scroll or pinch to zoom';
 						return far;
 

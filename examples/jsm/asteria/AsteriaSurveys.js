@@ -485,7 +485,10 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 	// the ground has changed. Parked or walking, the ground stays as it is.
 	function advance( x, z, height, dt, parked ) {
 
-		if ( height > ( natural ? 14000 : 500000 ) ) return false;
+		// Start surveying natural planets as soon as the terrain mesh begins
+		// fading in from orbit (~88 km) so hills and valleys are already eroded
+		// when the pilot reaches low altitude instead of popping in from flat ground.
+		if ( height > ( natural ? 95000 : 500000 ) ) return false;
 		version ++;
 		wanted( x, z ).forEach( ( { face, i, j }, rank ) => {
 
@@ -518,7 +521,8 @@ export function createSurveys( { radius, natural, seed, base, margin, toPlanet, 
 
 		// A prepared site must be complete before its pilot can see it.
 		const now = ! natural && ! applied() && height < 5000;
-		const deadline = performance.now() + Math.min( 9, Math.max( 3, dt * 260 ) );
+		const initialBoost = ! applied() && height > 1500 ? 18 : 9;
+		const deadline = performance.now() + Math.min( initialBoost, Math.max( 3, dt * 260 ) );
 		for ( ;; ) {
 
 			if ( pool && ! now && ! busy && waiting.length ) {

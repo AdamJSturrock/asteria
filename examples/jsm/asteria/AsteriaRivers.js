@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-	Fn, If, Loop, attribute, cameraPosition, cos, float, fwidth, mix, positionWorld, sin, smoothstep, storage, texture, uint,
+	Fn, If, Loop, attribute, cameraPosition, cos, float, fwidth, max, mix, normalWorld, positionWorld, sin, smoothstep, storage, texture, uint,
 	uniform, vec2, vec3, vec4
 } from 'three/tsl';
 import { CHORDS, MAX_LINKS, MAX_NODES, depthOf } from './AsteriaDrainage.js';
@@ -134,7 +134,7 @@ export function createBasin( { planet, radius, seed, natural, axes, base, margin
 
 	}
 
-	return { advance, shape, cellOf, dispose, starts, links, curves, uniforms, surveys, get survey() {
+	return { advance, shape, cellOf, dispose, starts, links, curves, uniforms, surveys, natural, get survey() {
 
 		return shown?.survey ?? null;
 
@@ -238,9 +238,16 @@ export function findBanks( basin, radius ) {
 	const here = vec3( ground.x, drop, ground.y );
 	// Whole cells across the survey, then metres from its centre.
 	const cell = basin.cellOf( here ).toVar();
+	const offsetCells = cell.sub( CELLS / 2 ).abs();
+	const reachCells = max( offsetCells.x, offsetCells.y );
+	// Keep each survey's painted water inside its own owned ground (with a soft
+	// fade across the border band) so it never paints across another survey's hills.
+	const ownerFade = basin.natural
+		? smoothstep( STEP * 0.5 + 14, STEP * 0.5 - 14, reachCells )
+		: smoothstep( CELLS * 0.5 - 4, CELLS * 0.5 - 24, reachCells );
 	const metres = cell.sub( CELLS / 2 ).mul( SPACING ).toVar();
 	const reach = nearestReach( basin, cell ).toVar();
-	return basin.banks = { ground, metres, reach, edge: mix( 1000, reach.x, active ) };
+	return basin.banks = { ground, metres, reach, ownerFade, edge: mix( 1000, reach.x, active.mul( ownerFade ) ) };
 
 }
 
@@ -248,7 +255,7 @@ export function findBanks( basin, radius ) {
 export function applyRivers( material, basin, radius, { storm, light, ripples }, clock ) {
 
 	const { east, south, active } = basin.uniforms;
-	const { ground, metres, reach } = findBanks( basin, radius );
+	const { ground, metres, reach, ownerFade } = findBanks( basin, radius );
 	const width = reach.y, fall = reach.z.max( 0 );
 	const pixel = fwidth( ground ).length().max( 0.004 );
 	// Bars and undercuts break up the bank. They stay put as water goes by.
@@ -257,7 +264,10 @@ export function applyRivers( material, basin, radius, { storm, light, ripples },
 	// A stream thinner than a pixel keeps its share of the colour.
 	const share = width.add( 1.5 ).div( pixel ).clamp( 0, 1 );
 	const sea = smoothstep( - 0.5, - 0.04, attribute( 'elevation', 'float' ) );
-	const cover = smoothstep( pixel.mul( - 0.75 ), pixel.mul( 0.75 ), edge ).oneMinus().mul( share ).mul( sea ).mul( active );
+	const up = positionWorld.add( vec3( 0, radius, 0 ) ).normalize();
+	// Water rests in valley bottoms and gentle rapids; never paint water onto steep cliff faces.
+	const valleyFloor = smoothstep( 0.72, 0.90, normalWorld.normalize().dot( up ) );
+	const cover = smoothstep( pixel.mul( - 0.75 ), pixel.mul( 0.75 ), edge ).oneMinus().mul( share ).mul( sea ).mul( active ).mul( ownerFade ).mul( valleyFloor );
 
 	const across = edge.mul( 2 ).div( width ).add( 1 ).clamp( 0, 1 );
 	const depth = across.mul( across ).oneMinus().mul( width.mul( 0.052 ).add( 0.5 ) );
@@ -282,7 +292,6 @@ export function applyRivers( material, basin, radius, { storm, light, ripples },
 
 	const broad = ripple( 0.043 ), fine = ripple( 0.19 );
 	const slope = broad.xy.mul( 0.2 ).add( fine.xy.mul( 0.34 ) ).mul( rapid.mul( 1.5 ).add( 0.8 ) );
-	const up = positionWorld.add( vec3( 0, radius, 0 ) ).normalize();
 	const tilt = east.mul( slope.x ).add( south.mul( slope.y ) );
 	const normal = up.sub( vec3( tilt.x, 0, tilt.z ) ).normalize();
 	const eye = cameraPosition.sub( positionWorld );
@@ -301,7 +310,7 @@ export function applyRivers( material, basin, radius, { storm, light, ripples },
 	const facing = normal.dot( eye.normalize() ).clamp( 0, 1 );
 	const body = depth.mul( - 2.3 ).exp().mul( 0.78 ).mul( facing ).mul( churn.oneMinus() ).oneMinus();
 	const opacity = cover.mul( body );
-	const damp = smoothstep( 0.2, 3.4, edge ).oneMinus().mul( sea ).mul( active ).mul( 0.46 );
+	const damp = smoothstep( 0.2, 3.4, edge ).oneMinus().mul( sea ).mul( active ).mul( ownerFade ).mul( valleyFloor ).mul( 0.46 );
 	material.colorNode = material.colorNode.mul( mix( vec3( 1 ), vec3( 0.74, 0.69, 0.6 ), damp ) ).mul( opacity.oneMinus() );
 	material.emissiveNode = mix( material.emissiveNode, water, opacity );
 	// Wet stone shines.

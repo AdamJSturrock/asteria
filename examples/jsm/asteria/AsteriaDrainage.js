@@ -920,15 +920,25 @@ function* traceRivers( { n, spacing, heights, surface, origin: [ ox, oy ] }, out
 	}
 
 	// Round off the compass directions of the grid. Every link shares its
-	// two ends, so tributaries stay joined while the bends relax.
+	// two ends, so tributaries stay joined while the bends relax. Keep each
+	// node seated on its valley floor rather than pulling it up a canyon wall.
 	for ( let pass = 0; pass < 5; pass ++ ) {
 
 		for ( let k = 0; k < count; k ++ ) {
 
 			const a = trunk[ k ], b = next[ k ];
 			if ( a < 0 || b < 0 ) continue;
-			px[ k ] += 0.42 * ( ( px[ a ] + px[ b ] ) / 2 - px[ k ] );
-			py[ k ] += 0.42 * ( ( py[ a ] + py[ b ] ) / 2 - py[ k ] );
+			const nx = px[ k ] + 0.42 * ( ( px[ a ] + px[ b ] ) / 2 - px[ k ] );
+			const ny = py[ k ] + 0.42 * ( ( py[ a ] + py[ b ] ) / 2 - py[ k ] );
+			const floor = surface[ cells[ k ] ];
+			const curH = sampleGrid( surface, n, px[ k ], py[ k ] );
+			const nextH = sampleGrid( surface, n, nx, ny );
+			if ( nextH <= Math.max( floor + 2.5, curH + 0.5 ) ) {
+
+				px[ k ] = nx;
+				py[ k ] = ny;
+
+			}
 
 		}
 
@@ -948,10 +958,13 @@ function* traceRivers( { n, spacing, heights, surface, origin: [ ox, oy ] }, out
 	}
 
 	yield;
-	// Nodes were listed from the mouth upwards. Levels can only rise.
+	// Nodes were listed from the mouth upwards. Anchor each reach to the lower
+	// of its smoothed point and its true drainage valley-floor cell so a bend
+	// near a canyon wall can never lift upstream reaches into an aqueduct.
 	for ( let k = 0; k < count; k ++ ) {
 
-		const land = sampleGrid( surface, n, px[ k ], py[ k ] ) - 0.7 - 0.6 * depthOf( width[ k ] );
+		const floor = Math.min( surface[ cells[ k ] ], sampleGrid( surface, n, px[ k ], py[ k ] ) );
+		const land = floor - 0.7 - 0.6 * depthOf( width[ k ] );
 		const j = next[ k ];
 		level[ k ] = j < 0 ? heights[ cells[ k ] ] <= 0 ? 0 : land : Math.max( level[ j ] + 0.02, land );
 
@@ -1141,12 +1154,19 @@ export function carve( survey, x, y, h, water = null, limit = 0 ) {
 	// How far off it lies is already in water.valley.
 	if ( survey.wear && survey.wear.liquid !== 'water' ) return ground;
 
-	// Raise hollows beside a river first, or its water would hang in the air.
+	// Gently level small hollows beside a river so water does not hang in the
+	// air on flat floodplains, but never extrude an artificial dike or cliff
+	// wall above the surrounding valley floor.
 	let lift = - Infinity;
 	for ( let i = first; i < last; i ++ ) {
 
 		const { edge, level } = measure( survey, rivers.links[ i ], x, y, hit );
-		if ( edge < REACH ) lift = Math.max( lift, level + 0.3 - 0.14 * Math.max( 0, edge - 12 ) - 130 * Math.max( 0, edge / REACH ) ** 4 );
+		if ( edge < REACH ) {
+
+			const capped = Math.min( level + 0.3, ground + 2.2 );
+			lift = Math.max( lift, capped - 0.14 * Math.max( 0, edge - 12 ) - 18 * Math.max( 0, edge / REACH ) ** 3 );
+
+		}
 
 	}
 
@@ -1155,6 +1175,7 @@ export function carve( survey, x, y, h, water = null, limit = 0 ) {
 
 		const { edge, level, width } = measure( survey, rivers.links[ i ], x, y, hit );
 		if ( edge >= REACH ) continue;
+		const waterLevel = Math.min( level, dry );
 		let bed;
 		if ( edge < 0 ) {
 
@@ -1162,14 +1183,19 @@ export function carve( survey, x, y, h, water = null, limit = 0 ) {
 			const across = 1 + 2 * edge / width;
 			// Inland the bed sits just under the surface, where a walker can
 			// wade. At the mouth it drops below the tide and the sea comes in.
-			bed = level - depthOf( width ) * ( 1 - across * across ) * ( 0.24 + 0.76 * ( 1 - smooth( level, 0.4, 1.8 ) ) );
+			const depth = depthOf( width ) * ( 1 - across * across ) * ( 0.24 + 0.76 * ( 1 - smooth( waterLevel, 0.4, 1.8 ) ) );
+			// Attenuate sub-vertex trench depth on coarse outer LOD rings so
+			// narrow channels never create sawtooth vertex popping while flying.
+			const resolve = limit > 0 ? 1 - smooth( limit, width * 1.4, width * 4.5 ) : 1;
+			bed = waterLevel - depth * ( 0.35 + 0.65 * resolve );
 
-		} else bed = level + 0.16 * edge / ( 1 + 0.06 * edge );
-		ground = Math.min( ground, bed + ( dry - bed ) * smooth( edge, 1.5, 24 + 0.8 * width ) );
+		} else bed = waterLevel + 0.16 * edge / ( 1 + 0.06 * edge );
+		const bankSpan = Math.max( 24 + 0.8 * width, limit * 0.85 );
+		ground = Math.min( ground, bed + ( dry - bed ) * smooth( edge, 1.5, bankSpan ) );
 		if ( water && edge < water.edge ) {
 
 			water.edge = edge;
-			water.level = level;
+			water.level = waterLevel;
 			water.width = width;
 
 		}

@@ -4357,7 +4357,9 @@
 					// Like the stars: detail by distance from the camera. planView gives
 					// each cell nearest the eye a limit of its brightest galaxies so the
 					// density on screen stays even, within a fixed budget.
-					const plan = Universe.planView( options.eye, innerHeight / 2 / Math.tan( camera.fov * Math.PI / 360 ), webBudget );
+					// minLimit 2: planned density falls to about one galaxy per cell at the
+					// plan's reach, where each cell becomes one point, so there is no step.
+					const plan = Universe.planView( options.eye, innerHeight / 2 / Math.tan( camera.fov * Math.PI / 360 ), webBudget, { minLimit: 2 } );
 					const [ ex, ey, ez ] = options.eye;
 					let reach = 0;
 					for ( const { cell } of plan.cells ) {
@@ -4712,9 +4714,12 @@
 
 			// include: addresses that must stay loaded (the galaxy you are in, the
 			// selected one), wherever they are.
+			// The synchronous web for a jump: the current cell's brightest 20,000
+			// galaxies only, so a jump never freezes. The camera plan then streams
+			// the full web in from the worker (rebaseRegion clears lastPlanEye).
 			function makeMap( include = [] ) {
 
-				const jobs = planWeb( include );
+				const jobs = planWeb( include, { single: true, maxLimit: 20000 } );
 				return assembleWeb( jobs, jobs.map( j => Universe.generateCell( j.cell, { seed: universeSalt, limit: j.limit } ) ), include );
 
 			}

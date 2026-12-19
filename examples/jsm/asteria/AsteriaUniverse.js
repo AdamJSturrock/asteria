@@ -468,67 +468,263 @@ function largeScaleMod( x, y, z, salt ) {
 
 }
 
-// --- Superclusters and supervoids (150-450 Mly) ---
-// Two octaves of smooth value noise, exponentiated so rich superclusters and
-// near-empty supervoids sit beside each other, as in the real web. Divided
-// by its mean so the average density, and every census total, is unchanged.
-// Only feature counts use it; cell totals keep largeScaleMod, since a 700 Mly
-// cell spans several of these features and averages them out.
+// --- Giant-scale stylised "super-web" (Gly-scale strands & super-nodes) ---
+// Note: stylised — the real universe is near uniform on Gly scales. This global,
+// seamless web of ~3.6 Gly strands and super-nodes on a rotated, jittered BCC
+// lattice gives ~3-5x density contrast between super-strands and super-voids at
+// the universe view scale, normalised to exact mean 1 over the observable ball.
 
-const STRUCTURE_SCALES = [ 150000, 420000 ];
-const STRUCTURE_GAINS = [ 1.7, 2.1 ];
+const SW_STEP = 4200000; // 4.2 Gly BCC step (~3.64 Gly unjittered strand length)
+const INV_SW_STEP = 1 / SW_STEP;
+const SW_JITTER = 0.24; // ±1.01 Gly per-axis node jitter in lattice units
+const SW_EDGE_R = 0.32; // 1.344 Gly strand cutoff radius (FWHM ~1.22 Gly, sigma ~520 Mly)
+const SW_EDGE_R2 = SW_EDGE_R * SW_EDGE_R;
+const SW_INV_EDGE_R2 = 1 / SW_EDGE_R2;
+const SW_NODE_R = 0.36; // 1.512 Gly super-node cutoff radius (sigma ~590 Mly)
+const SW_NODE_R2 = SW_NODE_R * SW_NODE_R;
+const SW_INV_NODE_R2 = 1 / SW_NODE_R2;
+const SW_VOID_FLOOR = 0.22;
+const SW_GAIN = 1.20;
+const SW_SAT = 0.22;
 
-function smooth01( t ) {
+// Second fixed non-axis-aligned orthonormal rotation separating the super-web
+// from both the cubic cell lattice and the 128 Mly BCC cosmic web.
+const [ SR00, SR01, SR02, SR10, SR11, SR12, SR20, SR21, SR22 ] = ( () => {
 
-	return t * t * ( 3 - 2 * t );
+	const qx = - 0.51, qy = 0.27, qz = 0.61, qw = 0.54;
+	const inv = 1 / Math.hypot( qx, qy, qz, qw );
+	const x = qx * inv, y = qy * inv, z = qz * inv, w = qw * inv;
+	return [
+		1 - 2 * ( y * y + z * z ), 2 * ( x * y - w * z ), 2 * ( x * z + w * y ),
+		2 * ( x * y + w * z ), 1 - 2 * ( x * x + z * z ), 2 * ( y * z - w * x ),
+		2 * ( x * z - w * y ), 2 * ( y * z + w * x ), 1 - 2 * ( x * x + y * y )
+	];
 
-}
+} )();
 
-function valueNoise( x, y, z, scale, salt ) {
+// All C(8, 4) = 70 four-corner subsets of a BCC unit cube, stored flat as 4
+// corner indices per subset so every odd super-node connects to 4 hashed corners.
+const SW_CORNER_SETS = new Uint8Array( 70 * 4 );
+{
 
-	const fx = x / scale, fy = y / scale, fz = z / scale;
-	const ix = Math.floor( fx ), iy = Math.floor( fy ), iz = Math.floor( fz );
-	const tx = smooth01( fx - ix ), ty = smooth01( fy - iy ), tz = smooth01( fz - iz );
-	let sum = 0;
-	for ( let c = 0; c < 8; c ++ ) {
+	let out = 0;
+	for ( let mask = 0; mask < 256; mask ++ ) {
 
-		const dx = c & 1, dy = ( c >> 1 ) & 1, dz = c >> 2;
-		const h = hash4( ix + dx, iy + dy, iz + dz, salt ) * INV_2P32 * 2 - 1;
-		sum += h * ( dx ? tx : 1 - tx ) * ( dy ? ty : 1 - ty ) * ( dz ? tz : 1 - tz );
+		let bits = 0;
+		for ( let b = 0; b < 8; b ++ ) if ( ( mask >>> b ) & 1 ) bits ++;
+		if ( bits === 4 ) {
 
-	}
-
-	return sum;
-
-}
-
-function rawStructure( x, y, z, salt ) {
-
-	let e = 0;
-	for ( let o = 0; o < STRUCTURE_SCALES.length; o ++ ) e += STRUCTURE_GAINS[ o ] * valueNoise( x, y, z, STRUCTURE_SCALES[ o ], ( salt ^ Math.imul( o + 1, 0x632be5ab ) ) | 0 );
-	return Math.exp( e );
-
-}
-
-const structureMeans = new Map();
-
-function structureMean( salt ) {
-
-	let mean = structureMeans.get( salt );
-	if ( mean === undefined ) {
-
-		// Sample far apart so the mean covers many independent features.
-		let sum = 0;
-		const n = 20000;
-		for ( let i = 0; i < n; i ++ ) {
-
-			const h = hash2( i, salt ^ 0x51ed270b );
-			sum += rawStructure( ( hash32( h ) * INV_2P32 - 0.5 ) * 8e7, ( hash32( h ^ 0x1b873593 ) * INV_2P32 - 0.5 ) * 8e7, ( hash32( h ^ 0xcc9e2d51 ) * INV_2P32 - 0.5 ) * 8e7, salt );
+			for ( let b = 0; b < 8; b ++ ) if ( ( mask >>> b ) & 1 ) SW_CORNER_SETS[ out ++ ] = b;
 
 		}
 
-		mean = sum / n;
-		structureMeans.set( salt, mean );
+	}
+
+}
+
+// 4-point tetrahedral quadrature inside a 700 Mly cube (exact for all linear
+// and quadratic terms, keeping cellSummary() within < 0.5% of the cube integral).
+const TET_OFF = HALF_CELL / Math.sqrt( 3 );
+const SW_TET = ( () => {
+
+	const pts = [
+		[ TET_OFF, TET_OFF, TET_OFF ],
+		[ TET_OFF, - TET_OFF, - TET_OFF ],
+		[ - TET_OFF, TET_OFF, - TET_OFF ],
+		[ - TET_OFF, - TET_OFF, TET_OFF ]
+	];
+	const coords = new Float64Array( 12 );
+	let maxAbs = 0;
+	for ( let i = 0; i < 4; i ++ ) {
+
+		const [ dx, dy, dz ] = pts[ i ];
+		const lx = ( SR00 * dx + SR01 * dy + SR02 * dz ) * INV_SW_STEP;
+		const ly = ( SR10 * dx + SR11 * dy + SR12 * dz ) * INV_SW_STEP;
+		const lz = ( SR20 * dx + SR21 * dy + SR22 * dz ) * INV_SW_STEP;
+		coords[ i * 3 ] = lx;
+		coords[ i * 3 + 1 ] = ly;
+		coords[ i * 3 + 2 ] = lz;
+		if ( Math.abs( lx ) > maxAbs ) maxAbs = Math.abs( lx );
+		if ( Math.abs( ly ) > maxAbs ) maxAbs = Math.abs( ly );
+		if ( Math.abs( lz ) > maxAbs ) maxAbs = Math.abs( lz );
+
+	}
+
+	return { coords, maxAbs };
+
+} )();
+
+// One constant global shift in super-web lattice space per universe seed so the
+// Milky Way (HOME_CELL) lies on a real super-strand rather than a deep void.
+const superWebOffsetCache = new Map();
+
+function getSuperWebOffset( salt ) {
+
+	let cached = superWebOffsetCache.get( salt );
+	if ( cached ) return cached;
+
+	const oh = hash4( 0, 0, 0, 0x62b4d8f3 ^ salt );
+	const ox = 0.5 + ( ( oh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+	const oy = 0.5 + ( ( ( oh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+	const oz = 0.5 + ( ( ( oh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+
+	const ch = hash4( 0, 0, 0, 0x73c5e9a5 ^ salt );
+	const c = SW_CORNER_SETS[ ( ch % 70 ) * 4 ];
+	const eu = c & 1, ev = ( c >>> 1 ) & 1, ew = ( c >>> 2 ) & 1;
+	const eh = hash4( eu, ev, ew, 0x51a3c7e1 ^ salt );
+	const ex = eu + ( ( eh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+	const ey = ev + ( ( ( eh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+	const ez = ew + ( ( ( eh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+
+	cached = [ 0.5 * ( ox + ex ), 0.5 * ( oy + ey ), 0.5 * ( oz + ez ) ];
+	if ( superWebOffsetCache.size > 16 ) superWebOffsetCache.clear();
+	superWebOffsetCache.set( salt, cached );
+	return cached;
+
+}
+
+function rawSuperWeb( x, y, z, salt ) {
+
+	const off = getSuperWebOffset( salt );
+	const px = ( SR00 * x + SR01 * y + SR02 * z ) * INV_SW_STEP + off[ 0 ];
+	const py = ( SR10 * x + SR11 * y + SR12 * z ) * INV_SW_STEP + off[ 1 ];
+	const pz = ( SR20 * x + SR21 * y + SR22 * z ) * INV_SW_STEP + off[ 2 ];
+
+	const suMin = Math.ceil( px - 1.57 ), suMax = Math.floor( px + 0.57 );
+	const svMin = Math.ceil( py - 1.57 ), svMax = Math.floor( py + 0.57 );
+	const swMin = Math.ceil( pz - 1.57 ), swMax = Math.floor( pz + 0.57 );
+
+	let W = 0;
+
+	// 1. Odd super-nodes + 4 hashed strands per overlapping BCC unit cube.
+	for ( let u = suMin; u <= suMax; u ++ ) {
+
+		for ( let v = svMin; v <= svMax; v ++ ) {
+
+			for ( let w = swMin; w <= swMax; w ++ ) {
+
+				const oh = hash4( u, v, w, 0x62b4d8f3 ^ salt );
+				const ox = u + 0.5 + ( ( oh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+				const oy = v + 0.5 + ( ( ( oh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+				const oz = w + 0.5 + ( ( ( oh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+
+				const qx = px - ox, qy = py - oy, qz = pz - oz;
+				const od2 = qx * qx + qy * qy + qz * qz;
+				if ( od2 < SW_NODE_R2 ) {
+
+					const un = hash32( oh ^ 0x9e3779b9 ) * INV_2P32;
+					const k = 1 - od2 * SW_INV_NODE_R2;
+					W += ( 0.25 + 1.35 * un * un ) * k * k * k;
+
+				}
+
+				const ch = hash4( u, v, w, 0x73c5e9a5 ^ salt );
+				const setBase = ( ch % 70 ) * 4;
+				for ( let s = 0; s < 4; s ++ ) {
+
+					const c = SW_CORNER_SETS[ setBase + s ];
+					const eu = u + ( c & 1 );
+					const ev = v + ( ( c >>> 1 ) & 1 );
+					const ew = w + ( ( c >>> 2 ) & 1 );
+					const eh = hash4( eu, ev, ew, 0x51a3c7e1 ^ salt );
+					const ex = eu + ( ( eh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+					const ey = ev + ( ( ( eh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+					const ez = ew + ( ( ( eh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+
+					const dx = ex - ox, dy = ey - oy, dz = ez - oz;
+					const len2 = dx * dx + dy * dy + dz * dz;
+					let t = len2 > 1e-12 ? ( qx * dx + qy * dy + qz * dz ) / len2 : 0;
+					if ( t < 0 ) t = 0;
+					else if ( t > 1 ) t = 1;
+					const rx = qx - dx * t, ry = qy - dy * t, rz = qz - dz * t;
+					const d2 = rx * rx + ry * ry + rz * rz;
+					if ( d2 < SW_EDGE_R2 ) {
+
+						const k = 1 - d2 * SW_INV_EDGE_R2;
+						const es = 0.65 + 0.80 * ( ( hash32( ch ^ Math.imul( s + 1, 0x85ebca6b ) ) & 0xffff ) * ( 1 / 65536 ) );
+						W += es * k * k * k;
+
+					}
+
+				}
+
+			}
+
+		}
+
+	}
+
+	// 2. Even super-nodes within SW_NODE_R.
+	const euMin = Math.ceil( px - 0.61 ), euMax = Math.floor( px + 0.61 );
+	const evMin = Math.ceil( py - 0.61 ), evMax = Math.floor( py + 0.61 );
+	const ewMin = Math.ceil( pz - 0.61 ), ewMax = Math.floor( pz + 0.61 );
+	for ( let u = euMin; u <= euMax; u ++ ) {
+
+		for ( let v = evMin; v <= evMax; v ++ ) {
+
+			for ( let w = ewMin; w <= ewMax; w ++ ) {
+
+				const eh = hash4( u, v, w, 0x51a3c7e1 ^ salt );
+				const ex = u + ( ( eh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+				const ey = v + ( ( ( eh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+				const ez = w + ( ( ( eh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+				const rx = px - ex, ry = py - ey, rz = pz - ez;
+				const d2 = rx * rx + ry * ry + rz * rz;
+				if ( d2 < SW_NODE_R2 ) {
+
+					const un = hash32( eh ^ 0x9e3779b9 ) * INV_2P32;
+					const k = 1 - d2 * SW_INV_NODE_R2;
+					W += ( 0.25 + 1.35 * un * un ) * k * k * k;
+
+				}
+
+			}
+
+		}
+
+	}
+
+	return SW_VOID_FLOOR + ( SW_GAIN * W ) / ( 1 + SW_SAT * W );
+
+}
+
+const superWebMeans = new Map();
+
+function superWebMean( salt ) {
+
+	let mean = superWebMeans.get( salt );
+	if ( mean === undefined ) {
+
+		// Stratified 3D grid inside the 46.5 Gly observable ball (~8,300 samples)
+		// to normalise largeScaleMod * superWebMod to exact mean 1 over the ball.
+		const step = 3700000;
+		const nMax = Math.floor( UNIVERSE_RADIUS / step );
+		let sum = 0, count = 0;
+		for ( let ix = - nMax; ix <= nMax; ix ++ ) {
+
+			const x = ix * step;
+			const x2 = x * x;
+			for ( let iy = - nMax; iy <= nMax; iy ++ ) {
+
+				const y = iy * step;
+				const xy2 = x2 + y * y;
+				if ( xy2 > UNIVERSE_RADIUS_SQ ) continue;
+				for ( let iz = - nMax; iz <= nMax; iz ++ ) {
+
+					const z = iz * step;
+					if ( xy2 + z * z > UNIVERSE_RADIUS_SQ ) continue;
+					sum += largeScaleMod( x, y, z, salt ) * rawSuperWeb( x, y, z, salt );
+					count ++;
+
+				}
+
+			}
+
+		}
+
+		mean = sum / count;
+		if ( superWebMeans.size > 16 ) superWebMeans.clear();
+		superWebMeans.set( salt, mean );
 
 	}
 
@@ -536,9 +732,256 @@ function structureMean( salt ) {
 
 }
 
+function superWebMod( x, y, z, salt ) {
+
+	return rawSuperWeb( x, y, z, salt ) / superWebMean( salt );
+
+}
+
+// Fast 4-point tetrahedral cube average of largeScaleMod * superWebMod over a
+// 700 Mly cell, evaluating the super-web lattice once for all 4 quadrature points.
+function cellDensityMod( cx, cy, cz, salt ) {
+
+	const off = getSuperWebOffset( salt );
+	const pcx = ( SR00 * cx + SR01 * cy + SR02 * cz ) * INV_SW_STEP + off[ 0 ];
+	const pcy = ( SR10 * cx + SR11 * cy + SR12 * cz ) * INV_SW_STEP + off[ 1 ];
+	const pcz = ( SR20 * cx + SR21 * cy + SR22 * cz ) * INV_SW_STEP + off[ 2 ];
+
+	const tc = SW_TET.coords;
+	const p0x = pcx + tc[ 0 ], p0y = pcy + tc[ 1 ], p0z = pcz + tc[ 2 ];
+	const p1x = pcx + tc[ 3 ], p1y = pcy + tc[ 4 ], p1z = pcz + tc[ 5 ];
+	const p2x = pcx + tc[ 6 ], p2y = pcy + tc[ 7 ], p2z = pcz + tc[ 8 ];
+	const p3x = pcx + tc[ 9 ], p3y = pcy + tc[ 10 ], p3z = pcz + tc[ 11 ];
+
+	const pad = SW_TET.maxAbs;
+	const suMin = Math.ceil( pcx - 1.57 - pad ), suMax = Math.floor( pcx + 0.57 + pad );
+	const svMin = Math.ceil( pcy - 1.57 - pad ), svMax = Math.floor( pcy + 0.57 + pad );
+	const swMin = Math.ceil( pcz - 1.57 - pad ), swMax = Math.floor( pcz + 0.57 + pad );
+
+	let w0 = 0, w1 = 0, w2 = 0, w3 = 0;
+
+	for ( let u = suMin; u <= suMax; u ++ ) {
+
+		for ( let v = svMin; v <= svMax; v ++ ) {
+
+			for ( let w = swMin; w <= swMax; w ++ ) {
+
+				const oh = hash4( u, v, w, 0x62b4d8f3 ^ salt );
+				const ox = u + 0.5 + ( ( oh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+				const oy = v + 0.5 + ( ( ( oh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+				const oz = w + 0.5 + ( ( ( oh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+
+				const q0x = p0x - ox, q0y = p0y - oy, q0z = p0z - oz;
+				const q1x = p1x - ox, q1y = p1y - oy, q1z = p1z - oz;
+				const q2x = p2x - ox, q2y = p2y - oy, q2z = p2z - oz;
+				const q3x = p3x - ox, q3y = p3y - oy, q3z = p3z - oz;
+
+				const od0 = q0x * q0x + q0y * q0y + q0z * q0z;
+				const od1 = q1x * q1x + q1y * q1y + q1z * q1z;
+				const od2 = q2x * q2x + q2y * q2y + q2z * q2z;
+				const od3 = q3x * q3x + q3y * q3y + q3z * q3z;
+				if ( od0 < SW_NODE_R2 || od1 < SW_NODE_R2 || od2 < SW_NODE_R2 || od3 < SW_NODE_R2 ) {
+
+					const un = hash32( oh ^ 0x9e3779b9 ) * INV_2P32;
+					const nw = 0.25 + 1.35 * un * un;
+					if ( od0 < SW_NODE_R2 ) { const k = 1 - od0 * SW_INV_NODE_R2; w0 += nw * k * k * k; }
+					if ( od1 < SW_NODE_R2 ) { const k = 1 - od1 * SW_INV_NODE_R2; w1 += nw * k * k * k; }
+					if ( od2 < SW_NODE_R2 ) { const k = 1 - od2 * SW_INV_NODE_R2; w2 += nw * k * k * k; }
+					if ( od3 < SW_NODE_R2 ) { const k = 1 - od3 * SW_INV_NODE_R2; w3 += nw * k * k * k; }
+
+				}
+
+				const ch = hash4( u, v, w, 0x73c5e9a5 ^ salt );
+				const setBase = ( ch % 70 ) * 4;
+				for ( let s = 0; s < 4; s ++ ) {
+
+					const c = SW_CORNER_SETS[ setBase + s ];
+					const eu = u + ( c & 1 );
+					const ev = v + ( ( c >>> 1 ) & 1 );
+					const ew = w + ( ( c >>> 2 ) & 1 );
+					const eh = hash4( eu, ev, ew, 0x51a3c7e1 ^ salt );
+					const ex = eu + ( ( eh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+					const ey = ev + ( ( ( eh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+					const ez = ew + ( ( ( eh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+
+					const dx = ex - ox, dy = ey - oy, dz = ez - oz;
+					const len2 = dx * dx + dy * dy + dz * dz;
+					const invLen2 = len2 > 1e-12 ? 1 / len2 : 0;
+
+					let t0 = ( q0x * dx + q0y * dy + q0z * dz ) * invLen2;
+					if ( t0 < 0 ) t0 = 0; else if ( t0 > 1 ) t0 = 1;
+					const r0x = q0x - dx * t0, r0y = q0y - dy * t0, r0z = q0z - dz * t0;
+					const d0 = r0x * r0x + r0y * r0y + r0z * r0z;
+
+					let t1 = ( q1x * dx + q1y * dy + q1z * dz ) * invLen2;
+					if ( t1 < 0 ) t1 = 0; else if ( t1 > 1 ) t1 = 1;
+					const r1x = q1x - dx * t1, r1y = q1y - dy * t1, r1z = q1z - dz * t1;
+					const d1 = r1x * r1x + r1y * r1y + r1z * r1z;
+
+					let t2 = ( q2x * dx + q2y * dy + q2z * dz ) * invLen2;
+					if ( t2 < 0 ) t2 = 0; else if ( t2 > 1 ) t2 = 1;
+					const r2x = q2x - dx * t2, r2y = q2y - dy * t2, r2z = q2z - dz * t2;
+					const d2 = r2x * r2x + r2y * r2y + r2z * r2z;
+
+					let t3 = ( q3x * dx + q3y * dy + q3z * dz ) * invLen2;
+					if ( t3 < 0 ) t3 = 0; else if ( t3 > 1 ) t3 = 1;
+					const r3x = q3x - dx * t3, r3y = q3y - dy * t3, r3z = q3z - dz * t3;
+					const d3 = r3x * r3x + r3y * r3y + r3z * r3z;
+
+					if ( d0 < SW_EDGE_R2 || d1 < SW_EDGE_R2 || d2 < SW_EDGE_R2 || d3 < SW_EDGE_R2 ) {
+
+						const es = 0.65 + 0.80 * ( ( hash32( ch ^ Math.imul( s + 1, 0x85ebca6b ) ) & 0xffff ) * ( 1 / 65536 ) );
+						if ( d0 < SW_EDGE_R2 ) { const k = 1 - d0 * SW_INV_EDGE_R2; w0 += es * k * k * k; }
+						if ( d1 < SW_EDGE_R2 ) { const k = 1 - d1 * SW_INV_EDGE_R2; w1 += es * k * k * k; }
+						if ( d2 < SW_EDGE_R2 ) { const k = 1 - d2 * SW_INV_EDGE_R2; w2 += es * k * k * k; }
+						if ( d3 < SW_EDGE_R2 ) { const k = 1 - d3 * SW_INV_EDGE_R2; w3 += es * k * k * k; }
+
+					}
+
+				}
+
+			}
+
+		}
+
+	}
+
+	const euMin = Math.ceil( pcx - 0.61 - pad ), euMax = Math.floor( pcx + 0.61 + pad );
+	const evMin = Math.ceil( pcy - 0.61 - pad ), evMax = Math.floor( pcy + 0.61 + pad );
+	const ewMin = Math.ceil( pcz - 0.61 - pad ), ewMax = Math.floor( pcz + 0.61 + pad );
+	for ( let u = euMin; u <= euMax; u ++ ) {
+
+		for ( let v = evMin; v <= evMax; v ++ ) {
+
+			for ( let w = ewMin; w <= ewMax; w ++ ) {
+
+				const eh = hash4( u, v, w, 0x51a3c7e1 ^ salt );
+				const ex = u + ( ( eh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+				const ey = v + ( ( ( eh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+				const ez = w + ( ( ( eh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
+
+				let rx = p0x - ex, ry = p0y - ey, rz = p0z - ez;
+				const d0 = rx * rx + ry * ry + rz * rz;
+				rx = p1x - ex; ry = p1y - ey; rz = p1z - ez;
+				const d1 = rx * rx + ry * ry + rz * rz;
+				rx = p2x - ex; ry = p2y - ey; rz = p2z - ez;
+				const d2 = rx * rx + ry * ry + rz * rz;
+				rx = p3x - ex; ry = p3y - ey; rz = p3z - ez;
+				const d3 = rx * rx + ry * ry + rz * rz;
+
+				if ( d0 < SW_NODE_R2 || d1 < SW_NODE_R2 || d2 < SW_NODE_R2 || d3 < SW_NODE_R2 ) {
+
+					const un = hash32( eh ^ 0x9e3779b9 ) * INV_2P32;
+					const nw = 0.25 + 1.35 * un * un;
+					if ( d0 < SW_NODE_R2 ) { const k = 1 - d0 * SW_INV_NODE_R2; w0 += nw * k * k * k; }
+					if ( d1 < SW_NODE_R2 ) { const k = 1 - d1 * SW_INV_NODE_R2; w1 += nw * k * k * k; }
+					if ( d2 < SW_NODE_R2 ) { const k = 1 - d2 * SW_INV_NODE_R2; w2 += nw * k * k * k; }
+					if ( d3 < SW_NODE_R2 ) { const k = 1 - d3 * SW_INV_NODE_R2; w3 += nw * k * k * k; }
+
+				}
+
+			}
+
+		}
+
+	}
+
+	const s0 = SW_VOID_FLOOR + ( SW_GAIN * w0 ) / ( 1 + SW_SAT * w0 );
+	const s1 = SW_VOID_FLOOR + ( SW_GAIN * w1 ) / ( 1 + SW_SAT * w1 );
+	const s2 = SW_VOID_FLOOR + ( SW_GAIN * w2 ) / ( 1 + SW_SAT * w2 );
+	const s3 = SW_VOID_FLOOR + ( SW_GAIN * w3 ) / ( 1 + SW_SAT * w3 );
+
+	const l0 = largeScaleMod( cx + TET_OFF, cy + TET_OFF, cz + TET_OFF, salt );
+	const l1 = largeScaleMod( cx + TET_OFF, cy - TET_OFF, cz - TET_OFF, salt );
+	const l2 = largeScaleMod( cx - TET_OFF, cy + TET_OFF, cz - TET_OFF, salt );
+	const l3 = largeScaleMod( cx - TET_OFF, cy - TET_OFF, cz + TET_OFF, salt );
+
+	return 0.25 * ( l0 * s0 + l1 * s1 + l2 * s2 + l3 * s3 ) / superWebMean( salt );
+
+}
+
+// --- Sub-cell superclusters and supervoids (150-210 Mly) ---
+// Six non-orthogonal, incommensurate 3D waves exponentiated so rich
+// superclusters and deep voids sit beside each other inside each cell. Every
+// wave and pairwise beat averages to < 1% over a 700 Mly cube so cellSummary()
+// stays tightly aligned with generateCell().totalCount while remaining smooth
+// and seam-free.
+
+const STRUCTURE_WAVES = [
+	[ 0.34, 17.3, 18.9, - 16.7 ],
+	[ 0.32, - 24.1, 16.3, 19.7 ],
+	[ 0.30, 15.7, - 25.3, 17.9 ],
+	[ 0.30, 19.3, 15.1, 26.3 ],
+	[ 0.28, 29.3, 27.1, 13.9 ],
+	[ 0.26, - 12.7, 28.1, 29.3 ]
+];
+
+const INV_STRUCTURE_MEAN = ( () => {
+
+	// Exact analytical expectation of exp(sum a_m sin(k_m . x + phi_m)) = prod I_0(a_m).
+	let mean = 1;
+	for ( let m = 0; m < STRUCTURE_WAVES.length; m ++ ) {
+
+		const a = STRUCTURE_WAVES[ m ][ 0 ];
+		const h2 = 0.25 * a * a;
+		let i0 = 1, term = 1;
+		for ( let k = 1; k <= 10; k ++ ) {
+
+			term *= h2 / ( k * k );
+			i0 += term;
+
+		}
+
+		mean *= i0;
+
+	}
+
+	return 1 / mean;
+
+} )();
+
+const structurePhasesCache = new Map();
+
+function structurePhases( salt ) {
+
+	let phases = structurePhasesCache.get( salt );
+	if ( ! phases ) {
+
+		phases = new Float64Array( STRUCTURE_WAVES.length );
+		for ( let m = 0; m < STRUCTURE_WAVES.length; m ++ ) {
+
+			phases[ m ] = hash2( m, salt ^ 0x632be5ab ) * INV_2P32 * TWO_PI;
+
+		}
+
+		if ( structurePhasesCache.size > 16 ) structurePhasesCache.clear();
+		structurePhasesCache.set( salt, phases );
+
+	}
+
+	return phases;
+
+}
+
+function rawStructure( x, y, z, salt ) {
+
+	const sx = x * 1e-6, sy = y * 1e-6, sz = z * 1e-6;
+	const p = structurePhases( salt );
+	let e = 0;
+	for ( let m = 0; m < STRUCTURE_WAVES.length; m ++ ) {
+
+		const w = STRUCTURE_WAVES[ m ];
+		e += w[ 0 ] * fastSin( w[ 1 ] * sx + w[ 2 ] * sy + w[ 3 ] * sz + p[ m ] );
+
+	}
+
+	return Math.exp( e );
+
+}
+
 function featureMod( x, y, z, salt ) {
 
-	return largeScaleMod( x, y, z, salt ) * rawStructure( x, y, z, salt ) / structureMean( salt );
+	return largeScaleMod( x, y, z, salt ) * superWebMod( x, y, z, salt ) * rawStructure( x, y, z, salt ) * INV_STRUCTURE_MEAN;
 
 }
 
@@ -2033,7 +2476,8 @@ export function generateCell( cell, options = {} ) {
 
 	} else if ( totalCount < 0 ) {
 
-		totalCount = Math.max( outCount, Math.round( density * ( ( CELL_SIZE / 1e6 ) ** 3 ) * largeScaleMod( originX, originY, originZ, salt ) ) );
+		const frac = interior ? 1 : boundaryInsideFraction( ci, cj, ck );
+		totalCount = Math.max( outCount, Math.round( density * ( ( CELL_SIZE / 1e6 ) ** 3 ) * frac * cellDensityMod( originX, originY, originZ, salt ) ) );
 
 	}
 
@@ -2118,7 +2562,7 @@ export function cellSummary( cell, options = {} ) {
 	const density = options.density ?? MEAN_GALAXY_DENSITY;
 	const abundance = options.abundance ?? 1;
 	const insideFraction = isInteriorCell( ci, cj, ck ) ? 1 : boundaryInsideFraction( ci, cj, ck );
-	const mod = largeScaleMod( originX, originY, originZ, salt );
+	const mod = cellDensityMod( originX, originY, originZ, salt );
 	const count = Math.round( density * ( ( CELL_SIZE / 1e6 ) ** 3 ) * insideFraction * mod );
 
 	// Subtle per-cell centroid and warmth jitter derived from the global cell hash.
@@ -2789,10 +3233,14 @@ export function totals( options = {} ) {
 	const lattice = allCells();
 	const density = options.density ?? MEAN_GALAXY_DENSITY;
 	const abundance = options.abundance ?? 1;
+	const salt = typeof options.seed === 'number' ? ( options.seed >>> 0 ) : seedSalt( options.seed ?? '' );
+	// superWebMod is normalised so largeScaleMod * superWebMod has exact mean 1 over the ball.
+	const norm = superWebMean( salt );
+	const ballMod = norm > 0 ? norm / superWebMean( salt ) : 1;
 	const rGly = UNIVERSE_RADIUS / 1e6;
 	const volumeGly3 = ( 4 / 3 ) * Math.PI * rGly * rGly * rGly;
-	const galaxies = Math.round( volumeGly3 * density );
-	const meanGalaxiesPerCell = density * ( ( CELL_SIZE / 1e6 ) ** 3 );
+	const galaxies = Math.round( volumeGly3 * density * ballMod );
+	const meanGalaxiesPerCell = density * ( ( CELL_SIZE / 1e6 ) ** 3 ) * ballMod;
 	const meanStarsPerGalaxy = MEAN_STARS_PER_GALAXY * abundance;
 	const stars = BigInt( galaxies ) * BigInt( Math.round( meanStarsPerGalaxy ) );
 
@@ -2834,7 +3282,7 @@ export function countDrawn( entries, options = {} ) {
 		const [ ci, cj, ck ] = coords;
 		if ( ! cellExists( ci, cj, ck ) ) continue;
 		const frac = isInteriorCell( ci, cj, ck ) ? 1 : boundaryInsideFraction( ci, cj, ck );
-		const full = Math.round( baseMean * frac * largeScaleMod( ci * CELL_SIZE, cj * CELL_SIZE, ck * CELL_SIZE, salt ) );
+		const full = Math.round( baseMean * frac * cellDensityMod( ci * CELL_SIZE, cj * CELL_SIZE, ck * CELL_SIZE, salt ) );
 		const lim = entry.limit === undefined ? full : Math.max( 0, Math.floor( entry.limit ) );
 		const drawn = lim < full ? lim : full;
 		galaxies += drawn;

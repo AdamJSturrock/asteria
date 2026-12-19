@@ -4190,7 +4190,9 @@
 					if ( cell !== webCell && share <= 0 && ! must.length ) continue;
 					loaded.add( cell );
 					const expected = Universe.cellSummary( cell, { seed } ).count;
-					const data = Universe.generateCell( cell, { seed, limit: Math.max( Math.ceil( expected * share ) + 1, ...must.map( n => n + 1 ) ) } );
+					// The estimate can miss a cell's real count by ~15%; load a margin so the
+					// thinning never runs out of galaxies at a face.
+					const data = Universe.generateCell( cell, { seed, limit: Math.max( Math.ceil( expected * share * 1.25 ) + 16, ...must.map( n => n + 1 ) ) } );
 					// Keep galaxy n when it is among the brightest webShare(d) of its cell.
 					const keep = [];
 					for ( let n = 0; n < data.count; n ++ ) {

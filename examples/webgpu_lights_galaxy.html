@@ -4648,7 +4648,6 @@
 				built.surveyMesh?.material.dispose();
 				built.gasMesh?.material.dispose();
 				built.unresolvedMesh?.material.dispose();
-				built.surroundingsMesh?.material.dispose();
 
 			}
 
@@ -4689,16 +4688,6 @@
 					const unresolvedArrays = await prepareUnresolvedAsync( next, isStale );
 					if ( ! unresolvedArrays || isStale() ) return;
 
-					let surroundingsArrays = null;
-					if ( surroundings ) {
-
-						await yieldToMain();
-						if ( isStale() ) return;
-						surroundingsArrays = await prepareSurroundingsAsync( next, regionCentre( centerCell ), isStale );
-						if ( isStale() ) return;
-
-					}
-
 					await yieldToMain();
 					if ( isStale() ) return;
 
@@ -4706,7 +4695,6 @@
 						surveyMesh: buildSurveyMesh( surveyArrays ),
 						gasMesh: buildGasMesh( gasArrays ),
 						unresolvedMesh: buildUnresolvedMesh( unresolvedArrays ),
-						surroundingsMesh: surroundingsArrays ? buildSurroundingsMesh( surroundingsArrays ) : null,
 						populations: surveyArrays.populations,
 						totalStars: surveyArrays.totalStars
 					};
@@ -5476,161 +5464,6 @@
 			let atlas, inAtlas = false;
 
 
-			const surroundingsOpacity = uniform( 0 );
-			let surroundings;
-
-			function fillSurroundingsLayerChunk( source, origin, state, seed, radius, rotation, p, world, start, end ) {
-
-				const points = state.points, pos = source.positions, col = source.colors, mapCount = source.count;
-				let count = state.count;
-				for ( let i = start; i < end; i ++ ) {
-
-					const j = 3 * ( ( seed + i * 8191 ) % mapCount );
-					p.fromArray( pos, j ).applyMatrix4( rotation );
-					p.x += 0.23 * p.z * p.y;
-					p.z -= 0.18 * p.x * p.y;
-					const r = p.length();
-					if ( r <= 0.23 || r >= 1 ) continue;
-					// Complementary windows at r and r / 2. Reduce the excess of
-					// samples at the outside of each shell as its area increases.
-					const inner = THREE.MathUtils.smoothstep( r, 0.23, 0.5 );
-					const outer = 1 - THREE.MathUtils.smoothstep( r, 0.46, 1 );
-					const windowWeight = inner * outer * ( 0.64 / r ) ** 2;
-					p.multiplyScalar( radius );
-					world.copy( origin ).addScaledVector( p, surveyRadius );
-					const edge = 1 - THREE.MathUtils.smoothstep( world.length(), universeRadius - surveyRadius, universeRadius );
-					if ( edge === 0 ) continue;
-					const red = col[ j ], blue = col[ j + 2 ];
-					p.toArray( points, count * 4 );
-					const light = windowWeight * edge * Math.max( red, blue );
-					points[ count * 4 + 3 ] = ( red > blue ? - 1 : 1 ) * light / ( 0.72 + 0.46 * light );
-					count ++;
-
-				}
-
-				state.count = count;
-
-			}
-
-			function prepareSurroundings( source = map, origin = originRegion ) {
-
-				if ( ! source.count ) return null;
-				// Eight octaves span the local web to the opposite edge of the atlas.
-				// These unresolved luminous filaments carry no catalogue addresses.
-				const layers = 8, samples = 30720;
-				const state = { points: new Float32Array( layers * samples * 4 ), count: 0 };
-				const p = new THREE.Vector3(), world = new THREE.Vector3();
-				const rotation = new THREE.Matrix4();
-				for ( let layer = 0; layer < layers; layer ++ ) {
-
-					const seed = localHash( 0x78ad + layer );
-					const radius = 2 ** ( layer + 1 );
-					rotation.makeRotationFromEuler( new THREE.Euler(
-						turn * ( seed & 1023 ) / 1024,
-						turn * ( ( seed >>> 10 ) & 1023 ) / 1024,
-						turn * ( ( seed >>> 20 ) & 1023 ) / 1024
-					) );
-					fillSurroundingsLayerChunk( source, origin, state, seed, radius, rotation, p, world, 0, samples );
-
-				}
-
-				return { points: state.points.subarray( 0, state.count * 4 ), count: state.count };
-
-			}
-
-			async function prepareSurroundingsAsync( source, origin, shouldAbort = () => false ) {
-
-				if ( ! source.count ) return null;
-				const layers = 8, samples = 30720;
-				const state = { points: new Float32Array( layers * samples * 4 ), count: 0 };
-				const p = new THREE.Vector3(), world = new THREE.Vector3();
-				const rotation = new THREE.Matrix4();
-				let sliceStart = performance.now();
-				for ( let layer = 0; layer < layers; layer ++ ) {
-
-					const seed = localHash( 0x78ad + layer );
-					const radius = 2 ** ( layer + 1 );
-					rotation.makeRotationFromEuler( new THREE.Euler(
-						turn * ( seed & 1023 ) / 1024,
-						turn * ( ( seed >>> 10 ) & 1023 ) / 1024,
-						turn * ( ( seed >>> 20 ) & 1023 ) / 1024
-					) );
-					for ( let i = 0; i < samples; i += 4096 ) {
-
-						const end = Math.min( samples, i + 4096 );
-						fillSurroundingsLayerChunk( source, origin, state, seed, radius, rotation, p, world, i, end );
-						if ( performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
-
-							await yieldToMain();
-							if ( shouldAbort() ) return null;
-							sliceStart = performance.now();
-
-						}
-
-					}
-
-				}
-
-				return { points: state.points.subarray( 0, state.count * 4 ), count: state.count };
-
-			}
-
-			function buildSurroundingsMesh( arrays ) {
-
-				const points = arrays.count ? arrays.points : new Float32Array( 4 );
-				const data = instancedArray( points, 'vec4' ).toReadOnly().element( instanceIndex );
-				const location = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyScale );
-				const view = cameraViewMatrix.mul( vec4( location, 1 ) ).xyz;
-				const pixel = view.z.negate().max( 0.01 ).div( focal );
-				// Reduce emission as a filament shrinks on screen. Keep the
-				// neighbouring scales overlapping throughout a continuous zoom.
-				const ratio = skyRange.mul( 0.25 ).div( surveyScale.mul( data.xyz.length() ).max( 1 ) );
-				const weight = smoothstep( 0.18, 0.88, ratio ).div( ratio.div( 3.5 ).pow2().pow2().add( 1 ).sqrt() );
-				const distance = view.length().div( skyRange.mul( 0.25 ) );
-				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.6, 1.9, distance ).mul( 0.68 ).oneMinus() );
-				const energy = data.w.abs().mul( weight ).mul( depth ).mul( surroundingsOpacity ).mul( epochLight );
-				const size = pixel.mul( data.w.abs().min( 1 ).mul( 1.2 ).add( 3.25 ) ).mul( weight.greaterThan( 0 ).select( 1, 0 ) );
-				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
-				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
-				const tint = data.w.lessThan( 0 ).select( vec3( 1, 0.69, 0.44 ), vec3( 0.42, 0.63, 1 ) );
-				const transfer = lightFrom( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) );
-				const glow = varying( redshiftColour( tint, transfer ).mul( energy ).mul( localExposure ).mul( withinReach( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) ) ) );
-				const r = uv().dot( uv() );
-				mat.colorNode = glow.mul( r.mul( - 10 ).exp().mul( 0.48 ).add( r.mul( - 4 ).exp().mul( 0.09 ) ) );
-				const mesh = new THREE.Mesh( triangle, mat );
-				mesh.count = arrays.count;
-				mesh.frustumCulled = false;
-				return mesh;
-
-			}
-
-			function updateSurroundings( range ) {
-
-				// The largest structures as a soft trace beneath the cell glows. It is
-				// decoration: a click here selects the nearest cell, as on the glows.
-				const span = range / Math.max( expansion.value, 0.001 );
-				const entry = THREE.MathUtils.smoothstep( span, 210000, 720000 );
-				const remote = THREE.MathUtils.smoothstep( span, 550000, 2900000 );
-				const overview = THREE.MathUtils.smoothstep( span, 25000000, 138000000 );
-				const coverage = 1 / Math.sqrt( 1 + ( span / ( 4.8 * universeRadius ) ) ** 4 );
-				surroundingsOpacity.value = entry * ( 1.4 + 2.4 * remote + 4.7 * overview ) * mapExposure.value * coverage;
-				const visible = surroundingsOpacity.value > 0 && epochLight.value > 0 && ! comparing;
-				if ( surroundings ) {
-
-					surroundings.visible = visible;
-					return;
-
-				}
-
-				if ( ! visible ) return;
-				const arrays = prepareSurroundings( map, originRegion );
-				if ( ! arrays ) return;
-				surroundings = buildSurroundingsMesh( arrays );
-				surroundings.visible = visible;
-				scene.add( surroundings );
-
-			}
-
 			// One glow per cell of the grid, carrying the summed light of its
 			// galaxies, like the far bins of a galaxy's stars. Each sits at a fixed
 			// random point in its cell: light-weighted centres fall near the cube
@@ -5672,8 +5505,9 @@
 				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
 				const ice = mix( vec3( 0.13, 0.31, 0.74 ), vec3( 0.48, 0.64, 1 ), data.w.abs() );
 				const tint = mix( ice, vec3( 1, 0.64, 0.34 ), smoothstep( 0.94, 1, data.w.abs() ) );
-				// Many more points than the old region centres, so each carries less light.
-				const strength = data.w.pow( 8 ).mul( 0.58 ).add( 0.14 ).mul( cellLight ).mul( 0.09 ).mul( radius.div( filtered ).pow2() );
+				// Brightness grows with the square of a cell's light, so the giant
+				// web's strands stand out through the depth of the whole universe.
+				const strength = data.w.pow( 8 ).mul( 0.2 ).add( 0.1 ).mul( cellLight.pow( 2 ) ).mul( 0.25 ).mul( radius.div( filtered ).pow2() );
 				const distance = view.length().div( skyRange.mul( 0.25 ) );
 				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.58, 1.33, distance ).mul( 0.78 ).oneMinus() );
 				const transfer = lightFrom( data.xyz.sub( atlasOrigin ).length() );
@@ -5763,29 +5597,6 @@
 				surveyPopulations = built.populations;
 				surveyTotalStars = built.totalStars;
 
-				if ( surroundings ) {
-
-					const prevSurroundingsVisible = surroundings.visible;
-					scene.remove( surroundings );
-					surroundings.material.dispose();
-					if ( built.surroundingsMesh ) {
-
-						surroundings = built.surroundingsMesh;
-						surroundings.visible = prevSurroundingsVisible;
-						scene.add( surroundings );
-
-					} else {
-
-						surroundings = undefined;
-
-					}
-
-				} else if ( built.surroundingsMesh ) {
-
-					built.surroundingsMesh.material.dispose();
-
-				}
-
 			}
 
 			// Both meshes share the static point triangle with the stellar field.
@@ -5798,7 +5609,6 @@
 					surveyMesh: buildSurveyMesh( surveyArrays ),
 					gasMesh: buildGasMesh( gasArrays ),
 					unresolvedMesh: buildUnresolvedMesh( unresolvedArrays ),
-					surroundingsMesh: null,
 					populations: surveyArrays.populations,
 					totalStars: surveyArrays.totalStars
 				} );
@@ -5923,6 +5733,8 @@
 			// reached us: they hold galaxies today, only too young to be seen.
 			function pickRegion( x, y ) {
 
+				// The glows are rebuilt lazily after a jump; ignore clicks until then.
+				if ( ! atlas ) return;
 				const m = new THREE.Matrix4().multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse )
 					.multiply( new THREE.Matrix4().setFromMatrix3( worldToDisc.value ).scale( new THREE.Vector3().setScalar( scaleFactor.value * expansion.value ) ) ).elements;
 				const ox = atlasOrigin.value.x, oy = atlasOrigin.value.y, oz = atlasOrigin.value.z, values = atlas.values;
@@ -6026,7 +5838,6 @@
 				}
 
 				expansion.value = intro ? THREE.MathUtils.smoothstep( intro.elapsed, 0, 8 ) : Math.max( 0.001, epochScale );
-				updateSurroundings( range );
 
 				const framing = range * Math.min( 1, camera.aspect ) / Math.max( expansion.value, 0.001 );
 				const fade = THREE.MathUtils.smoothstep( framing, 1250000, 4200000 );

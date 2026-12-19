@@ -5916,7 +5916,10 @@
 				// Cell glows appear once the edge of the real galaxies is in frame.
 				const glowIn = THREE.MathUtils.smoothstep( framing, 450000, 1500000 );
 				atlasOpacity.value = glowIn * mapExposure.value * coverage * 1.14;
-				atlasHole.value = 1 - fade;
+				// The real galaxies stay until the loaded web is small on screen, so
+				// zooming out never passes through an empty frame between levels.
+				const webOut = THREE.MathUtils.smoothstep( framing, 4200000, 14000000 );
+				atlasHole.value = 1 - webOut;
 				if ( glowIn > 0 ) atlas ??= buildAtlas();
 
 				if ( atlas ) atlas.mesh.visible = glowIn > 0 && epochLight.value > 0 && expansion.value > 0;
@@ -5942,7 +5945,7 @@
 
 				}
 
-				return fade;
+				return webOut;
 
 			}
 
@@ -5976,6 +5979,20 @@
 }
 
 			let countView, lastCensus = - Infinity;
+			// Big star counts in words, up to sextillions.
+			function starWords( value ) {
+
+				const n = Number( value );
+				for ( const [ size, word ] of [ [ 1e21, 'sextillion' ], [ 1e18, 'quintillion' ], [ 1e15, 'quadrillion' ] ] ) {
+
+					if ( n >= size ) return precision.format( n / size ) + ' ' + word;
+
+				}
+
+				return n > 1e9 ? compact.format( n ) : integer.format( n );
+
+			}
+
 			function updateCounts() {
 
 				const now = performance.now();
@@ -5985,8 +6002,7 @@
 				if ( inAtlas ) {
 
 					el( 'cosmos-seen' ).textContent = integer.format( visible );
-					el( 'cosmos-seen-stars' ).textContent = visibleStars >= 1000000000000000000000n ? precision.format( Number( visibleStars ) / 1e21 ) + ' sextillion' :
-						visibleStars >= 1000000000000000000n ? precision.format( Number( visibleStars ) / 1e18 ) + ' quintillion' : precision.format( Number( visibleStars ) / 1e15 ) + ' quadrillion';
+					el( 'cosmos-seen-stars' ).textContent = starWords( visibleStars );
 					lastCensus = now;
 					return;
 
@@ -5996,8 +6012,7 @@
 
 					const field = el( key );
 					const formatted = integer.format( value );
-					field.textContent = typeof value === 'bigint' && value >= 1000000000000000n ?
-						precision.format( Number( value ) / 1e15 ) + ' quadrillion' : typeof value === 'bigint' && value > 1e9 ? compact.format( value ) : formatted;
+					field.textContent = typeof value === 'bigint' ? starWords( value ) : formatted;
 					field.title = formatted;
 
 				}

@@ -5580,7 +5580,11 @@
 				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.58, 1.33, distance ).mul( 0.78 ).oneMinus() );
 				const transfer = lightFrom( data.xyz.sub( atlasOrigin ).length() );
 				const shifted = redshiftColour( tint, transfer );
-				const hole = mix( float( 1 ), smoothstep( webFade, webEdge, data.xyz.sub( atlasOrigin ).length() ), atlasHole );
+				// Cells step aside where finer levels draw them: the loaded web, or
+				// the ring of light bins around it when that is on.
+				const fromRing = data.xyz.sub( ringCentre ).length();
+				const inner = mix( float( webFade ), float( ringRadius - ringBand ), ringOn ), outer = mix( float( webEdge ), float( ringRadius ), ringOn );
+				const hole = mix( float( 1 ), smoothstep( inner, outer, fromRing ), atlasHole.max( ringOn ) );
 				const glow = varying( shifted.mul( strength ).mul( depth ).mul( atlasOpacity ).mul( hole ).mul( withinReach( data.xyz.sub( atlasOrigin ).length() ) ) );
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 10 ).exp().add( r.mul( - 4 ).exp().mul( 0.19 ) ) );
@@ -5894,6 +5898,143 @@
 
 			}
 
+			// The middle level of detail, like the member level of the stars:
+			// cells around the loaded web are drawn as their 512 light bins (87.5
+			// Mly each) instead of one glow, so zooming in, a point of light
+			// resolves into clumps and then into galaxies. Same brightness rule
+			// as the bins inside the loaded web, so the levels meet seamlessly.
+			const ringRadius = 3500000, ringBand = 500000;
+			const ringCentre = uniform( new THREE.Vector3() ), ringOn = uniform( 0 );
+			const ringStream = new UniverseStream( { seed: universeSalt } );
+			const ringCells = new Map();
+			let ringMesh = null, ringDirty = false, ringBuilt = 0, ringAt = null;
+
+			function updateRing( framing ) {
+
+				// Bins carry the view between ~0.5 and ~5 Gly; further out they overlap
+				// into fog, and the cell glows read better.
+				ringOn.value = THREE.MathUtils.smoothstep( framing, 300000, 900000 ) * ( 1 - THREE.MathUtils.smoothstep( framing, 3000000, 6000000 ) );
+				if ( ringMesh ) ringMesh.visible = ringOn.value > 0 && epochLight.value > 0;
+				if ( ringOn.value <= 0 ) return;
+				const centre = webFocus ? new THREE.Vector3().fromArray( webFocus ) : originRegion.clone();
+				if ( ! ringAt || ringAt.distanceTo( centre ) > 350000 ) planRing( centre );
+				if ( ringDirty && performance.now() - ringBuilt > 700 ) buildRing();
+
+			}
+
+			function planRing( centre ) {
+
+				ringAt = centre;
+				ringCentre.value.copy( centre );
+				const reach = ringRadius + Universe.CELL_SIZE;
+				const wanted = new Set();
+				const [ ci, cj, ck ] = Universe.unpackCell( Universe.cellIdOfPoint( centre.x, centre.y, centre.z ) );
+				const span = Math.ceil( reach / Universe.CELL_SIZE );
+				const jobs = [];
+				for ( let i = ci - span; i <= ci + span; i ++ ) for ( let j = cj - span; j <= cj + span; j ++ ) for ( let k = ck - span; k <= ck + span; k ++ ) {
+
+					if ( ! Universe.cellExists( i, j, k ) ) continue;
+					const cell = Universe.packCell( i, j, k );
+					const [ x, y, z ] = Universe.cellCenterKly( cell );
+					const d = Math.hypot( x - centre.x, y - centre.y, z - centre.z );
+					if ( d > reach || d < webFade - Universe.CELL_SIZE ) continue;
+					wanted.add( cell );
+					if ( ! ringCells.has( cell ) ) jobs.push( [ cell, d ] );
+
+				}
+
+				for ( const cell of ringCells.keys() ) if ( ! wanted.has( cell ) ) {
+
+					ringStream.cancel( cell );
+					ringCells.delete( cell );
+					ringDirty = true;
+
+				}
+
+				for ( const [ cell, d ] of jobs ) {
+
+					ringCells.set( cell, null );
+					ringStream.request( cell, 1, - d ).then( data => {
+
+						if ( ! ringCells.has( cell ) ) return;
+						const a = data.anchors, bins = [];
+						for ( let b = 0; b < a.count; b ++ ) {
+
+							const r = a.rgb[ b * 3 ], g = a.rgb[ b * 3 + 1 ], bl = a.rgb[ b * 3 + 2 ];
+							if ( r + g + bl < 1 ) continue;
+							// A fixed random offset within the bin: centres on a regular
+							// 87.5 Mly grid line up into visible rows.
+							const h = surveyHash( cell * 512 + b ), jitter = Universe.CELL_SIZE / a.grid * 0.7;
+							bins.push( data.originKly[ 0 ] + a.positions[ b * 3 ] + ( ( h & 1023 ) / 1023 - 0.5 ) * jitter,
+								data.originKly[ 1 ] + a.positions[ b * 3 + 1 ] + ( ( ( h >>> 10 ) & 1023 ) / 1023 - 0.5 ) * jitter,
+								data.originKly[ 2 ] + a.positions[ b * 3 + 2 ] + ( ( ( h >>> 20 ) & 1023 ) / 1023 - 0.5 ) * jitter, r, g, bl );
+
+						}
+
+						ringCells.set( cell, bins );
+						ringDirty = true;
+
+					}, () => {} );
+
+				}
+
+			}
+
+			function buildRing() {
+
+				ringBuilt = performance.now();
+				ringDirty = false;
+				let n = 0;
+				for ( const bins of ringCells.values() ) if ( bins ) n += bins.length / 6;
+				const values = new Float32Array( Math.max( 1, n ) * 4 ), tints = new Float32Array( Math.max( 1, n ) * 3 );
+				let i = 0;
+				for ( const bins of ringCells.values() ) {
+
+					if ( ! bins ) continue;
+					for ( let b = 0; b < bins.length; b += 6, i ++ ) {
+
+						values[ i * 4 ] = bins[ b ];
+						values[ i * 4 + 1 ] = bins[ b + 1 ];
+						values[ i * 4 + 2 ] = bins[ b + 2 ];
+						tints[ i * 3 ] = bins[ b + 3 ];
+						tints[ i * 3 + 1 ] = bins[ b + 4 ];
+						tints[ i * 3 + 2 ] = bins[ b + 5 ];
+
+					}
+
+				}
+
+				const data = instancedArray( values, 'vec4' ).toReadOnly().element( instanceIndex );
+				const tint = instancedArray( tints, 'vec3' ).toReadOnly().element( instanceIndex );
+				const location = worldToDisc.mul( data.xyz.sub( atlasOrigin ) ).mul( scaleFactor ).mul( expansion );
+				const view = cameraViewMatrix.mul( vec4( location, 1 ) ).xyz;
+				const pixel = view.z.negate().max( 0.01 ).div( focal );
+				// A bin's own size near by, at least a couple of pixels far away.
+				const size = float( 0.16 * surveyRadius ).mul( scaleFactor ).mul( expansion ).max( pixel.mul( 2.2 ) );
+				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
+				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
+				const fromRing = data.xyz.sub( ringCentre ).length();
+				const band = smoothstep( webFade, webEdge, fromRing ).mul( smoothstep( ringRadius - ringBand, ringRadius, fromRing ).oneMinus() );
+				const distance = data.xyz.sub( atlasOrigin ).length();
+				const energy = float( unresolvedGain * 0.35 ).mul( band ).mul( ringOn ).mul( epochLight ).mul( withinReach( distance ) );
+				const glow = varying( redshiftColour( tint, lightFrom( distance ) ).mul( energy ).mul( localExposure ) );
+				const r = uv().dot( uv() );
+				mat.colorNode = glow.mul( r.mul( - 4 ).exp().sub( 0.018 ).max( 0 ) );
+				if ( ringMesh ) {
+
+					scene.remove( ringMesh );
+					ringMesh.material.dispose();
+
+				}
+
+				ringMesh = new THREE.Mesh( triangle, mat );
+				ringMesh.count = n;
+				ringMesh.frustumCulled = false;
+				ringMesh.visible = ringOn.value > 0;
+				scene.add( ringMesh );
+
+			}
+
 			function updateAtlas( range ) {
 
 				controls.maxDistance = atlasLimit();
@@ -5919,6 +6060,7 @@
 				// The real galaxies stay until the loaded web is small on screen, so
 				// zooming out never passes through an empty frame between levels.
 				const webOut = THREE.MathUtils.smoothstep( framing, 4200000, 14000000 );
+				updateRing( framing );
 				atlasHole.value = 1 - webOut;
 				if ( glowIn > 0 ) atlas ??= buildAtlas();
 

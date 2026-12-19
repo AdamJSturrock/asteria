@@ -4373,7 +4373,10 @@
 						const must = needed( cell );
 						loaded.add( cell );
 						const [ cx, cy, cz ] = Universe.cellCenterKly( cell );
-						jobs.push( { cell, limit: Math.max( limit, cell === centerCell ? 1 : 0, ...must.map( n => n + 1 ) ), must, distance: Math.hypot( ex - cx, ey - cy, ez - cz ), inRange: true, keepAll: true } );
+						// Load extra so the near side of the cell can draw more than the
+						// limit; galaxies thin by their own distance (filterCellKeepChunk).
+						const dc = Math.max( 1, Math.hypot( ex - cx, ey - cy, ez - cz ) );
+						jobs.push( { cell, limit: Math.max( Math.ceil( limit * 2.5 ), cell === centerCell ? 1 : 0, ...must.map( n => n + 1 ) ), must, distance: dc, inRange: true, plan: { limit, dc, ex, ey, ez } } );
 
 					}
 
@@ -4429,7 +4432,7 @@
 
 			}
 
-			function filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, nearFull, maxLimit, must, keep, start, end ) {
+			function filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, nearFull, maxLimit, must, keep, start, end, plan = null ) {
 
 				const ox = data.originKly[ 0 ], oy = data.originKly[ 1 ], oz = data.originKly[ 2 ];
 				const pos = data.positions, totalCount = data.totalCount;
@@ -4439,6 +4442,18 @@
 					if ( all ) {
 
 						keep.push( n );
+						continue;
+
+					}
+
+					if ( plan ) {
+
+						// The cell's planned count at its centre, scaled by the inverse
+						// square of this galaxy's own distance: density thins smoothly
+						// across cells, so no cell edge or cube shows.
+						const g = n * 3;
+						const d = Math.max( 1, Math.hypot( ox + pos[ g ] - plan.ex, oy + pos[ g + 1 ] - plan.ey, oz + pos[ g + 2 ] - plan.ez ) );
+						if ( n < plan.limit * ( plan.dc / d ) ** 2 || ( cell === centerCell && n === 0 ) || ( hasMust && must.includes( n ) ) ) keep.push( n );
 						continue;
 
 					}
@@ -4561,7 +4576,7 @@
 
 					// Keep galaxy n when it is among the brightest webShare(d) of its cell.
 					const keep = [];
-					filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, job.keepAll ? Infinity : nearFull, maxLimit, must, keep, 0, data.count );
+					filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, job.keepAll ? Infinity : nearFull, maxLimit, must, keep, 0, data.count, job.plan );
 
 					// Light of the galaxies left out, per light bin.
 					const a = data.anchors;
@@ -4622,7 +4637,7 @@
 					for ( let n = 0; n < data.count; n += 4096 ) {
 
 						const end = Math.min( data.count, n + 4096 );
-						filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, job.keepAll ? Infinity : nearFull, maxLimit, must, keep, n, end );
+						filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, job.keepAll ? Infinity : nearFull, maxLimit, must, keep, n, end, job.plan );
 						if ( performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
 
 							await yieldToMain();
@@ -5636,7 +5651,7 @@
 				// Light falls with the square of distance from the camera, so the sky's
 				// brightness per area holds as you zoom in among the cells (tuned so
 				// the whole-universe view, ~110 Gly away, is unchanged).
-				const near = float( 110000000 ).div( view.length().div( scaleFactor.mul( expansion.max( 0.001 ) ) ).max( 1 ) ).pow2().clamp( 1, 40 );
+				const near = float( 110000000 ).div( view.length().div( scaleFactor.mul( expansion.max( 0.001 ) ) ).max( 1 ) ).pow2().clamp( 1, 12 );
 				const strength = data.w.pow( 8 ).mul( 0.2 ).add( 0.1 ).mul( cellLight.pow( 2 ) ).mul( 0.25 ).mul( near ).mul( radius.div( filtered ).pow2() );
 				const distance = view.length().div( skyRange.mul( 0.25 ) );
 				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.58, 1.33, distance ).mul( 0.78 ).oneMinus() );
@@ -5671,6 +5686,7 @@
 				setIdentityCell( id );
 				webCell = id;
 				webFocus = null;
+				lastPlanEye = null;
 				if ( id ) query.set( 'region', id );
 				else query.delete( 'region' );
 				query.delete( 'system' );

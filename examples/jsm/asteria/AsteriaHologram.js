@@ -257,9 +257,10 @@ export function createHologram( button, onVisit ) {
 			#flight-projection .actions[hidden] {display:none}
 			#flight-projection .actions.zoom-only {align-self:center;width:auto;padding:3px 5px}
 			#flight-projection .actions-row {display:flex;align-items:center;justify-content:center;gap:4px;min-width:0}
-			#flight-projection .actions button {flex-shrink:0;width:24px;height:24px;border-radius:7px;font-size:14px;line-height:1;background:rgba(255,255,255,0.06);border-color:rgba(220,236,255,0.2);backdrop-filter:none}
-			#flight-projection .actions .plot {width:100%;height:24px;border-radius:7px;padding-inline:8px;font:600 11px/1 system-ui,sans-serif;box-shadow:none}
-			#flight-projection .actions .plot:hover:not(:disabled) {background:#e4fff9;color:#05171a}
+			#flight-projection .actions button {flex-shrink:0;width:24px;height:24px;border-radius:7px;font-size:14px;line-height:1;background:rgba(255,255,255,0.08);border-color:rgba(220,236,255,0.22);color:rgba(232,244,255,0.92);backdrop-filter:none}
+			#flight-projection .actions button:is(:hover,:focus-visible):not(:disabled) {background:rgba(20,42,64,0.82);border-color:#cefff3;color:#fff}
+			#flight-projection .actions button.plot {width:100%;height:24px;border-radius:7px;padding-inline:8px;font:600 11px/1 system-ui,sans-serif;color:#05171a;background:rgba(194,245,235,0.92);border-color:rgba(218,255,247,0.94);box-shadow:0 0 10px rgba(184,245,232,0.22)}
+			#flight-projection .actions button.plot:is(:hover,:focus-visible):not(:disabled) {background:#e4fff9;border-color:#fff;color:#05171a;outline:1px solid #cefff3}
 			#flight-projection .target {min-width:0;flex:1;text-align:center}
 			#flight-projection b,#flight-projection output {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 			#flight-projection b {font-size:11.5px;line-height:1.25;color:#ffdd93}

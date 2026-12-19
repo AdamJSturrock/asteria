@@ -1032,7 +1032,11 @@
 			// light-years a side. Cell 0 holds the Milky Way at the origin.
 			const regionCount = Universe.totals().cells;
 			const requestedRegion = Number( query.get( 'region' ) );
+			// regionId is the cell of the galaxy you are in: names, star seeds and
+			// links follow it. webCell is the cell the loaded web centres on, and
+			// webFocus the point it thins out from; both follow the camera.
 			let regionId = Number.isInteger( requestedRegion ) && Universe.cellIdExists( requestedRegion ) ? requestedRegion : 0;
+			let webCell = regionId, webFocus = null;
 			const universeRadius = 46500000;
 			const el = id => document.getElementById( id );
 			// Fictional survey. The hash selects styling only. Catalogue fields stay separate
@@ -1654,18 +1658,53 @@
 			// Each region has a distinct layout and appearance. The physical population
 			// distribution stays fixed, so every region has the same exact census.
 			let regionSalt = surveyHash( regionId );
+			function setIdentityCell( cell ) {
+
+				regionId = cell;
+				regionSalt = surveyHash( cell );
+				regionPrefix = cellPrefix( cell );
+				regionKey = cell ? 'r-' + cell + '-' : '';
+
+			}
+
 			let regionPrefix = regionId ? ' R' + surveyCode( regionId, 5 ) : '';
 			let regionKey = regionId ? 'r-' + regionId + '-' : '';
 
 			// A galaxy's identity comes from its grid address, so it is the same
 			// galaxy from every cell it can be seen from. makeMap fills mapHashes;
 			// before that, ids are indices in the current cell.
-			let mapHashes = null;
+			let mapHashes = null, map = null;
+			// A galaxy's grid address. Before the web is built, ids are indices in
+			// the current cell.
+			function galaxyCell( id ) {
+
+				return map ? map.cells[ id ] : regionId;
+
+			}
+
+			function galaxyIndex( id ) {
+
+				return map ? map.indices[ id ] : id;
+
+			}
+
+			function isMilkyWay( id ) {
+
+				return galaxyCell( id ) === 0 && galaxyIndex( id ) === 0;
+
+			}
+
+			function cellPrefix( cell ) {
+
+				return cell ? ' R' + surveyCode( cell, 5 ) : '';
+
+			}
+
 			function galaxySeed( id ) {
 
-				if ( ! regionId && id === 0 ) return 0;
+				if ( isMilkyWay( id ) ) return 0;
 				if ( mapHashes !== null && id >= 0 && id < mapHashes.length ) return mapHashes[ id ];
-				return surveyHash( Universe.galaxyHash( regionId, id ) );
+				return surveyHash( Universe.galaxyHash( galaxyCell( id ), galaxyIndex( id ) ) );
 
 			}
 
@@ -1756,9 +1795,9 @@
 				const widthScale = edited ? design.widthScale ?? 1 : 1;
 				const heightScale = edited ? design.heightScale ?? 1 : 1;
 				const densityScale = edited ? design.densityScale ?? 1 : 1;
-				if ( universeAbundance !== 1 || regionId || widthScale !== 1 || heightScale !== 1 || densityScale !== 1 ) {
+				if ( universeAbundance !== 1 || galaxyCell( id ) || widthScale !== 1 || heightScale !== 1 || densityScale !== 1 ) {
 
-					const variation = salt => regionId ? 0.9 + 0.2 * surveyHash( galaxySeed( id ) ^ salt ) / 4294967296 : 1;
+					const variation = salt => galaxyCell( id ) ? 0.9 + 0.2 * surveyHash( galaxySeed( id ) ^ salt ) / 4294967296 : 1;
 					const diameter = Math.round( data.diameter * variation( 6142 ) );
 					const thickness = Math.min( diameter, Math.round( data.thickness * variation( 3153 ) ) );
 					data.diameter = Math.round( diameter * widthScale );
@@ -1786,12 +1825,12 @@
 
 				// Seen from its north pole the real Milky Way turns clockwise. Turning it
 				// clockwise from above makes +Y galactic north, as on real maps.
-				if ( ! regionId && id === 0 ) return { widthScale: 1, heightScale: 1, densityScale: 1, coreLight: 1, dustAmount: 1, clumps: 0.15, bulge: 1, warp: 1, name: 'Milky Way', type: 'Spiral', arms: 4, twist: 1, spread: 1, speed: 1, direction: 'cw', core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
+				if ( isMilkyWay( id ) ) return { widthScale: 1, heightScale: 1, densityScale: 1, coreLight: 1, dustAmount: 1, clumps: 0.15, bulge: 1, warp: 1, name: 'Milky Way', type: 'Spiral', arms: 4, twist: 1, spread: 1, speed: 1, direction: 'cw', core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
 
 				const h = galaxySeed( id );
 				const shape = surveyHash( galaxySeed( id ) + 0x9e3779b9 );
 				const motion = surveyHash( galaxySeed( id ) + 0x243f6a88 );
-				const name = surveyRoots[ h & 31 ] + surveyMiddles[ ( h >>> 5 ) & 15 ] + surveyEndings[ ( h >>> 9 ) & 15 ] + regionPrefix + ' G' + surveyCode( id, 4 );
+				const name = surveyRoots[ h & 31 ] + surveyMiddles[ ( h >>> 5 ) & 15 ] + surveyEndings[ ( h >>> 9 ) & 15 ] + cellPrefix( galaxyCell( id ) ) + ' G' + surveyCode( galaxyIndex( id ), 4 );
 				const roll = surveyHash( id ) >>> 24;
 				const type = roll < 158 ? 'Spiral' : roll < 218 ? 'Elliptical' : 'Irregular';
 				const [ core, armsColor, knots ] = surveyPalettes[ type ][ ( h >>> 16 ) & 3 ];
@@ -1833,7 +1872,7 @@
 
 			function armName( galaxyId, armIndex ) {
 
-				if ( ! regionId && galaxyId === 0 ) {
+				if ( isMilkyWay( galaxyId ) ) {
 
 					// The Sun's Orion Spur lies between Sagittarius and Perseus.
 					switch ( armIndex ) {
@@ -1856,7 +1895,7 @@
 
 				const h = surveyHash( surveyHash( surveyHash( galaxySeed( galaxyId ) ^ seed ) ^ child ) ^ leaf );
 				const shortName = surveyRoots[ h & 31 ] + surveyEndings[ ( h >>> 5 ) & 15 ];
-				return shortName + regionPrefix + ' G' + surveyCode( galaxyId, 4 ) + '-' + surveyCode( seed, 4 ) + '-' + surveyCode( child, 2 ) + '-' + surveyCode( leaf, 2 );
+				return shortName + cellPrefix( galaxyCell( galaxyId ) ) + ' G' + surveyCode( galaxyIndex( galaxyId ), 4 ) + '-' + surveyCode( seed, 4 ) + '-' + surveyCode( child, 2 ) + '-' + surveyCode( leaf, 2 );
 
 			}
 
@@ -1881,7 +1920,7 @@
 
 				}
 
-				if ( ! regionId && galaxyId === 0 && seed === 0 && child === 0 && leaf === 0 ) return profile( 'G2 V', 'Yellow dwarf', 5772, 1, 1 );
+				if ( isMilkyWay( galaxyId ) && seed === 0 && child === 0 && leaf === 0 ) return profile( 'G2 V', 'Yellow dwarf', 5772, 1, 1 );
 
 				const h = surveyHash( surveyHash( surveyHash( galaxySeed( galaxyId ) ^ seed ) ^ child ) ^ leaf );
 				const draw = salt => surveyHash( h ^ Math.imul( salt, 0x9e3779b9 ) ) / 4294967296;
@@ -2243,7 +2282,7 @@
 			} )();
 
 			let nearbyBinary = - 1;
-			let currentGalaxy = THREE.MathUtils.clamp( Math.floor( Number( query.get( 'galaxy' ) ) || 0 ), 0, 131072 );
+			let currentGalaxy = THREE.MathUtils.clamp( Math.floor( Number( query.get( 'galaxy' ) ) || 0 ), 0, 1000000 );
 			if ( regionId ) {
 
 				const centre = galaxyProfile( 0 ).name;
@@ -2271,7 +2310,7 @@
 				// The Milky Way turned anticlockwise from above until it was flipped to
 				// match the real one. Links leave out settings at their defaults, so its
 				// edited designs now always carry a direction, and one without is older.
-				const milkyWay = () => ! regionId && currentGalaxy === 0;
+				const milkyWay = () => isMilkyWay( currentGalaxy );
 				const edited = () => profileKeys.some( key => query.has( key ) );
 				if ( milkyWay() && edited() && ! query.has( 'direction' ) ) query.set( 'direction', 'ccw' );
 
@@ -2281,6 +2320,7 @@
 				switchGalaxy = index => {
 
 					currentGalaxy = index;
+					setIdentityCell( galaxyCell( index ) );
 					design.widthScale = design.heightScale = design.densityScale = 1;
 					worldToDisc.value.copy( discFrame( index ) ).transpose();
 					camera.up.copy( north ).applyMatrix3( worldToDisc.value );
@@ -2291,8 +2331,10 @@
 					refreshPopulation();
 					const next = galaxyProfile( index );
 					webOrigin.value.copy( galaxyLocation( index ) );
-					if ( index ) query.set( 'galaxy', index );
+					if ( galaxyIndex( index ) ) query.set( 'galaxy', galaxyIndex( index ) );
 					else query.delete( 'galaxy' );
+					if ( galaxyCell( index ) ) query.set( 'region', galaxyCell( index ) );
+					else query.delete( 'region' );
 					for ( const name of keys ) defaults[ name ] = design[ name ] = next[ name ];
 					for ( const name of [ 'web', 'zoom', 'fly', 'here', 'visit' ] ) query.delete( name );
 					update();
@@ -2552,7 +2594,7 @@
 			function discFrame( id ) {
 
 				const frame = new THREE.Matrix3();
-				if ( ! regionId && id === 0 ) return frame;
+				if ( isMilkyWay( id ) ) return frame;
 				const seed = galaxySeed( id );
 				const angle = ( seed & 255 ) * 2 * Math.PI / 256;
 				const tilt = 0.23 + ( ( seed >>> 16 ) % 256 ) / 256 * 0.76;
@@ -2659,7 +2701,7 @@
 				}
 
 				// Solar neighbourhood, roughly halfway out on a spur between two arms.
-				if ( ! regionId ) {
+				if ( isMilkyWay( currentGalaxy ) ) {
 
 					orbits.set( [ 54, 0.29, 0, 0 ], 0 );
 					colours.set( [ 1.25 * gain, 2, 0.05, 1 ], 0 );
@@ -4117,7 +4159,6 @@
 			// brightest first, so the drawn ones are always the same galaxies.
 			// Positions are survey units; ids keep their grid addresses.
 			const webFull = 180000, webFade = 850000, webEdge = 1050000;
-			let map;
 			function webShare( distance ) {
 
 				const fall = distance < webFull ? 1 : ( webFull / distance ) ** 2.4;
@@ -4125,32 +4166,38 @@
 
 			}
 
-			function makeMap() {
+			// include: addresses that must stay loaded (the galaxy you are in, the
+			// selected one), wherever they are.
+			function makeMap( include = [] ) {
 
 				const seed = universeSalt;
-				const home = Universe.galaxyAt( { cell: regionId, index: 0 }, { seed } ).worldKly;
+				const home = Universe.galaxyAt( { cell: webCell, index: 0 }, { seed } ).worldKly;
 				const [ ox, oy, oz ] = home;
-				const [ ci, cj, ck ] = Universe.unpackCell( regionId );
+				const [ fx, fy, fz ] = webFocus ?? home;
+				const [ ci, cj, ck ] = Universe.unpackCell( webCell );
 				const half = Universe.CELL_SIZE / 2;
-				const cells = [], gas = [], unresolved = [];
+				const cells = [], gas = [], unresolved = [], loaded = new Set();
+				const needed = cell => include.filter( a => a.cell === cell ).map( a => a.index );
 				for ( let dk = - 2; dk <= 2; dk ++ ) for ( let dj = - 2; dj <= 2; dj ++ ) for ( let di = - 2; di <= 2; di ++ ) {
 
 					const i = ci + di, j = cj + dj, k = ck + dk;
 					if ( ! Universe.cellExists( i, j, k ) ) continue;
 					const cell = Universe.packCell( i, j, k );
 					const [ cx, cy, cz ] = Universe.cellCenterKly( cell );
-					const near = Math.hypot( Math.max( 0, Math.abs( ox - cx ) - half ), Math.max( 0, Math.abs( oy - cy ) - half ), Math.max( 0, Math.abs( oz - cz ) - half ) );
+					const near = Math.hypot( Math.max( 0, Math.abs( fx - cx ) - half ), Math.max( 0, Math.abs( fy - cy ) - half ), Math.max( 0, Math.abs( fz - cz ) - half ) );
 					const share = webShare( near );
-					if ( cell !== regionId && share <= 0 ) continue;
+					const must = needed( cell );
+					if ( cell !== webCell && share <= 0 && ! must.length ) continue;
+					loaded.add( cell );
 					const expected = Universe.cellSummary( cell, { seed } ).count;
-					const data = Universe.generateCell( cell, { seed, limit: Math.ceil( expected * share ) + 1 } );
+					const data = Universe.generateCell( cell, { seed, limit: Math.max( Math.ceil( expected * share ) + 1, ...must.map( n => n + 1 ) ) } );
 					// Keep galaxy n when it is among the brightest webShare(d) of its cell.
 					const keep = [];
 					for ( let n = 0; n < data.count; n ++ ) {
 
 						const g = n * 3;
-						const d = Math.hypot( data.originKly[ 0 ] + data.positions[ g ] - ox, data.originKly[ 1 ] + data.positions[ g + 1 ] - oy, data.originKly[ 2 ] + data.positions[ g + 2 ] - oz );
-						if ( n < data.totalCount * webShare( d ) || ( cell === regionId && n === 0 ) ) keep.push( n );
+						const d = Math.hypot( data.originKly[ 0 ] + data.positions[ g ] - fx, data.originKly[ 1 ] + data.positions[ g + 1 ] - fy, data.originKly[ 2 ] + data.positions[ g + 2 ] - fz );
+						if ( n < data.totalCount * webShare( d ) || ( cell === webCell && n === 0 ) || must.includes( n ) ) keep.push( n );
 
 					}
 
@@ -4173,7 +4220,7 @@
 						const r = Math.max( 0, residual[ b * 3 ] ), gr = Math.max( 0, residual[ b * 3 + 1 ] ), bl = Math.max( 0, residual[ b * 3 + 2 ] );
 						if ( r + gr + bl < 1 ) continue;
 						const x = data.originKly[ 0 ] + a.positions[ b * 3 ] - ox, y = data.originKly[ 1 ] + a.positions[ b * 3 + 1 ] - oy, z = data.originKly[ 2 ] + a.positions[ b * 3 + 2 ] - oz;
-						const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x, y, z ), webFade, webEdge );
+						const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), webFade, webEdge );
 						if ( edge > 0 ) unresolved.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, r * edge, gr * edge, bl * edge );
 
 					}
@@ -4185,15 +4232,25 @@
 						const light = a.rgb[ b * 3 ] + a.rgb[ b * 3 + 1 ] + a.rgb[ b * 3 + 2 ];
 						if ( light <= 0 ) continue;
 						const x = data.originKly[ 0 ] + a.positions[ b * 3 ] - ox, y = data.originKly[ 1 ] + a.positions[ b * 3 + 1 ] - oy, z = data.originKly[ 2 ] + a.positions[ b * 3 + 2 ] - oz;
-						const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x, y, z ), webFade, webEdge );
+						const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), webFade, webEdge );
 						if ( edge > 0 ) gas.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, light * edge, a.rgb[ b * 3 ], a.rgb[ b * 3 + 2 ] );
 
 					}
 
 					// The current cell comes first, so its galaxy 0 is map id 0.
 					const entry = { ...data, keep };
-					if ( cell === regionId ) cells.unshift( entry );
+					if ( cell === webCell ) cells.unshift( entry );
 					else cells.push( entry );
+
+				}
+
+				// Kept galaxies in cells beyond the loaded neighbourhood.
+				for ( const address of include ) {
+
+					if ( loaded.has( address.cell ) ) continue;
+					loaded.add( address.cell );
+					const data = Universe.generateCell( address.cell, { seed, limit: Math.max( ...needed( address.cell ) ) + 1 } );
+					cells.push( { ...data, keep: needed( address.cell ) } );
 
 				}
 
@@ -4234,7 +4291,21 @@
 
 			}
 
-			map = makeMap();
+			{
+
+				// Links name a galaxy by its index in its own cell.
+				const start = { cell: regionId, index: currentGalaxy };
+				map = makeMap( [ start ] );
+				currentGalaxy = mapIdOf( start );
+
+			}
+
+			function mapIdOf( address ) {
+
+				for ( let id = 0; id <= map.count; id ++ ) if ( map.indices[ id ] === address.index && map.cells[ id ] === address.cell ) return id;
+				return - 1;
+
+			}
 
 			function galaxyLocation( index ) {
 
@@ -4737,7 +4808,7 @@
 
 			}
 
-			const originRegion = regionCentre( regionId );
+			const originRegion = regionCentre( webCell );
 			const atlasOrigin = uniform( new THREE.Vector3() );
 			const atlasOpacity = uniform( 0 );
 			// Where the web's real galaxies are drawn, cell glows step aside.
@@ -4900,7 +4971,7 @@
 			// camera ray into the new basis so the sky stays in place during a visit.
 			function rebaseRegion( id ) {
 
-				if ( id === regionId ) return;
+				if ( id === webCell && id === regionId ) return;
 				const previous = worldToDisc.value.clone().transpose();
 				const oldScale = scaleFactor.value;
 				const offset = regionCentre( id ).sub( atlasOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( oldScale * expansion.value );
@@ -4909,16 +4980,16 @@
 
 				clearTarget();
 				journey = null;
-				regionId = id;
-				regionSalt = surveyHash( id );
-				regionPrefix = id ? ' R' + surveyCode( id, 5 ) : '';
-				regionKey = id ? 'r-' + id + '-' : '';
+				setIdentityCell( id );
+				webCell = id;
+				webFocus = null;
 				if ( id ) query.set( 'region', id );
 				else query.delete( 'region' );
 				query.delete( 'system' );
 				regionCentre( id, originRegion );
 				atlasOrigin.value.copy( originRegion );
 				map = makeMap();
+				currentGalaxy = 0;
 				generateStars();
 				seedData.value.needsUpdate = colorData.value.needsUpdate = true;
 				rebuild = true;
@@ -4941,7 +5012,21 @@
 
 				}
 
-				// Both meshes share the static point triangle with the stellar field.
+				rebuildWebMeshes();
+
+				if ( atlas ) {
+
+					scene.remove( atlas.mesh );
+					atlas.mesh.material.dispose();
+					atlas = undefined;
+
+				}
+
+			}
+
+			// Both meshes share the static point triangle with the stellar field.
+			function rebuildWebMeshes() {
+
 				scene.remove( surveyMesh );
 				surveyMesh.material.dispose();
 				surveyMesh = buildSurvey();
@@ -4959,13 +5044,36 @@
 
 				}
 
-				if ( atlas ) {
+			}
 
-					scene.remove( atlas.mesh );
-					atlas.mesh.material.dispose();
-					atlas = undefined;
+			// The loaded web follows the camera. When the view centre drifts more
+			// than 260 million light-years from where the web thins out from, it
+			// re-centres there. The galaxy you are in and the selected one stay
+			// loaded with the same identities, so nothing on screen jumps.
+			let lastFollow = 0;
+			function followWeb() {
 
-				}
+				if ( journey || ! distant || inAtlas || performance.now() - lastFollow < 1500 ) return;
+				const s = scaleFactor.value * Math.max( expansion.value, 0.001 );
+				const focus = controls.target.clone().applyMatrix3( worldToDisc.value.clone().transpose() ).divideScalar( s ).add( atlasOrigin.value );
+				const from = webFocus ? new THREE.Vector3().fromArray( webFocus ) : originRegion;
+				if ( focus.distanceTo( from ) < 260000 ) return;
+				lastFollow = performance.now();
+				const cell = Universe.cellIdOfPoint( focus.x, focus.y, focus.z );
+				if ( ! Universe.cellIdExists( cell ) ) return;
+				const current = { cell: galaxyCell( currentGalaxy ), index: galaxyIndex( currentGalaxy ) };
+				const picked = pick?.galaxy !== undefined ? { cell: galaxyCell( pick.galaxy ), index: galaxyIndex( pick.galaxy ) } : null;
+				webCell = cell;
+				webFocus = focus.toArray();
+				regionCentre( cell, originRegion );
+				map = makeMap( picked ? [ current, picked ] : [ current ] );
+				currentGalaxy = mapIdOf( current );
+				if ( picked ) pick.galaxy = mapIdOf( picked );
+				webOrigin.value.copy( galaxyLocation( currentGalaxy ) );
+				rebuildWebMeshes();
+				addNucleusDestinations();
+				countView = null;
+				lastCensus = - Infinity;
 
 			}
 
@@ -5253,6 +5361,7 @@
 
 					}
 
+					followWeb();
 					const region = range > 170000 ? 'Cosmic web' : range > 8000 ? 'Galaxy clusters' : 'Nearby galaxies';
 					el( 'caption' ).textContent = region + ' · Select a galaxy to see its stats or visit';
 					el( 'web' ).textContent = 'Return to galaxy';
@@ -6098,7 +6207,7 @@
 
 			function showSol() {
 
-				if ( regionId ) rebaseRegion( 0 );
+				if ( regionId || webCell ) rebaseRegion( 0 );
 
 				setScale( false );
 
@@ -6178,7 +6287,7 @@
 				const onArm = sector >= 0 && location.type === 'Spiral';
 				const part = onArm ? armName( currentGalaxy, arm ) : location.name;
 				const wide = camera.position.distanceTo( controls.target ) > 105;
-				const sol = ! regionId && ! currentGalaxy && ! point.id && ! point.child && ! point.leaf;
+				const sol = isMilkyWay( currentGalaxy ) && ! point.id && ! point.child && ! point.leaf;
 				const name = sol ? 'Sol' : starName( currentGalaxy, point.id, point.child, point.leaf );
 				const grouped = procedural && ( deep ? ! point.leaf : ! point.child ) && ! sol;
 				const enter = expedition.cruising || same;
@@ -6207,12 +6316,12 @@
 				const params = new URLSearchParams( query );
 				for ( const key of [ 'benchmark', 'clean', 'zoom', 'web', 'intro', 'universe', 'fly', 'here', 'time', 'compare', 'visit', 'objects', 'horizon', 'scale', 'system', 'cinematic', 'shrink' ] ) params.delete( key );
 				const coords = [ ...camera.position, ...controls.target, seconds ];
-				const key = pick.galaxy !== undefined ? 'g-' + pick.galaxy : [ 's', currentGalaxy, catalogueSize, pick.id, pick.child || 0, pick.leaf || 0 ].join( '-' );
+				const key = pick.galaxy !== undefined ? 'g-' + galaxyCell( pick.galaxy ) + '-' + galaxyIndex( pick.galaxy ) : [ 's', galaxyIndex( currentGalaxy ), catalogueSize, pick.id, pick.child || 0, pick.leaf || 0 ].join( '-' );
 				const saved = pick.galaxy !== undefined ? [ pick.galaxy ] : [ pick.id, pick.child || 0, pick.leaf || 0, ...pick.position, pick.time ];
 				params.set( 'visit', [ ...coords, ...saved ].join( ',' ) );
 				params.set( 'view', 'auto' );
 				pick.link = '?' + params.toString();
-				logPlace( { key: regionKey + key, title: data.title, kind: data.kind, url: pick.link } );
+				logPlace( { key: ( pick.galaxy !== undefined ? '' : regionKey ) + key, title: data.title, kind: data.kind, url: pick.link } );
 
 			}
 
@@ -6254,7 +6363,7 @@
 				} else {
 
 					seconds = values[ 6 ];
-					const sol = ! regionId && ! currentGalaxy && ! id && ! child && ! leaf;
+					const sol = isMilkyWay( currentGalaxy ) && ! id && ! child && ! leaf;
 					pick = { id, child, leaf, position: orbitPoint( id, values[ 13 ], child, leaf ), time: values[ 13 ] };
 					const centre = targetPoint();
 					view.sub( centre );
@@ -6333,19 +6442,19 @@
 				const g = galaxyProfile( id );
 				const data = physical( id );
 				const stars = id === currentGalaxy ? catalogueSize : data.population;
-				return { ...data, kind: 'galaxy', key: regionKey + 'g-' + id, name: g.name, type: g.type, population: stars,
+				return { ...data, kind: 'galaxy', key: 'g-' + galaxyCell( id ) + '-' + galaxyIndex( id ), name: g.name, type: g.type, population: stars,
 					density: data.density * stars / data.population, speed: id === currentGalaxy ? design.speed : g.speed,
 					color: id === currentGalaxy ? design.armsColor : g.armsColor,
 					arms: g.type === 'Spiral' ? ( id === currentGalaxy ? design.arms : g.arms ) : 0,
-					url: '?galaxy=' + id + ( regionId ? '&region=' + regionId : '' ) + seedSuffix };
+					url: '?galaxy=' + galaxyIndex( id ) + ( galaxyCell( id ) ? '&region=' + galaxyCell( id ) : '' ) + seedSuffix };
 
 			}
 
 			function starObject( id, seed, child, leaf, url ) {
 
-				const sol = ! regionId && ! id && ! seed && ! child && ! leaf;
+				const sol = isMilkyWay( id ) && ! seed && ! child && ! leaf;
 				const data = stellarProfile( id, seed, child, leaf, colours[ seed * 4 + 3 ] );
-				return { ...data, kind: 'star', key: regionKey + [ 's', id, seed, child, leaf ].join( '-' ),
+				return { ...data, kind: 'star', key: ( galaxyCell( id ) ? 'r-' + galaxyCell( id ) + '-' : '' ) + [ 's', galaxyIndex( id ), seed, child, leaf ].join( '-' ),
 					name: sol ? 'Sol' : starName( id, seed, child, leaf ), host: galaxyProfile( id ).name, url };
 
 			}
@@ -7458,7 +7567,7 @@
 
 				}
 
-				return { mode: 'web', title: 'Region ' + surveyCode( regionId, 5 ), items, lines };
+				return { mode: 'web', title: 'Region ' + surveyCode( webCell, 5 ), items, lines };
 
 			}
 
@@ -7686,11 +7795,11 @@
 				if ( active ) add( active.id, active.child || 0, active.leaf || 0, true );
 				// Always include the home system inside the Milky Way. The stride
 				// visits distinct stellar anchors in an evenly dispersed order.
-				if ( ! currentGalaxy && ! regionId ) add( 0, 0, 0, false );
+				if ( isMilkyWay( currentGalaxy ) ) add( 0, 0, 0, false );
 				for ( let i = offset; i < Math.min( count, offset + limit ); i ++ ) {
 
 					const id = ( i * 618033 + 12347 ) % count;
-					if ( ! id && ! currentGalaxy && ! regionId ) continue;
+					if ( ! id && isMilkyWay( currentGalaxy ) ) continue;
 					add( id, 0, 0, false );
 
 				}
@@ -8884,7 +8993,7 @@
 
 				if ( ! planetary || planetary.weight < 1 || mode !== 'auto' || comparing || overlay ) return false;
 				const { id, child = 0, leaf = 0 } = planetary.source;
-				const settings = [ regionId, currentGalaxy, id, child, leaf, handedness.value, infrared.value, dustOn, dustDetail.checked, epochLight.value, quality > 0.6 ].join();
+				const settings = [ regionId, galaxyIndex( currentGalaxy ), id, child, leaf, handedness.value, infrared.value, dustOn, dustDetail.checked, epochLight.value, quality > 0.6 ].join();
 				const radius = orbitRadius( id );
 				if ( settings !== backdropKey ) {
 
@@ -9228,7 +9337,7 @@
 				if ( el( 'survey-kind' ).textContent === 'Spiral arm' ) {
 
 					const { id, child = 0, leaf = 0 } = pick;
-					const sol = ! regionId && ! currentGalaxy && ! id && ! child && ! leaf;
+					const sol = isMilkyWay( currentGalaxy ) && ! id && ! child && ! leaf;
 					const arm = el( 'survey-title' ).textContent;
 					trackTarget( { kind: sol ? 'You are here' : 'Star', title: sol ? 'Sol' : starName( currentGalaxy, id, child, leaf ),
 						description: ( sol ? 'Orion Spur' : arm ) + ' · ' + stellarStats( currentGalaxy, id, child, leaf, colours[ id * 4 + 3 ] ), action: 'Fly closer' } );
@@ -9404,7 +9513,7 @@
 
 			function binaryFor( id, mass ) {
 
-				if ( ! mass || ( id === 0 && ! regionId ) ) return null;
+				if ( ! mass || isMilkyWay( id ) ) return null;
 				const h = surveyHash( galaxySeed( id ) ^ 573017 );
 				if ( id !== nearbyBinary && id !== 11502 && ( mass < 1e7 || h % 31 !== 0 ) ) return null;
 				const ratio = 1.2 + 0.8 * ( ( h >>> 8 ) & 255 ) / 255;
@@ -9688,7 +9797,7 @@
 				el( 'web' ).onclick = () => travel( journey ? ! journey.outward : ! distant );
 				el( 'home' ).onclick = () => {
 
-					if ( regionId ) rebaseRegion( 0 );
+					if ( regionId || webCell ) rebaseRegion( 0 );
 
 					if ( currentGalaxy ) switchGalaxy( 0 );
 					reset();
@@ -10277,7 +10386,7 @@
 				}
 
 				const readout = hasNucleus && distanceToCore < 1.5 && controls.target.length() < 0.25 ?
-					( ! regionId && ! currentGalaxy ? 'Sagittarius A*' : binaryFor( currentGalaxy, currentStats.mass ) ? 'Binary black holes' : 'Galactic nucleus' ) +
+					( isMilkyWay( currentGalaxy ) ? 'Sagittarius A*' : binaryFor( currentGalaxy, currentStats.mass ) ? 'Binary black holes' : 'Galactic nucleus' ) +
 					' · ' + compact.format( currentStats.mass ) + ' M☉ · ' + precision.format( distanceToCore / unitsPerAU() ) + ' AU from centre' : trueScale ? formatDistance( standardDistance() * 1000 / scaleFactor.value ) + ' from centre · ' + readoutText : inAtlas ? compact.format( regionCount ) + ' cells · 700 million light-years each' : distant ? 'Procedural cosmic web · ' + formatDistance( surveyRadius * expansion.value * 2000 ) + ' across' :
 						readoutText;
 				if ( el( 'measure' ).textContent !== readout ) el( 'measure' ).textContent = readout;
@@ -10976,7 +11085,7 @@
 			function startIntro() {
 
 				if ( intro || systemFlight || document.querySelector( 'dialog[open]' ) ) return;
-				if ( regionId ) rebaseRegion( 0 );
+				if ( regionId || webCell ) rebaseRegion( 0 );
 
 				try {
 
@@ -11135,7 +11244,7 @@
 
 					if ( pick?.id === undefined ) {
 
-						if ( ! regionId && ! currentGalaxy ) showSol();
+						if ( isMilkyWay( currentGalaxy ) ) showSol();
 						else {
 
 							const position = orbitPoint( 0, 0 );

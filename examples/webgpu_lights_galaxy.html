@@ -879,6 +879,9 @@
 				<label for="gs-light">Distant galaxies
 					<select id="gs-light"><option value="styled">Stylised</option><option value="real">Realistic</option></select>
 				</label>
+				<label for="gs-gas" title="Warm gas along the cosmic web's filaments and hot gas around clusters, lit by their galaxies. To the eye it is nearly invisible">Intergalactic gas
+					<select id="gs-gas"><option value="styled">Stylised</option><option value="real">Realistic</option><option value="off">Off</option></select>
+				</label>
 				<label for="gs-motion" title="Zoom out from a star system to see the paths its planets trace as it moves through the galaxy">Motion through galaxy
 					<select id="gs-motion"><option value="styled">Stylised</option><option value="real">Realistic</option><option value="off">Off</option></select>
 				</label>
@@ -4073,6 +4076,31 @@
 			el( 'real-light' ).onclick = () => setGalaxyLight( galaxyLight === 'real' ? 'styled' : 'real' );
 			el( 'gs-reset' ).addEventListener( 'click', () => setGalaxyLight( 'styled' ) );
 
+			// Most of the universe's ordinary matter is thin gas in the web's
+			// filaments and hot gas around clusters. It shines in X-rays and
+			// ultraviolet, so Realistic leaves it nearly invisible.
+			const gasLevels = { styled: 1, real: 0.06, off: 0 };
+			const gasChoice = preference( 'asteria.gas.v1', 'styled' );
+			const gasLevel = uniform( 1 );
+			let gasSetting = '';
+
+			function setGas( value, save = true ) {
+
+				gasSetting = Object.hasOwn( gasLevels, value ) ? value : 'styled';
+				el( 'gs-gas' ).value = gasSetting;
+				gasLevel.value = gasLevels[ gasSetting ];
+				if ( gasSetting === 'styled' ) query.delete( 'gas' );
+				else query.set( 'gas', gasSetting );
+				if ( gasMesh ) gasMesh.visible = gasSetting !== 'off';
+				if ( save ) gasChoice.save( gasSetting );
+
+			}
+
+			let gasMesh;
+			setGas( query.get( 'gas' ) ?? gasChoice.value, false );
+			el( 'gs-gas' ).onchange = event => setGas( event.target.value );
+			el( 'gs-reset' ).addEventListener( 'click', () => setGas( 'styled' ) );
+
 			// Galaxies past the event horizon dim while the horizons are shown.
 			const reachLimit = uniform( 1 ), reachShade = uniform( 0 );
 			const withinReach = distance => smoothstep( reachLimit.mul( 0.985 ), reachLimit.mul( 1.015 ), distance ).mul( reachShade ).oneMinus();
@@ -4101,7 +4129,7 @@
 				const [ ox, oy, oz ] = home;
 				const [ ci, cj, ck ] = Universe.unpackCell( regionId );
 				const half = Universe.CELL_SIZE / 2;
-				const cells = [];
+				const cells = [], gas = [];
 				for ( let dk = - 2; dk <= 2; dk ++ ) for ( let dj = - 2; dj <= 2; dj ++ ) for ( let di = - 2; di <= 2; di ++ ) {
 
 					const i = ci + di, j = cj + dj, k = ck + dk;
@@ -4120,6 +4148,19 @@
 						const g = n * 3;
 						const d = Math.hypot( data.originKly[ 0 ] + data.positions[ g ] - ox, data.originKly[ 1 ] + data.positions[ g + 1 ] - oy, data.originKly[ 2 ] + data.positions[ g + 2 ] - oz );
 						if ( n < data.totalCount * webShare( d ) || ( cell === regionId && n === 0 ) ) keep.push( n );
+
+					}
+
+					// Gas: each light bin holds the summed light of all of its galaxies,
+					// drawn or not. Keep the richer bins; voids stay dark.
+					const a = data.anchors;
+					for ( let b = 0; b < a.count; b ++ ) {
+
+						const light = a.rgb[ b * 3 ] + a.rgb[ b * 3 + 1 ] + a.rgb[ b * 3 + 2 ];
+						if ( light <= 0 ) continue;
+						const x = data.originKly[ 0 ] + a.positions[ b * 3 ] - ox, y = data.originKly[ 1 ] + a.positions[ b * 3 + 1 ] - oy, z = data.originKly[ 2 ] + a.positions[ b * 3 + 2 ] - oz;
+						const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x, y, z ), webFade, webEdge );
+						if ( edge > 0 ) gas.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, light * edge, a.rgb[ b * 3 ], a.rgb[ b * 3 + 2 ] );
 
 					}
 
@@ -4163,7 +4204,7 @@
 				}
 
 				mapHashes = hashes;
-				return { positions, colors, count: total - 1, strands: [], cells: addressCells, indices: addressIndices };
+				return { positions, colors, count: total - 1, strands: [], cells: addressCells, indices: addressIndices, gas };
 
 			}
 
@@ -4299,6 +4340,52 @@
 			webOrigin.value.copy( galaxyLocation( currentGalaxy ) );
 			el( 'location' ).textContent = galaxyProfile( currentGalaxy ).name;
 			let surveyMesh = buildSurvey();
+
+			// Soft glows of intergalactic gas over the richer light bins, lit by
+			// the summed light of their galaxies: warm and bright around clusters,
+			// faint and blue along thin filaments. A haze, never a point, so it is
+			// never mistaken for a galaxy and is never selected.
+			function buildGas() {
+
+				const bins = map.gas, n = bins.length / 6;
+				let mean = 0;
+				for ( let i = 0; i < n; i ++ ) mean += bins[ i * 6 + 3 ];
+				mean /= Math.max( 1, n );
+				const values = [], tints = [];
+				for ( let i = 0; i < n; i ++ ) {
+
+					const rel = bins[ i * 6 + 3 ] / mean;
+					if ( rel < 1.2 ) continue;
+					const red = bins[ i * 6 + 4 ], blue = bins[ i * 6 + 5 ];
+					const warm = THREE.MathUtils.smoothstep( rel, 2, 9 ) * 0.7 + 0.3 * THREE.MathUtils.clamp( red / ( red + blue ) * 2 - 0.8, 0, 1 );
+					values.push( bins[ i * 6 ], bins[ i * 6 + 1 ], bins[ i * 6 + 2 ], rel );
+					tints.push( 0.36 + 0.64 * warm, 0.55 + 0.1 * warm, 1 - 0.62 * warm );
+
+				}
+
+				const data = instancedArray( new Float32Array( values ), 'vec4' ).toReadOnly().element( instanceIndex );
+				const tint = instancedArray( new Float32Array( tints ), 'vec3' ).toReadOnly().element( instanceIndex );
+				const location = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyScale );
+				// Bins are 87.5 million light-years; richer gas spreads a little wider.
+				const size = data.w.pow( 0.33 ).mul( 0.13 ).mul( surveyScale );
+				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
+				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
+				const distance = data.xyz.sub( webOrigin ).length().mul( surveyRadius );
+				const transfer = lightFrom( distance );
+				const energy = data.w.pow( 0.8 ).mul( 0.018 ).mul( gasLevel ).mul( skyFade ).mul( galaxyBlend ).mul( epochLight ).mul( withinReach( distance ) );
+				const glow = varying( redshiftColour( tint, transfer ).mul( energy ).mul( localExposure ) );
+				const r = uv().dot( uv() );
+				mat.colorNode = glow.mul( r.mul( - 3.2 ).exp().sub( 0.04 ).max( 0 ) );
+				const mesh = new THREE.Mesh( triangle, mat );
+				mesh.count = values.length / 4;
+				mesh.frustumCulled = false;
+				mesh.visible = gasSetting !== 'off';
+				scene.add( mesh );
+				return mesh;
+
+			}
+
+			gasMesh = buildGas();
 			let journey = null, pick = null, distant = false;
 			let locked = false, cinematic = false, touching = false, orbitClock = 0;
 
@@ -4795,6 +4882,9 @@
 				scene.remove( surveyMesh );
 				surveyMesh.material.dispose();
 				surveyMesh = buildSurvey();
+				scene.remove( gasMesh );
+				gasMesh.material.dispose();
+				gasMesh = buildGas();
 
 				if ( surroundings ) {
 
@@ -5065,6 +5155,7 @@
 				skyFade.value *= THREE.MathUtils.lerp( 1, mapExposure.value, THREE.MathUtils.smoothstep( range / Math.max( expansion.value, 0.001 ), 180000, 1060000 ) );
 				skyFade.value *= 1 - atlasFade;
 				if ( atlasFade === 1 ) surveyMesh.visible = false;
+				gasMesh.visible = surveyMesh.visible && gasSetting !== 'off';
 				homeFade.value = 1 - galaxyBlend.value;
 				// The web takes over its own exposure as the camera pulls away.
 				lightLoss.value = galaxyLights[ galaxyLight ].loss * homeFade.value;

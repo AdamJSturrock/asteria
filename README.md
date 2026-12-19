@@ -21,6 +21,10 @@ Open **Timeline** to run the universe from the Big Bang to 150 billion years. **
 
 **Distant galaxies** in **Galaxy settings** sets how they look from inside a galaxy. *Stylised* keeps the web as a soft glow. *Realistic* dims each galaxy by the light that reaches you. **Realistic light** in the toolbar switches between them.
 
+**Intergalactic gas** in **Galaxy settings** shows the thin gas that fills the cosmic web, lit by its galaxies: warm around clusters, faint blue along filaments. *Stylised* makes it a visible glow, *Realistic* leaves it nearly invisible as it is to the eye, and *Off* hides it.
+
+The universe is one seamless grid of 1.27 million cells, 700 million light-years a side, holding about 307 billion galaxies. Every galaxy you can see can be selected and visited, including those in the dark outer shell whose light has not reached us yet.
+
 On the ground, press **E** to walk or **Space** to lift off. In flight, drag to steer, use **WASD** to move, **Space** and **X** to climb and descend, and **F** to brake. Try **Dive** on a wet planet or change **Weather** to see the sea respond to a storm. **Day** speeds up the planet's own clock or stops it.
 
 Woods reach to the horizon. Fly up from a forest and the same trees stay in place as they shrink into the colour of the land, with the planet's own species, dry belts, rivers and tree line. Add `?forest=tint` to see the land without the distant trees.

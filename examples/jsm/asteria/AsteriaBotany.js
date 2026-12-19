@@ -34,37 +34,55 @@ export function hasBotany( planet ) {
 
 }
 
-function ecologyOf( planet ) {
+function worldStature( planet, seed ) {
+
+	const g = Math.max( 0.25, planet.gravity ?? 1 );
+	const pressure = planet.air?.pressure ?? 1;
+	const wet = planet.surface === 'earth' || planet.surface === 'ocean';
+	const gravBoost = Math.max( 0.70, Math.min( 1.55, Math.pow( 1 / g, 0.35 ) ) );
+	const airBoost = Math.max( 0.85, Math.min( 1.20, Math.pow( Math.max( 0.2, pressure ), 0.12 ) ) );
+	const giantRoll = hash( ( planet.seed ?? seed ) >>> 0, 71, 13, 991 );
+	// Low-gravity or dense-atmosphere living worlds (~25%+) grow colossal megatrees!
+	const giantWorld = wet && ( g < 0.72 || ( pressure > 1.25 && giantRoll < 0.45 ) || giantRoll < 0.22 );
+	const heightMul = gravBoost * airBoost * ( giantWorld ? 1.45 : 1 );
+	// High-gravity worlds favour stouter, wider-rooted crowns.
+	const crownAspect = Math.max( 0.90, Math.min( 1.25, Math.pow( g, 0.22 ) ) );
+	return { giantWorld, heightMul, crownAspect };
+
+}
+
+function ecologyOf( planet, stature ) {
 
 	const s = planet.surface;
 	const pressure = planet.air?.pressure ?? ( s === 'rock' ? 0.02 : s === 'ice' ? 0.3 : 1 );
+	const giantSpread = stature.giantWorld ? 1.32 : 1;
 	if ( s === 'gas' || s === 'neptune' || s === 'cloud' ) {
 
-		return { mode: 'adrift', tallStep: 56, lowStep: 32, tallDensity: 0.42, lowDensity: 0.35, tallCount: 3, lowCount: 2 };
+		return { mode: 'adrift', tallStep: 58, lowStep: 34, tallDensity: 0.44, lowDensity: 0.36, tallCount: 4, lowCount: 3 };
 
 	}
 
 	if ( s === 'earth' || s === 'ocean' ) {
 
-		return { mode: 'wet', tallStep: 15, lowStep: 5.2, tallDensity: 0.66, lowDensity: 0.44, tallCount: 4, lowCount: 3 };
+		return { mode: 'wet', tallStep: Math.round( 16 * giantSpread ), lowStep: 5.5, tallDensity: 0.68, lowDensity: 0.48, tallCount: 5, lowCount: 4 };
 
 	}
 
 	if ( s === 'desert' ) {
 
-		return { mode: 'dry', tallStep: 22, lowStep: 7.5, tallDensity: 0.34, lowDensity: 0.28, tallCount: 3, lowCount: 3 };
+		return { mode: 'dry', tallStep: 22, lowStep: 7.5, tallDensity: 0.36, lowDensity: 0.30, tallCount: 4, lowCount: 3 };
 
 	}
 
 	if ( s === 'ice' ) {
 
-		return { mode: 'dry', tallStep: 24, lowStep: 8.0, tallDensity: 0.3, lowDensity: 0.25, tallCount: 3, lowCount: 2 };
+		return { mode: 'dry', tallStep: 24, lowStep: 8.0, tallDensity: 0.32, lowDensity: 0.26, tallCount: 4, lowCount: 3 };
 
 	}
 
 	if ( s === 'lava' ) {
 
-		return { mode: 'dry', tallStep: 25, lowStep: 8.5, tallDensity: 0.28, lowDensity: 0.24, tallCount: 3, lowCount: 2 };
+		return { mode: 'dry', tallStep: 25, lowStep: 8.5, tallDensity: 0.30, lowDensity: 0.26, tallCount: 4, lowCount: 3 };
 
 	}
 
@@ -74,17 +92,80 @@ function ecologyOf( planet ) {
 		mode: 'dry',
 		tallStep: thin ? 34 : 26,
 		lowStep: thin ? 12 : 9,
-		tallDensity: thin ? 0.14 : 0.24,
-		lowDensity: thin ? 0.14 : 0.22,
-		tallCount: 2,
+		tallDensity: thin ? 0.16 : 0.26,
+		lowDensity: thin ? 0.16 : 0.24,
+		tallCount: 3,
 		lowCount: 2
 	};
 
 }
 
+// Compute a realistic species base scale from its true mesh height & width so
+// canopy trees stand 14–55 m tall without ever inflating flat pads/bushes into walls.
+function speciesBaseScale( item, stature, seed ) {
+
+	const rawH = Math.max( 0.55, item.height || 2 );
+	const rawW = Math.max( 0.55, item.width || rawH );
+	const flatPad = rawW / rawH > 2.0;
+	const r = hash( seed, item.order ?? 0, item.role === 'tall' ? 19 : 37, 613 );
+	let targetH, maxWidth, maxScale;
+	let stratum;
+	if ( item.role === 'tall' && ! flatPad ) {
+
+		if ( item.order === 0 ) {
+
+			// Dominant emergent / megacanopy tree (24-36 m normal, 38-58 m giant worlds).
+			stratum = 'giant';
+			targetH = ( 24 + 12 * r ) * stature.heightMul;
+			maxWidth = stature.giantWorld ? 36 : 26;
+			maxScale = stature.giantWorld ? 4.6 : 3.4;
+
+		} else if ( item.order <= 2 ) {
+
+			// Primary forest canopy tree (15-26 m normal, 24-38 m giant worlds).
+			stratum = 'tree';
+			targetH = ( 15 + 11 * r ) * stature.heightMul;
+			maxWidth = stature.giantWorld ? 28 : 20;
+			maxScale = stature.giantWorld ? 3.8 : 2.9;
+
+		} else {
+
+			// Sub-canopy / pioneer tree (9-16 m).
+			stratum = 'understory-tree';
+			targetH = ( 9 + 7 * r ) * Math.min( 1.4, stature.heightMul );
+			maxWidth = 16;
+			maxScale = 2.6;
+
+		}
+
+	} else if ( item.role === 'tall' || item.order <= 1 ) {
+
+		// Mid-story alien shrubs, tree-ferns & broad canopy pads (2.4-5.2 m).
+		stratum = 'shrub';
+		targetH = ( 2.4 + 2.6 * r ) * Math.min( 1.3, Math.max( 0.85, stature.heightMul * 0.78 ) );
+		maxWidth = 7.5;
+		maxScale = 2.4;
+
+	} else {
+
+		// Groundcover, alien grasses & glowing wildflowers (0.7-1.9 m).
+		stratum = 'ground';
+		targetH = 0.7 + 1.2 * r;
+		maxWidth = 3.2;
+		maxScale = 1.9;
+
+	}
+
+	const widthCap = maxWidth / ( rawW * stature.crownAspect );
+	const scaleY = Math.max( 0.55, Math.min( maxScale, widthCap, targetH / rawH ) );
+	const scaleXZ = scaleY * stature.crownAspect;
+	return { stratum, targetHeight: rawH * scaleY, scaleY, scaleXZ };
+
+}
+
 let nextJobId = 1;
 
-export function createBotany( { scene, planet, radius, seed, terrain, sun, sea } ) {
+export function createBotany( { scene, planet, radius, seed, terrain, geography = null, natural = false, sun, sea } ) {
 
 	if ( ! hasBotany( planet ) ) {
 
@@ -92,7 +173,8 @@ export function createBotany( { scene, planet, radius, seed, terrain, sun, sea }
 
 	}
 
-	const eco = ecologyOf( planet );
+	const stature = worldStature( planet, seed );
+	const eco = ecologyOf( planet, stature );
 	const group = new THREE.Group();
 	group.name = 'Alien biosphere';
 	scene.add( group );
@@ -198,12 +280,20 @@ export function createBotany( { scene, planet, radius, seed, terrain, sun, sea }
 
 		const [ nearData, midData, hullData ] = item.levels;
 		const commonName = item.genome?.name?.common ?? item.genome?.family ?? 'Alien flora';
-		readySpecies.push( { role: item.role, name: commonName, family: item.genome?.family, height: item.height } );
+		const sizing = speciesBaseScale( item, stature, ( planet.seed ?? seed ) >>> 0 );
+		readySpecies.push( {
+			role: item.role,
+			stratum: sizing.stratum,
+			name: commonName,
+			family: item.genome?.family,
+			height: Math.round( sizing.targetHeight * 10 ) / 10,
+			giantWorld: stature.giantWorld
+		} );
 
 		if ( eco.mode === 'adrift' ) {
 
 			const mesh = makeInstanced( nearData, nearMaterials, FLOAT_CAP, 'Sky flora · ' + commonName, false, true );
-			( item.role === 'tall' ? tallKinds : lowKinds ).push( { share: item.share, height: item.height, width: item.width, water: false, near: mesh, far: null } );
+			( item.role === 'tall' ? tallKinds : lowKinds ).push( { share: item.share, niche: item.order % 4, height: sizing.targetHeight, width: item.width * sizing.scaleXZ, scaleY: sizing.scaleY, scaleXZ: sizing.scaleXZ, water: false, near: mesh, far: null, horizon: null } );
 			return;
 
 		}
@@ -213,12 +303,12 @@ export function createBotany( { scene, planet, radius, seed, terrain, sun, sea }
 			const near = makeInstanced( nearData, nearMaterials, NEAR_CANOPY_CAP, 'Alien canopy · ' + commonName, true, true );
 			const far = makeInstanced( hullData, farMat, FAR_CANOPY_CAP, 'Alien canopy far · ' + commonName, false, false );
 			const horizon = makeInstanced( hullData, farMat, HORIZON_CAP, 'Alien horizon forest · ' + commonName, false, false );
-			tallKinds.push( { share: item.share, niche: tallKinds.length % 4, height: item.height, width: item.width, water: item.water, near, far, horizon } );
+			tallKinds.push( { share: item.share, niche: tallKinds.length % 4, height: sizing.targetHeight, width: item.width * sizing.scaleXZ, scaleY: sizing.scaleY, scaleXZ: sizing.scaleXZ, water: item.water, near, far, horizon } );
 
 		} else {
 
 			const near = makeInstanced( midData, nearMaterials, LOW_CAP, 'Alien undergrowth · ' + commonName, false, true );
-			lowKinds.push( { share: item.share, niche: lowKinds.length % 3, height: item.height, width: item.width, water: item.water, near, far: null, horizon: null } );
+			lowKinds.push( { share: item.share, niche: lowKinds.length % 3, height: sizing.targetHeight, width: item.width * sizing.scaleXZ, scaleY: sizing.scaleY, scaleXZ: sizing.scaleXZ, water: item.water, near, far: null, horizon: null } );
 
 		}
 
@@ -300,19 +390,24 @@ export function createBotany( { scene, planet, radius, seed, terrain, sun, sea }
 
 		// Clear outpost footprint on earth-like worlds.
 		if ( planet.surface === 'earth' && x > 51 && x < 104 && z > - 57 && z < - 27 ) return null;
-		// Keep plants clear of the actual ship hull footprint when on a guided pad,
-		// while letting alien flora grow right up to the walkway and disembark area.
-		const hullClear = isTall ? 48 : 42;
-		if ( terrain.landingMargin( x, z ) < ( isTall ? 6 : 2 ) && x * x + z * z < hullClear * hullClear ) return null;
+		// Keep plants clear of the actual ship hull footprint and the immediate
+		// starboard disembark step when on a guided pad, while letting alien
+		// flora tower right beside the walkway.
+		const hullClear = isTall ? 52 : 44;
+		if ( terrain.landingMargin( x, z ) < ( isTall ? 10 : 4 ) && x * x + z * z < hullClear * hullClear ) return null;
+		const rampR = isTall ? 13 : 5.5;
+		if ( ( x - 62 ) ** 2 + z * z < rampR * rampR ) return null;
 
 		const waterY = seaLevelAt( x, z );
 		const habitat = sampleHabitat( {
 			terrain,
+			geography,
 			seed,
 			x,
 			z,
 			surface: planet.surface,
-			seaLevel: waterY
+			seaLevel: waterY,
+			natural
 		} );
 
 		const submerged = eco.mode === 'wet' && habitat.zone === 'AbyssalKelp';
@@ -373,11 +468,13 @@ export function createBotany( { scene, planet, radius, seed, terrain, sun, sea }
 		const waterY = seaLevelAt( x, z );
 		const habitat = sampleHabitat( {
 			terrain,
+			geography,
 			seed,
 			x,
 			z,
 			surface: planet.surface,
-			seaLevel: waterY
+			seaLevel: waterY,
+			natural
 		} );
 		if ( habitat.zone === 'AbyssalKelp' || habitat.zone === 'AlpineBare' ) return null;
 		if ( eco.mode !== 'wet' && terrain.biomeAt( x, z ) === 'Ocean' ) return null;
@@ -432,7 +529,7 @@ export function createBotany( { scene, planet, radius, seed, terrain, sun, sea }
 			const kind = tallKinds[ pickEcologicalSpecies( tallKinds, site.habitat, site.speciesRoll, true ) ];
 			if ( ! kind ) continue;
 			if ( site.submerged && ! kind.water ) continue;
-			putInstance( kind.near, site );
+			putInstance( kind.near, site, site.size * kind.scaleXZ, site.size * kind.scaleY );
 
 		}
 
@@ -477,7 +574,7 @@ export function createBotany( { scene, planet, radius, seed, terrain, sun, sea }
 			const dFocusSq = ( site.x - fx ) ** 2 + ( site.z - fz ) ** 2;
 			if ( dFocusSq < minSq ) continue;
 			const kind = tallKinds[ pickEcologicalSpecies( tallKinds, site.habitat, site.speciesRoll, true ) ];
-			if ( kind?.far ) putInstance( kind.far, site );
+			if ( kind?.far ) putInstance( kind.far, site, site.size * kind.scaleXZ, site.size * kind.scaleY );
 
 		}
 
@@ -522,7 +619,7 @@ export function createBotany( { scene, planet, radius, seed, terrain, sun, sea }
 			const dFocusSq = ( site.x - fx ) ** 2 + ( site.z - fz ) ** 2;
 			if ( dFocusSq < minSq ) continue;
 			const kind = tallKinds[ pickEcologicalSpecies( tallKinds, site.habitat, site.speciesRoll, true ) ];
-			if ( kind?.horizon ) putInstance( kind.horizon, site, site.spread, site.size );
+			if ( kind?.horizon ) putInstance( kind.horizon, site, site.spread * kind.scaleXZ, site.size * kind.scaleY );
 
 		}
 
@@ -553,7 +650,7 @@ export function createBotany( { scene, planet, radius, seed, terrain, sun, sea }
 			const kind = lowKinds[ pickEcologicalSpecies( lowKinds, site.habitat, site.speciesRoll, false ) ];
 			if ( ! kind ) continue;
 			if ( site.submerged && ! kind.water ) continue;
-			putInstance( kind.near, site );
+			putInstance( kind.near, site, site.size * kind.scaleXZ, site.size * kind.scaleY );
 
 		}
 
@@ -612,10 +709,11 @@ export function createBotany( { scene, planet, radius, seed, terrain, sun, sea }
 
 		if ( disposed ) return;
 
-		// Mount at most one newly grown species per frame to keep frame times smooth.
+		// Mount up to two newly grown species per frame so the biosphere appears promptly.
 		if ( incoming.length ) {
 
 			mountSpecies( incoming.shift() );
+			if ( incoming.length ) mountSpecies( incoming.shift() );
 			tallX = farX = horizonX = lowX = floatX = Infinity;
 
 		}

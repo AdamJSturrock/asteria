@@ -31,16 +31,38 @@ onmessage = ( { data } ) => {
 
 	}
 
-	const { id, planet, seed, tall = 4, low = 3, details = [ 0.28, 0.14 ] } = data;
+	const { id, planet, seed, tall = 5, low = 4, details = [ 0.28, 0.14 ] } = data;
 	activeId = id;
 
 	try {
 
 		const w = worldOf( planet );
-		const spec = fieldSpecies( w, { seed, tall, low, variants: 1 } );
+		// Over-sample slightly and deduplicate by family so each exoplanet hosts
+		// genuinely varied botanical families (canopy trees, shrubs, groundcover).
+		const spec = fieldSpecies( w, { seed, tall: tall + 2, low: low + 2, variants: 1 } );
+		const seen = new Set();
+		const pickUnique = ( list, max ) => {
+
+			const out = [];
+			for ( const s of list ) {
+
+				const fam = s.genome?.family ?? '';
+				if ( fam && seen.has( fam ) ) continue;
+				if ( fam ) seen.add( fam );
+				out.push( s );
+				if ( out.length >= max ) break;
+
+			}
+
+			return out.length ? out : list.slice( 0, max );
+
+		};
+
+		const tallPicked = pickUnique( spec.tall, tall );
+		const lowPicked = pickUnique( spec.low, low );
 		const plan = [
-			...spec.tall.map( ( s, i ) => ( { role: 'tall', order: i, share: s.share, genome: s.genome } ) ),
-			...spec.low.map( ( s, i ) => ( { role: 'low', order: i, share: s.share, genome: s.genome } ) )
+			...tallPicked.map( ( s, i ) => ( { role: 'tall', order: i, share: s.share, genome: s.genome } ) ),
+			...lowPicked.map( ( s, i ) => ( { role: 'low', order: i, share: s.share, genome: s.genome } ) )
 		];
 
 		postMessage( { id, kind: 'plan', total: plan.length, pigments: w.pigments, tallCount: spec.tall.length, lowCount: spec.low.length } );

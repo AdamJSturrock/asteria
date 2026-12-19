@@ -85,4 +85,26 @@ const desertWash = sampleHabitat( {
 } );
 assert.equal( desertWash.zone, 'WadiOasis' );
 
-console.log( 'Asteria ecology: habitat classification, slope rejection, treeline stunting and forestry guild composition passed.' );
+// 6. Planetary latitude & dryness produce distinct biomes on one world (equator -> taiga -> polar tundra).
+const openLand = { heightAt: () => 45, biomeAt: () => 'Forest', riverAt: () => ( { edge: 300 } ) };
+const equatorHab = sampleHabitat( {
+	terrain: openLand,
+	geography: { latitude: 6, longitude: 20, drynessAt: () => 0.05 },
+	seed, x: 0, z: 0, surface: 'earth', seaLevel: 0, natural: true
+} );
+const taigaHab = sampleHabitat( {
+	terrain: openLand,
+	geography: { latitude: 61, longitude: 20, drynessAt: () => 0.1 },
+	seed, x: 0, z: 0, surface: 'earth', seaLevel: 0, natural: true
+} );
+const tundraHab = sampleHabitat( {
+	terrain: openLand,
+	geography: { latitude: 74, longitude: 20, drynessAt: () => 0.1 },
+	seed, x: 0, z: 0, surface: 'earth', seaLevel: 0, natural: true
+} );
+assert.equal( equatorHab.zone, 'EquatorialJungle' );
+assert.equal( taigaHab.zone, 'BorealTaiga' );
+assert.equal( tundraHab.zone, 'PolarTundra' );
+assert( ecologicalScale( equatorHab, 0.5, true ) > ecologicalScale( tundraHab, 0.5, true ) * 2.2, 'Equatorial canopy should tower over polar tundra' );
+
+console.log( 'Asteria ecology: habitat classification, slope rejection, treeline stunting, planetary climate zones and forestry guild composition passed.' );

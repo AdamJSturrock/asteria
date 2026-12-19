@@ -762,10 +762,10 @@
 			<div id="observatory">
 				<select id="destinations" aria-label="Explore galaxies by size or black hole">
 					<option value="">Explore galaxies</option>
-					<option value="68254">Dwarf spiral · 50M</option>
-					<option value="0">Milky Way · 400B</option>
-					<option value="43114">Giant spiral · 1.99T</option>
-					<option value="11502">Giant elliptical · 59.7T</option>
+					<option data-preset="dwarf-spiral" value="0:0">Dwarf spiral</option>
+					<option data-preset="milky-way" value="0:0">Milky Way · 400B</option>
+					<option data-preset="giant-spiral" value="0:0">Giant spiral</option>
+					<option data-preset="giant-elliptical" value="0:0">Giant elliptical</option>
 				</select>
 				<button id="true-scale" aria-pressed="false" title="View each galaxy from the same physical distance">Match distance</button>
 				<button id="objects" aria-controls="object-comparison">Compare objects</button>
@@ -1673,19 +1673,64 @@
 
 			// A galaxy's identity comes from its grid address, so it is the same
 			// galaxy from every cell it can be seen from. makeMap fills mapHashes;
-			// before that, ids are indices in the current cell.
-			let mapHashes = null, map = null;
+			// before that, ids are indices in the current cell. identityMap
+			// temporarily redirects lookups while preparing a new map before swap
+			// or probing a standalone grid address.
+			let mapHashes = null, map = null, identityMap = null;
+
+			function withIdentityMap( source, fn ) {
+
+				const previous = identityMap;
+				identityMap = source;
+				try {
+
+					return fn();
+
+				} finally {
+
+					identityMap = previous;
+
+				}
+
+			}
+
+			function withCellAddress( cell, index, fn ) {
+
+				const hash = ! cell && ! index ? 0 : surveyHash( Universe.galaxyHash( cell, index ) );
+				return withIdentityMap( { cells: [ cell ], indices: [ index ], hashes: [ hash ] }, fn );
+
+			}
+
+			function formatAddress( cell, index ) {
+
+				return cell + ':' + index;
+
+			}
+
+			function parseAddress( value ) {
+
+				if ( typeof value !== 'string' ) return null;
+				const parts = value.split( ':' );
+				if ( parts.length !== 2 || ! parts[ 0 ] || ! parts[ 1 ] ) return null;
+				const cell = Number( parts[ 0 ] ), index = Number( parts[ 1 ] );
+				if ( ! Number.isInteger( cell ) || ! Universe.cellIdExists( cell ) || ! Number.isInteger( index ) || index < 0 ) return null;
+				return { cell, index };
+
+			}
+
 			// A galaxy's grid address. Before the web is built, ids are indices in
 			// the current cell.
 			function galaxyCell( id ) {
 
-				return map && id >= 0 && id < map.cells.length ? map.cells[ id ] : regionId;
+				const source = identityMap ?? map;
+				return source && id >= 0 && id < source.cells.length ? source.cells[ id ] : regionId;
 
 			}
 
 			function galaxyIndex( id ) {
 
-				return map && id >= 0 && id < map.indices.length ? map.indices[ id ] : id;
+				const source = identityMap ?? map;
+				return source && id >= 0 && id < source.indices.length ? source.indices[ id ] : id;
 
 			}
 
@@ -1704,7 +1749,8 @@
 			function galaxySeed( id ) {
 
 				if ( isMilkyWay( id ) ) return 0;
-				if ( mapHashes !== null && id >= 0 && id < mapHashes.length ) return mapHashes[ id ];
+				const hashes = identityMap ? identityMap.hashes : mapHashes;
+				if ( hashes !== null && id >= 0 && id < hashes.length ) return hashes[ id ];
 				return surveyHash( Universe.galaxyHash( galaxyCell( id ), galaxyIndex( id ) ) );
 
 			}
@@ -1790,9 +1836,10 @@
 
 			function physical( id, custom = true ) {
 
-				const roll = surveyHash( id ) >>> 24;
-				const data = demographics( id, roll < 158 ? 'Spiral' : roll < 218 ? 'Elliptical' : 'Irregular' );
-				const edited = custom && id === currentGalaxy;
+				const index = galaxyIndex( id );
+				const roll = surveyHash( index ) >>> 24;
+				const data = demographics( index, roll < 158 ? 'Spiral' : roll < 218 ? 'Elliptical' : 'Irregular' );
+				const edited = custom && ( ! identityMap || identityMap === map ) && id === currentGalaxy;
 				const widthScale = edited ? design.widthScale ?? 1 : 1;
 				const heightScale = edited ? design.heightScale ?? 1 : 1;
 				const densityScale = edited ? design.densityScale ?? 1 : 1;
@@ -1822,17 +1869,18 @@
 			const integer = new Intl.NumberFormat( 'en-US' );
 			const precision = new Intl.NumberFormat( 'en-US', { maximumSignificantDigits: 3 } );
 
-			function galaxyProfile( id ) {
+			function galaxyProfile( id, stats = null ) {
 
 				// Seen from its north pole the real Milky Way turns clockwise. Turning it
 				// clockwise from above makes +Y galactic north, as on real maps.
 				if ( isMilkyWay( id ) ) return { widthScale: 1, heightScale: 1, densityScale: 1, coreLight: 1, dustAmount: 1, clumps: 0.15, bulge: 1, warp: 1, name: 'Milky Way', type: 'Spiral', arms: 4, twist: 1, spread: 1, speed: 1, direction: 'cw', core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
 
+				const index = galaxyIndex( id );
 				const h = galaxySeed( id );
-				const shape = surveyHash( galaxySeed( id ) + 0x9e3779b9 );
-				const motion = surveyHash( galaxySeed( id ) + 0x243f6a88 );
-				const name = surveyRoots[ h & 31 ] + surveyMiddles[ ( h >>> 5 ) & 15 ] + surveyEndings[ ( h >>> 9 ) & 15 ] + cellPrefix( galaxyCell( id ) ) + ' G' + surveyCode( galaxyIndex( id ), 4 );
-				const roll = surveyHash( id ) >>> 24;
+				const shape = surveyHash( h + 0x9e3779b9 );
+				const motion = surveyHash( h + 0x243f6a88 );
+				const name = surveyRoots[ h & 31 ] + surveyMiddles[ ( h >>> 5 ) & 15 ] + surveyEndings[ ( h >>> 9 ) & 15 ] + cellPrefix( galaxyCell( id ) ) + ' G' + surveyCode( index, 4 );
+				const roll = surveyHash( index ) >>> 24;
 				const type = roll < 158 ? 'Spiral' : roll < 218 ? 'Elliptical' : 'Irregular';
 				const [ core, armsColor, knots ] = surveyPalettes[ type ][ ( h >>> 16 ) & 3 ];
 				const direction = motion & 1 ? 'cw' : 'ccw';
@@ -1840,7 +1888,7 @@
 				// Match the designer's ranges and slider increments. On the disc renderer,
 				// overlapping broad arms stand in for diffuse light in elliptical profiles.
 				let arms, twist, spread;
-				const speed = physical( id, false ).speed;
+				const speed = ( stats ?? physical( id, false ) ).speed;
 				if ( type === 'Spiral' ) {
 
 					arms = [ 2, 2, 2, 3, 3, 4, 4, 5 ][ shape & 7 ];
@@ -1862,11 +1910,11 @@
 				}
 
 				// Repeatable variations affect the light field without changing star addresses.
-				const coreLight = ( 74 + surveyHash( galaxySeed( id ) ^ 34721 ) % 55 ) / 100;
-				const clumps = ( ( type === 'Irregular' ? 38 : 4 ) + surveyHash( galaxySeed( id ) ^ 1202 ) % 47 ) / 100;
-				const dustAmount = ( 55 + surveyHash( galaxySeed( id ) ^ 34561 ) % 75 ) / 100;
-				const bulge = ( 70 + surveyHash( galaxySeed( id ) ^ 2794 ) % 56 ) / 100;
-				const warp = ( 45 + surveyHash( galaxySeed( id ) ^ 8213 ) % 101 ) / 100;
+				const coreLight = ( 74 + surveyHash( h ^ 34721 ) % 55 ) / 100;
+				const clumps = ( ( type === 'Irregular' ? 38 : 4 ) + surveyHash( h ^ 1202 ) % 47 ) / 100;
+				const dustAmount = ( 55 + surveyHash( h ^ 34561 ) % 75 ) / 100;
+				const bulge = ( 70 + surveyHash( h ^ 2794 ) % 56 ) / 100;
+				const warp = ( 45 + surveyHash( h ^ 8213 ) % 101 ) / 100;
 				return { name, type, arms, twist, spread, speed, direction, core, armsColor, knots, bulge, warp, widthScale: 1, heightScale: 1, densityScale: 1, coreLight, clumps, dustAmount };
 
 			}
@@ -1926,7 +1974,7 @@
 				const h = surveyHash( surveyHash( surveyHash( galaxySeed( galaxyId ) ^ seed ) ^ child ) ^ leaf );
 				const draw = salt => surveyHash( h ^ Math.imul( salt, 0x9e3779b9 ) ) / 4294967296;
 				const roll = draw( 1 ), u = draw( 2 ), v = draw( 3 );
-				const host = galaxyId === 0 ? 0 : surveyHash( galaxyId ) >>> 24;
+				const host = isMilkyWay( galaxyId ) ? 0 : surveyHash( galaxyIndex( galaxyId ) ) >>> 24;
 				const old = host >= 158 && host < 218;
 
 				if ( roll < 0.025 ) {
@@ -2284,11 +2332,96 @@
 
 			let nearbyBinary = - 1;
 			let currentGalaxy = THREE.MathUtils.clamp( Math.floor( Number( query.get( 'galaxy' ) ) || 0 ), 0, 1000000 );
-			if ( regionId ) {
+			if ( regionId ) el( 'location' ).textContent = galaxyProfile( currentGalaxy ).name;
 
-				const centre = galaxyProfile( 0 ).name;
-				el( 'location' ).textContent = galaxyProfile( currentGalaxy ).name;
-				el( 'destinations' ).querySelector( '[value="0"]' ).textContent = centre + ' · 400B';
+			// Choose fixed cell-0 addresses for the preset kinds by scanning the
+			// home cell's galaxies once at startup.
+			function findHomeDestinations() {
+
+				const estimate = Universe.cellSummary( 0, { seed: universeSalt } ).count;
+				const maxIndex = Math.max( 1000, Math.floor( estimate * 0.75 ) );
+				const dwarfMax = 500e6 * universeAbundance;
+				const dwarfFallbackMax = 2e9 * universeAbundance;
+				const giantMin = 1e12 * universeAbundance;
+				const giantEllipticalGoal = 5e12 * universeAbundance;
+				const probe = { cells: new Int32Array( 1 ), indices: new Int32Array( 1 ), hashes: new Uint32Array( 1 ) };
+				let dwarfSpiral = null, fallbackDwarf = null, giantSpiral = null, giantElliptical = null, fallbackElliptical = null;
+
+				withIdentityMap( probe, () => {
+
+					for ( let index = 1; index < maxIndex; index ++ ) {
+
+						probe.indices[ 0 ] = index;
+						probe.hashes[ 0 ] = surveyHash( Universe.galaxyHash( 0, index ) );
+						const stats = physical( 0, false );
+						const profile = galaxyProfile( 0, stats );
+						if ( profile.type === 'Spiral' ) {
+
+							if ( ! dwarfSpiral && stats.population <= dwarfMax ) {
+
+								dwarfSpiral = { cell: 0, index, label: 'Dwarf spiral · ' + compact.format( stats.population ) };
+
+							} else if ( ! fallbackDwarf && stats.population < dwarfFallbackMax ) {
+
+								fallbackDwarf = { cell: 0, index, label: 'Dwarf spiral · ' + compact.format( stats.population ) };
+
+							} else if ( ! giantSpiral && stats.population >= giantMin ) {
+
+								giantSpiral = { cell: 0, index, label: 'Giant spiral · ' + compact.format( stats.population ) };
+
+							}
+
+						} else if ( ! giantElliptical && profile.type === 'Elliptical' && stats.population >= giantMin ) {
+
+							if ( stats.population >= giantEllipticalGoal ) {
+
+								giantElliptical = { cell: 0, index, label: 'Giant elliptical · ' + compact.format( stats.population ) };
+
+							} else if ( ! fallbackElliptical ) {
+
+								fallbackElliptical = { cell: 0, index, label: 'Giant elliptical · ' + compact.format( stats.population ) };
+
+							}
+
+						}
+
+						if ( dwarfSpiral && giantSpiral && giantElliptical ) break;
+						if ( index >= 19000 && ( dwarfSpiral || fallbackDwarf ) && giantSpiral && fallbackElliptical ) break;
+
+					}
+
+				} );
+
+				dwarfSpiral ??= fallbackDwarf;
+				giantElliptical ??= fallbackElliptical;
+				const milkyWayStats = withCellAddress( 0, 0, () => physical( 0, false ) );
+				return {
+					'dwarf-spiral': dwarfSpiral,
+					'milky-way': { cell: 0, index: 0, label: 'Milky Way · ' + compact.format( milkyWayStats.population ) },
+					'giant-spiral': giantSpiral,
+					'giant-elliptical': giantElliptical
+				};
+
+			}
+
+			const homeDestinations = findHomeDestinations();
+			for ( const option of el( 'destinations' ).options ) {
+
+				const preset = option.dataset.preset;
+				if ( ! preset ) continue;
+				const dest = homeDestinations[ preset ];
+				if ( dest ) {
+
+					option.value = formatAddress( dest.cell, dest.index );
+					option.textContent = dest.label;
+					option.hidden = false;
+
+				} else {
+
+					option.value = '';
+					option.hidden = true;
+
+				}
 
 			}
 
@@ -4240,6 +4373,107 @@
 
 			}
 
+			const SLICE_BUDGET_MS = 6;
+			function yieldToMain() {
+
+				if ( typeof globalThis.scheduler?.yield === 'function' ) return globalThis.scheduler.yield();
+				return new Promise( resolve => setTimeout( resolve, 0 ) );
+
+			}
+
+			function filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, nearFull, maxLimit, must, keep, start, end ) {
+
+				const ox = data.originKly[ 0 ], oy = data.originKly[ 1 ], oz = data.originKly[ 2 ];
+				const pos = data.positions, totalCount = data.totalCount;
+				const hasMust = must.length > 0;
+				for ( let n = start; n < end; n ++ ) {
+
+					const g = n * 3;
+					const d = Math.hypot( ox + pos[ g ] - fx, oy + pos[ g + 1 ] - fy, oz + pos[ g + 2 ] - fz );
+					if ( ( n < maxLimit && n < totalCount * webShare( d, nearFull ) ) || ( cell === centerCell && n === 0 ) || ( hasMust && must.includes( n ) ) ) keep.push( n );
+
+				}
+
+			}
+
+			function subtractCellResidualChunk( data, keep, residual, half, grid, binSize, start, end ) {
+
+				const pos = data.positions, col = data.colors, maxBin = grid - 1;
+				for ( let ki = start; ki < end; ki ++ ) {
+
+					const g = keep[ ki ] * 3;
+					const bx = Math.min( maxBin, Math.max( 0, Math.floor( ( pos[ g ] + half ) / binSize ) ) );
+					const by = Math.min( maxBin, Math.max( 0, Math.floor( ( pos[ g + 1 ] + half ) / binSize ) ) );
+					const bz = Math.min( maxBin, Math.max( 0, Math.floor( ( pos[ g + 2 ] + half ) / binSize ) ) );
+					const bin = ( bx + ( by + bz * grid ) * grid ) * 3;
+					residual[ bin ] -= col[ g ];
+					residual[ bin + 1 ] -= col[ g + 1 ];
+					residual[ bin + 2 ] -= col[ g + 2 ];
+
+				}
+
+			}
+
+			function collectCellBins( data, residual, ox, oy, oz, fx, fy, fz, gas, unresolved ) {
+
+				const a = data.anchors;
+				const dx0 = data.originKly[ 0 ] - ox, dy0 = data.originKly[ 1 ] - oy, dz0 = data.originKly[ 2 ] - oz;
+				for ( let b = 0; b < a.count; b ++ ) {
+
+					const b3 = b * 3;
+					const r = Math.max( 0, residual[ b3 ] ), gr = Math.max( 0, residual[ b3 + 1 ] ), bl = Math.max( 0, residual[ b3 + 2 ] );
+					if ( r + gr + bl < 1 ) continue;
+					const x = dx0 + a.positions[ b3 ], y = dy0 + a.positions[ b3 + 1 ], z = dz0 + a.positions[ b3 + 2 ];
+					const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), webFade, webEdge );
+					if ( edge > 0 ) unresolved.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, r * edge, gr * edge, bl * edge );
+
+				}
+
+				// Gas: each light bin holds the summed light of all of its galaxies,
+				// drawn or not. Keep the richer bins; voids stay dark.
+				for ( let b = 0; b < a.count; b ++ ) {
+
+					const b3 = b * 3;
+					const light = a.rgb[ b3 ] + a.rgb[ b3 + 1 ] + a.rgb[ b3 + 2 ];
+					if ( light <= 0 ) continue;
+					const x = dx0 + a.positions[ b3 ], y = dy0 + a.positions[ b3 + 1 ], z = dz0 + a.positions[ b3 + 2 ];
+					const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), webFade, webEdge );
+					if ( edge > 0 ) gas.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, light * edge, a.rgb[ b3 ], a.rgb[ b3 + 2 ] );
+
+				}
+
+			}
+
+			function packCellGalaxiesChunk( c, ox, oy, oz, positions, colors, hashes, addressCells, addressIndices, start, end, idOffset ) {
+
+				const dx0 = c.originKly[ 0 ] - ox, dy0 = c.originKly[ 1 ] - oy, dz0 = c.originKly[ 2 ] - oz;
+				const pos = c.positions, col = c.colors, keep = c.keep, cell = c.cell;
+				for ( let ki = start; ki < end; ki ++ ) {
+
+					const id = idOffset + ki;
+					const i = keep[ ki ];
+					const g = i * 3;
+					if ( id ) {
+
+						// Float64 differences before the Float32 store keep distant cells exact.
+						const k = ( id - 1 ) * 3;
+						positions[ k ] = ( dx0 + pos[ g ] ) / surveyRadius;
+						positions[ k + 1 ] = ( dy0 + pos[ g + 1 ] ) / surveyRadius;
+						positions[ k + 2 ] = ( dz0 + pos[ g + 2 ] ) / surveyRadius;
+						colors[ k ] = col[ g ];
+						colors[ k + 1 ] = col[ g + 1 ];
+						colors[ k + 2 ] = col[ g + 2 ];
+
+					}
+
+					addressCells[ id ] = cell;
+					addressIndices[ id ] = i;
+					hashes[ id ] = ! cell && ! i ? 0 : surveyHash( Universe.galaxyHash( cell, i ) );
+
+				}
+
+			}
+
 			// Assemble generated cell data into the survey, gas and unresolved buffers.
 			function assembleWeb( jobs, results, include = [], options = {} ) {
 
@@ -4265,49 +4499,14 @@
 
 					// Keep galaxy n when it is among the brightest webShare(d) of its cell.
 					const keep = [];
-					for ( let n = 0; n < data.count; n ++ ) {
-
-						const g = n * 3;
-						const d = Math.hypot( data.originKly[ 0 ] + data.positions[ g ] - fx, data.originKly[ 1 ] + data.positions[ g + 1 ] - fy, data.originKly[ 2 ] + data.positions[ g + 2 ] - fz );
-						if ( ( n < maxLimit && n < data.totalCount * webShare( d, nearFull ) ) || ( cell === centerCell && n === 0 ) || must.includes( n ) ) keep.push( n );
-
-					}
+					filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, nearFull, maxLimit, must, keep, 0, data.count );
 
 					// Light of the galaxies left out, per light bin.
 					const a = data.anchors;
 					const residual = Float64Array.from( a.rgb );
 					const binSize = Universe.CELL_SIZE / a.grid;
-					for ( const n of keep ) {
-
-						const g = n * 3;
-						const bin = [ 0, 1, 2 ].reduce( ( sum, axis ) => sum + Math.min( a.grid - 1, Math.max( 0, Math.floor( ( data.positions[ g + axis ] + half ) / binSize ) ) ) * a.grid ** axis, 0 );
-						residual[ bin * 3 ] -= data.colors[ g ];
-						residual[ bin * 3 + 1 ] -= data.colors[ g + 1 ];
-						residual[ bin * 3 + 2 ] -= data.colors[ g + 2 ];
-
-					}
-
-					for ( let b = 0; b < a.count; b ++ ) {
-
-						const r = Math.max( 0, residual[ b * 3 ] ), gr = Math.max( 0, residual[ b * 3 + 1 ] ), bl = Math.max( 0, residual[ b * 3 + 2 ] );
-						if ( r + gr + bl < 1 ) continue;
-						const x = data.originKly[ 0 ] + a.positions[ b * 3 ] - ox, y = data.originKly[ 1 ] + a.positions[ b * 3 + 1 ] - oy, z = data.originKly[ 2 ] + a.positions[ b * 3 + 2 ] - oz;
-						const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), webFade, webEdge );
-						if ( edge > 0 ) unresolved.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, r * edge, gr * edge, bl * edge );
-
-					}
-
-					// Gas: each light bin holds the summed light of all of its galaxies,
-					// drawn or not. Keep the richer bins; voids stay dark.
-					for ( let b = 0; b < a.count; b ++ ) {
-
-						const light = a.rgb[ b * 3 ] + a.rgb[ b * 3 + 1 ] + a.rgb[ b * 3 + 2 ];
-						if ( light <= 0 ) continue;
-						const x = data.originKly[ 0 ] + a.positions[ b * 3 ] - ox, y = data.originKly[ 1 ] + a.positions[ b * 3 + 1 ] - oy, z = data.originKly[ 2 ] + a.positions[ b * 3 + 2 ] - oz;
-						const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), webFade, webEdge );
-						if ( edge > 0 ) gas.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, light * edge, a.rgb[ b * 3 ], a.rgb[ b * 3 + 2 ] );
-
-					}
+					subtractCellResidualChunk( data, keep, residual, half, a.grid, binSize, 0, keep.length );
+					collectCellBins( data, residual, ox, oy, oz, fx, fy, fz, gas, unresolved );
 
 					// The current cell comes first, so its galaxy 0 is map id 0.
 					const entry = { ...data, keep };
@@ -4324,28 +4523,109 @@
 				let id = 0;
 				for ( const c of cells ) {
 
-					for ( const i of c.keep ) {
+					packCellGalaxiesChunk( c, ox, oy, oz, positions, colors, hashes, addressCells, addressIndices, 0, c.keep.length, id );
+					id += c.keep.length;
 
-						const g = i * 3;
-						if ( id ) {
+				}
 
-							// Float64 differences before the Float32 store keep distant cells exact.
-							const k = ( id - 1 ) * 3;
-							positions[ k ] = ( c.originKly[ 0 ] - ox + c.positions[ g ] ) / surveyRadius;
-							positions[ k + 1 ] = ( c.originKly[ 1 ] - oy + c.positions[ g + 1 ] ) / surveyRadius;
-							positions[ k + 2 ] = ( c.originKly[ 2 ] - oz + c.positions[ g + 2 ] ) / surveyRadius;
-							colors[ k ] = c.colors[ g ];
-							colors[ k + 1 ] = c.colors[ g + 1 ];
-							colors[ k + 2 ] = c.colors[ g + 2 ];
+				return { positions, colors, count, strands: [], cells: addressCells, indices: addressIndices, hashes, gas, unresolved };
+
+			}
+
+			async function assembleWebAsync( jobs, results, include = [], options = {}, shouldAbort = () => false ) {
+
+				const { cell: centerCell = webCell, focus = webFocus, maxLimit = Infinity } = options;
+				const seed = universeSalt;
+				const nearFull = webFullFor( centerCell );
+				const home = Universe.galaxyAt( { cell: centerCell, index: 0 }, { seed } ).worldKly;
+				const [ ox, oy, oz ] = home;
+				const [ fx, fy, fz ] = focus ?? home;
+				const half = Universe.CELL_SIZE / 2;
+				const cells = [], gas = [], unresolved = [];
+				let sliceStart = performance.now();
+
+				for ( let idx = 0; idx < jobs.length; idx ++ ) {
+
+					const job = jobs[ idx ];
+					const data = results[ idx ];
+					const { cell, must } = job;
+					if ( job.inRange === false ) {
+
+						cells.push( { ...data, keep: must.filter( n => n < data.count ) } );
+						continue;
+
+					}
+
+					const keep = [];
+					for ( let n = 0; n < data.count; n += 4096 ) {
+
+						const end = Math.min( data.count, n + 4096 );
+						filterCellKeepChunk( data, cell, centerCell, fx, fy, fz, nearFull, maxLimit, must, keep, n, end );
+						if ( performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
+
+							await yieldToMain();
+							if ( shouldAbort() ) return null;
+							sliceStart = performance.now();
 
 						}
 
-						addressCells[ id ] = c.cell;
-						addressIndices[ id ] = i;
-						hashes[ id ] = ! c.cell && ! i ? 0 : surveyHash( Universe.galaxyHash( c.cell, i ) );
-						id ++;
+					}
+
+					const a = data.anchors;
+					const residual = Float64Array.from( a.rgb );
+					const binSize = Universe.CELL_SIZE / a.grid;
+					for ( let ki = 0; ki < keep.length; ki += 8192 ) {
+
+						const end = Math.min( keep.length, ki + 8192 );
+						subtractCellResidualChunk( data, keep, residual, half, a.grid, binSize, ki, end );
+						if ( performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
+
+							await yieldToMain();
+							if ( shouldAbort() ) return null;
+							sliceStart = performance.now();
+
+						}
 
 					}
+
+					collectCellBins( data, residual, ox, oy, oz, fx, fy, fz, gas, unresolved );
+					const entry = { ...data, keep };
+					if ( cell === centerCell ) cells.unshift( entry );
+					else cells.push( entry );
+
+					if ( performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
+
+						await yieldToMain();
+						if ( shouldAbort() ) return null;
+						sliceStart = performance.now();
+
+					}
+
+				}
+
+				let total = 0;
+				for ( const c of cells ) total += c.keep.length;
+				const count = Math.max( 0, total - 1 );
+				const positions = new Float32Array( count * 3 ), colors = new Float32Array( count * 3 );
+				const hashes = new Uint32Array( total ), addressCells = new Int32Array( total ), addressIndices = new Int32Array( total );
+				let id = 0;
+				for ( const c of cells ) {
+
+					for ( let ki = 0; ki < c.keep.length; ki += 4096 ) {
+
+						const end = Math.min( c.keep.length, ki + 4096 );
+						packCellGalaxiesChunk( c, ox, oy, oz, positions, colors, hashes, addressCells, addressIndices, ki, end, id );
+						if ( performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
+
+							await yieldToMain();
+							if ( shouldAbort() ) return null;
+							sliceStart = performance.now();
+
+						}
+
+					}
+
+					id += c.keep.length;
 
 				}
 
@@ -4358,9 +4638,17 @@
 			function makeMap( include = [] ) {
 
 				const jobs = planWeb( include );
-				const next = assembleWeb( jobs, jobs.map( j => Universe.generateCell( j.cell, { seed: universeSalt, limit: j.limit } ) ), include );
-				mapHashes = next.hashes;
-				return next;
+				return assembleWeb( jobs, jobs.map( j => Universe.generateCell( j.cell, { seed: universeSalt, limit: j.limit } ) ), include );
+
+			}
+
+			function disposeBuiltWeb( built ) {
+
+				if ( ! built ) return;
+				built.surveyMesh?.material.dispose();
+				built.gasMesh?.material.dispose();
+				built.unresolvedMesh?.material.dispose();
+				built.surroundingsMesh?.material.dispose();
 
 			}
 
@@ -4378,13 +4666,66 @@
 				webPending = jobs.map( j => j.cell );
 				webInFlight = { token, focus: focusPoint };
 
-				let results;
+				const isStale = () => token !== webToken;
+				let built = null;
 				try {
 
-					results = await Promise.all( jobs.map( j => webStream.request( j.cell, j.limit, - j.distance ) ) );
+					const results = await Promise.all( jobs.map( j => webStream.request( j.cell, j.limit, - j.distance ) ) );
+					if ( isStale() ) return;
+					webPending = [];
+
+					const next = await assembleWebAsync( jobs, results, include, planOpts, isStale );
+					if ( ! next || isStale() ) return;
+					await yieldToMain();
+					if ( isStale() ) return;
+
+					const surveyArrays = await prepareSurveyAsync( next, isStale );
+					if ( ! surveyArrays || isStale() ) return;
+					await yieldToMain();
+					if ( isStale() ) return;
+
+					const gasArrays = await prepareGasAsync( next, isStale );
+					if ( ! gasArrays || isStale() ) return;
+					const unresolvedArrays = await prepareUnresolvedAsync( next, isStale );
+					if ( ! unresolvedArrays || isStale() ) return;
+
+					let surroundingsArrays = null;
+					if ( surroundings ) {
+
+						await yieldToMain();
+						if ( isStale() ) return;
+						surroundingsArrays = await prepareSurroundingsAsync( next, regionCentre( centerCell ), isStale );
+						if ( isStale() ) return;
+
+					}
+
+					await yieldToMain();
+					if ( isStale() ) return;
+
+					built = {
+						surveyMesh: buildSurveyMesh( surveyArrays ),
+						gasMesh: buildGasMesh( gasArrays ),
+						unresolvedMesh: buildUnresolvedMesh( unresolvedArrays ),
+						surroundingsMesh: surroundingsArrays ? buildSurroundingsMesh( surroundingsArrays ) : null,
+						populations: surveyArrays.populations,
+						totalStars: surveyArrays.totalStars
+					};
+					if ( isStale() ) {
+
+						disposeBuiltWeb( built );
+						built = null;
+						return;
+
+					}
+
+					webInFlight = null;
+					const ready = built;
+					built = null;
+					apply( next, ready );
 
 				} catch ( error ) {
 
+					disposeBuiltWeb( built );
 					if ( token === webToken ) {
 
 						for ( const cell of webPending ) webStream.cancel( cell );
@@ -4393,31 +4734,59 @@
 
 					}
 
-					if ( error?.cancelled || token !== webToken ) return;
+					if ( error?.cancelled || isStale() ) return;
 					console.error( 'Web stream failed', error );
-					return;
+
+				} finally {
+
+					if ( token === webToken ) {
+
+						webPending = [];
+						webInFlight = null;
+
+					}
 
 				}
 
-				if ( token !== webToken ) return;
-				webPending = [];
-				webInFlight = null;
-				apply( assembleWeb( jobs, results, include, planOpts ) );
-
 			}
 
+			let startupStream;
 			{
 
 				// Links name a galaxy by its index in its own cell.
 				// Start with only the home cell's brightest ~20,000 galaxies so the
 				// first frame is quick, then stream the full neighbourhood in.
 				const start = { cell: regionId, index: currentGalaxy };
+				const visit = parseVisitParam();
+				const visitAddress = visit?.kind === 'galaxy' ? visit.address : null;
 				const startCell = webCell;
-				const quickJobs = planWeb( [ start ], { cell: startCell, focus: null, single: true, maxLimit: 20000 } );
-				map = assembleWeb( quickJobs, quickJobs.map( j => Universe.generateCell( j.cell, { seed: universeSalt, limit: j.limit } ) ), [ start ], { cell: startCell, focus: null, maxLimit: 20000 } );
+				const quickInclude = [ start ];
+				const fullInclude = [ start ];
+				if ( visitAddress ) {
+
+					quickInclude.push( visitAddress );
+					fullInclude.push( visitAddress );
+
+				}
+
+				if ( startCell === 0 ) {
+
+					for ( const dest of Object.values( homeDestinations ) ) {
+
+						if ( ! dest ) continue;
+						fullInclude.push( dest );
+						if ( dest.index < 20000 ) quickInclude.push( dest );
+
+					}
+
+				}
+
+				const quickJobs = planWeb( quickInclude, { cell: startCell, focus: null, single: true, maxLimit: 20000 } );
+				map = assembleWeb( quickJobs, quickJobs.map( j => Universe.generateCell( j.cell, { seed: universeSalt, limit: j.limit } ) ), quickInclude, { cell: startCell, focus: null, maxLimit: 20000 } );
 				mapHashes = map.hashes;
-				currentGalaxy = mapIdOf( start );
-				streamWeb( [ start ], next => swapWeb( next, startCell, null ), { cell: startCell, focus: null } );
+				const startId = mapIdOf( start );
+				currentGalaxy = startId >= 0 ? startId : 0;
+				startupStream = () => streamWeb( fullInclude, ( next, built ) => swapWeb( next, startCell, null, built ), { cell: startCell, focus: null } );
 
 			}
 
@@ -4434,55 +4803,122 @@
 
 			}
 
-			function buildSurvey() {
+			function allocateSurveyArrays( length ) {
 
-				const length = map.count + 1;
-				const centres = new Float32Array( length * 4 );
-				const colours = new Float32Array( length * 4 );
-				const styles = new Float32Array( length * 4 );
-				const bases = new Float32Array( length * 3 );
-				const normals = new Float32Array( length * 4 );
-				const armTints = new Float32Array( length * 3 );
-				const coreTints = new Float32Array( length * 3 );
-				const colour = new THREE.Color();
-				for ( let i = 0; i < length; i ++ ) {
+				return {
+					length,
+					centres: new Float32Array( length * 4 ),
+					colours: new Float32Array( length * 4 ),
+					styles: new Float32Array( length * 4 ),
+					bases: new Float32Array( length * 3 ),
+					normals: new Float32Array( length * 4 ),
+					armTints: new Float32Array( length * 3 ),
+					coreTints: new Float32Array( length * 3 ),
+					populations: new BigUint64Array( length ),
+					totalStars: 0n
+				};
 
-					const g = galaxyProfile( i ), j = i * 4, k = ( i - 1 ) * 3;
+			}
+
+			function fillSurveyChunk( source, arrays, colour, start, end ) {
+
+				const { centres, colours, styles, bases, normals, armTints, coreTints, populations } = arrays;
+				let chunkStars = 0n;
+				for ( let i = start; i < end; i ++ ) {
+
+					const j = i * 4, k = ( i - 1 ) * 3, b = i * 3;
 					if ( i ) {
 
-						centres[ j ] = map.positions[ k ];
-						centres[ j + 1 ] = map.positions[ k + 1 ];
-						centres[ j + 2 ] = map.positions[ k + 2 ];
+						centres[ j ] = source.positions[ k ];
+						centres[ j + 1 ] = source.positions[ k + 1 ];
+						centres[ j + 2 ] = source.positions[ k + 2 ];
 
 					}
 
 					const h = galaxySeed( i );
 					const dimensions = physical( i, false );
+					const g = galaxyProfile( i, dimensions );
+					const pop = BigInt( dimensions.population );
+					populations[ i ] = pop;
+					chunkStars += pop;
 					centres[ j + 3 ] = dimensions.diameter / 2000;
-					colours[ j ] = i ? map.colors[ k ] : 2;
-					colours[ j + 1 ] = i ? map.colors[ k + 1 ] : 1.6;
-					colours[ j + 2 ] = i ? map.colors[ k + 2 ] : 1;
+					colours[ j ] = i ? source.colors[ k ] : 2;
+					colours[ j + 1 ] = i ? source.colors[ k + 1 ] : 1.6;
+					colours[ j + 2 ] = i ? source.colors[ k + 2 ] : 1;
 					colours[ j + 3 ] = g.type === 'Spiral' ? g.arms : g.type === 'Irregular' ? - 1 : 0;
 					styles[ j ] = ( g.direction === 'cw' ? - 1 : 1 ) * g.speed;
 					styles[ j + 1 ] = g.twist;
 					styles[ j + 2 ] = ( h % 1024 ) * turn / 1024;
 					styles[ j + 3 ] = g.spread;
 					const frame = discFrame( i ).elements;
-					bases.set( frame.slice( 0, 3 ), i * 3 );
-					normals.set( frame.slice( 3, 6 ), j );
+					bases[ b ] = frame[ 0 ];
+					bases[ b + 1 ] = frame[ 1 ];
+					bases[ b + 2 ] = frame[ 2 ];
+					normals[ j ] = frame[ 3 ];
+					normals[ j + 1 ] = frame[ 4 ];
+					normals[ j + 2 ] = frame[ 5 ];
 					normals[ j + 3 ] = dimensions.thickness / dimensions.diameter;
-					colour.set( g.armsColor ).toArray( armTints, i * 3 );
-					colour.set( g.core ).toArray( coreTints, i * 3 );
+					colour.set( g.armsColor ).toArray( armTints, b );
+					colour.set( g.core ).toArray( coreTints, b );
 
 				}
 
-				const data = instancedArray( centres, 'vec4' ).toReadOnly().element( instanceIndex );
-				const light = instancedArray( colours, 'vec4' ).toReadOnly().element( instanceIndex );
-				const style = instancedArray( styles, 'vec4' ).toReadOnly().element( instanceIndex );
-				const basis = instancedArray( bases, 'vec3' ).toReadOnly().element( instanceIndex );
-				const normal = instancedArray( normals, 'vec4' ).toReadOnly().element( instanceIndex );
-				const armTint = instancedArray( armTints, 'vec3' ).toReadOnly().element( instanceIndex );
-				const coreTint = instancedArray( coreTints, 'vec3' ).toReadOnly().element( instanceIndex );
+				arrays.totalStars += chunkStars;
+
+			}
+
+			function prepareSurvey( source = map ) {
+
+				const arrays = allocateSurveyArrays( source.count + 1 );
+				const colour = new THREE.Color();
+				withIdentityMap( source, () => fillSurveyChunk( source, arrays, colour, 0, arrays.length ) );
+				return arrays;
+
+			}
+
+			async function prepareSurveyAsync( source, shouldAbort = () => false ) {
+
+				const arrays = allocateSurveyArrays( source.count + 1 );
+				const colour = new THREE.Color();
+				const length = arrays.length;
+				let i = 0;
+				while ( i < length ) {
+
+					const sliceEnd = performance.now() + SLICE_BUDGET_MS;
+					withIdentityMap( source, () => {
+
+						while ( i < length ) {
+
+							const batchEnd = Math.min( length, i + 512 );
+							fillSurveyChunk( source, arrays, colour, i, batchEnd );
+							i = batchEnd;
+							if ( i < length && performance.now() >= sliceEnd ) break;
+
+						}
+
+					} );
+					if ( i < length ) {
+
+						await yieldToMain();
+						if ( shouldAbort() ) return null;
+
+					}
+
+				}
+
+				return arrays;
+
+			}
+
+			function buildSurveyMesh( arrays ) {
+
+				const data = instancedArray( arrays.centres, 'vec4' ).toReadOnly().element( instanceIndex );
+				const light = instancedArray( arrays.colours, 'vec4' ).toReadOnly().element( instanceIndex );
+				const style = instancedArray( arrays.styles, 'vec4' ).toReadOnly().element( instanceIndex );
+				const basis = instancedArray( arrays.bases, 'vec3' ).toReadOnly().element( instanceIndex );
+				const normal = instancedArray( arrays.normals, 'vec4' ).toReadOnly().element( instanceIndex );
+				const armTint = instancedArray( arrays.armTints, 'vec3' ).toReadOnly().element( instanceIndex );
+				const coreTint = instancedArray( arrays.coreTints, 'vec3' ).toReadOnly().element( instanceIndex );
 				const centre = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyScale );
 				const view = cameraViewMatrix.mul( vec4( centre, 1 ) ).xyz;
 				const pixel = view.z.negate().max( 0.01 ).div( focal );
@@ -4548,41 +4984,96 @@
 				const speck = r.pow2().mul( - 7.4 ).exp().mul( 0.55 );
 				mat.colorNode = mix( tint.mul( speck ), varying( fade.mul( localBoost ) ).mul( shape ), varying( fraction ) );
 				const mesh = new THREE.Mesh( triangle, mat );
-				mesh.count = length;
+				mesh.count = arrays.length;
 				mesh.frustumCulled = false;
-				scene.add( mesh );
 				return mesh;
 
 			}
 
 			webOrigin.value.copy( galaxyLocation( currentGalaxy ) );
 			el( 'location' ).textContent = galaxyProfile( currentGalaxy ).name;
-			let surveyMesh = buildSurvey();
+			const initialSurvey = prepareSurvey( map );
+			let surveyPopulations = initialSurvey.populations, surveyTotalStars = initialSurvey.totalStars;
+			let surveyMesh = buildSurveyMesh( initialSurvey );
+			scene.add( surveyMesh );
 
 			// Soft glows of intergalactic gas over the richer light bins, lit by
 			// the summed light of their galaxies: warm and bright around clusters,
 			// faint and blue along thin filaments. A haze, never a point, so it is
 			// never mistaken for a galaxy and is never selected.
-			function buildGas() {
+			function fillGasChunk( bins, mean, values, tints, start, end ) {
 
-				const bins = map.gas, n = bins.length / 6;
-				let mean = 0;
-				for ( let i = 0; i < n; i ++ ) mean += bins[ i * 6 + 3 ];
-				mean /= Math.max( 1, n );
-				const values = [], tints = [];
-				for ( let i = 0; i < n; i ++ ) {
+				for ( let i = start; i < end; i ++ ) {
 
-					const rel = bins[ i * 6 + 3 ] / mean;
+					const b = i * 6;
+					const rel = bins[ b + 3 ] / mean;
 					if ( rel < 1.2 ) continue;
-					const red = bins[ i * 6 + 4 ], blue = bins[ i * 6 + 5 ];
+					const red = bins[ b + 4 ], blue = bins[ b + 5 ];
 					const warm = THREE.MathUtils.smoothstep( rel, 2, 9 ) * 0.7 + 0.3 * THREE.MathUtils.clamp( red / ( red + blue ) * 2 - 0.8, 0, 1 );
-					values.push( bins[ i * 6 ], bins[ i * 6 + 1 ], bins[ i * 6 + 2 ], rel );
+					values.push( bins[ b ], bins[ b + 1 ], bins[ b + 2 ], rel );
 					tints.push( 0.36 + 0.64 * warm, 0.55 + 0.1 * warm, 1 - 0.62 * warm );
 
 				}
 
-				const data = instancedArray( new Float32Array( values ), 'vec4' ).toReadOnly().element( instanceIndex );
-				const tint = instancedArray( new Float32Array( tints ), 'vec3' ).toReadOnly().element( instanceIndex );
+			}
+
+			function prepareGas( source = map ) {
+
+				const bins = source.gas, n = bins.length / 6;
+				let mean = 0;
+				for ( let i = 0; i < n; i ++ ) mean += bins[ i * 6 + 3 ];
+				mean /= Math.max( 1, n );
+				const values = [], tints = [];
+				fillGasChunk( bins, mean, values, tints, 0, n );
+				return { values: new Float32Array( values ), tints: new Float32Array( tints ), count: values.length / 4 };
+
+			}
+
+			async function prepareGasAsync( source, shouldAbort = () => false ) {
+
+				const bins = source.gas, n = bins.length / 6;
+				let mean = 0;
+				let sliceStart = performance.now();
+				for ( let i = 0; i < n; i += 8192 ) {
+
+					const end = Math.min( n, i + 8192 );
+					for ( let k = i; k < end; k ++ ) mean += bins[ k * 6 + 3 ];
+					if ( end < n && performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
+
+						await yieldToMain();
+						if ( shouldAbort() ) return null;
+						sliceStart = performance.now();
+
+					}
+
+				}
+
+				mean /= Math.max( 1, n );
+				const values = [], tints = [];
+				for ( let i = 0; i < n; i += 4096 ) {
+
+					const end = Math.min( n, i + 4096 );
+					fillGasChunk( bins, mean, values, tints, i, end );
+					if ( end < n && performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
+
+						await yieldToMain();
+						if ( shouldAbort() ) return null;
+						sliceStart = performance.now();
+
+					}
+
+				}
+
+				return { values: new Float32Array( values ), tints: new Float32Array( tints ), count: values.length / 4 };
+
+			}
+
+			function buildGasMesh( arrays ) {
+
+				const values = arrays.count ? arrays.values : new Float32Array( 4 );
+				const tints = arrays.count ? arrays.tints : new Float32Array( 3 );
+				const data = instancedArray( values, 'vec4' ).toReadOnly().element( instanceIndex );
+				const tint = instancedArray( tints, 'vec3' ).toReadOnly().element( instanceIndex );
 				const location = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyScale );
 				// Bins are 87.5 million light-years; richer gas spreads a little wider.
 				const size = data.w.pow( 0.33 ).mul( 0.13 ).mul( surveyScale );
@@ -4595,32 +5086,74 @@
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 3.2 ).exp().sub( 0.04 ).max( 0 ) );
 				const mesh = new THREE.Mesh( triangle, mat );
-				mesh.count = values.length / 4;
+				mesh.count = arrays.count;
 				mesh.frustumCulled = false;
 				mesh.visible = gasSetting !== 'off';
-				scene.add( mesh );
 				return mesh;
 
 			}
 
-			gasMesh = buildGas();
+			gasMesh = buildGasMesh( prepareGas( map ) );
+			scene.add( gasMesh );
 
 			// The light of galaxies too far to draw one by one, from their light
 			// bins: a soft glow the size of a bin, so it reads as many faint
 			// galaxies, never as one bright point. Like the far bins of the stars.
 			const unresolvedGain = 0.00002;
-			function buildUnresolved() {
+			function fillUnresolvedChunk( bins, values, tints, start, end ) {
 
-				const bins = map.unresolved, n = bins.length / 6;
-				const values = new Float32Array( n * 4 ), tints = new Float32Array( n * 3 );
-				for ( let i = 0; i < n; i ++ ) {
+				for ( let i = start; i < end; i ++ ) {
 
-					values.set( bins.slice( i * 6, i * 6 + 3 ), i * 4 );
-					values[ i * 4 + 3 ] = bins[ i * 6 + 3 ] + bins[ i * 6 + 4 ] + bins[ i * 6 + 5 ];
-					tints.set( bins.slice( i * 6 + 3, i * 6 + 6 ), i * 3 );
+					const b = i * 6, v = i * 4, t = i * 3;
+					const r = bins[ b + 3 ], g = bins[ b + 4 ], bl = bins[ b + 5 ];
+					values[ v ] = bins[ b ];
+					values[ v + 1 ] = bins[ b + 1 ];
+					values[ v + 2 ] = bins[ b + 2 ];
+					values[ v + 3 ] = r + g + bl;
+					tints[ t ] = r;
+					tints[ t + 1 ] = g;
+					tints[ t + 2 ] = bl;
 
 				}
 
+			}
+
+			function prepareUnresolved( source = map ) {
+
+				const bins = source.unresolved, n = bins.length / 6;
+				const values = new Float32Array( n * 4 ), tints = new Float32Array( n * 3 );
+				fillUnresolvedChunk( bins, values, tints, 0, n );
+				return { values, tints, count: n };
+
+			}
+
+			async function prepareUnresolvedAsync( source, shouldAbort = () => false ) {
+
+				const bins = source.unresolved, n = bins.length / 6;
+				const values = new Float32Array( n * 4 ), tints = new Float32Array( n * 3 );
+				let sliceStart = performance.now();
+				for ( let i = 0; i < n; i += 8192 ) {
+
+					const end = Math.min( n, i + 8192 );
+					fillUnresolvedChunk( bins, values, tints, i, end );
+					if ( end < n && performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
+
+						await yieldToMain();
+						if ( shouldAbort() ) return null;
+						sliceStart = performance.now();
+
+					}
+
+				}
+
+				return { values, tints, count: n };
+
+			}
+
+			function buildUnresolvedMesh( arrays ) {
+
+				const values = arrays.count ? arrays.values : new Float32Array( 4 );
+				const tints = arrays.count ? arrays.tints : new Float32Array( 3 );
 				const data = instancedArray( values, 'vec4' ).toReadOnly().element( instanceIndex );
 				const tint = instancedArray( tints, 'vec3' ).toReadOnly().element( instanceIndex );
 				const location = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyScale );
@@ -4633,14 +5166,15 @@
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 4 ).exp().sub( 0.018 ).max( 0 ) );
 				const mesh = new THREE.Mesh( triangle, mat );
-				mesh.count = n;
+				mesh.count = arrays.count;
 				mesh.frustumCulled = false;
-				scene.add( mesh );
 				return mesh;
 
 			}
 
-			let unresolvedMesh = buildUnresolved();
+			let unresolvedMesh = buildUnresolvedMesh( prepareUnresolved( map ) );
+			scene.add( unresolvedMesh );
+			startupStream();
 			let journey = null, pick = null, distant = false;
 			let locked = false, cinematic = false, touching = false, orbitClock = 0;
 
@@ -4853,10 +5387,20 @@
 				if ( ! journey.heading ) camera.lookAt( controls.target );
 				if ( progress === 1 ) {
 
+					const arrived = ! journey.outward;
 					journey = null;
 					if ( currentStats.mass && epochLight.value > 0 && controls.target.length() < 0.035 && canFollowCentre() ) {
 
 						controls.minDistance = nucleusMinDistance();
+
+					}
+
+					if ( arrived && galaxyCell( currentGalaxy ) !== webCell ) {
+
+						const targetCell = galaxyCell( currentGalaxy );
+						const current = { cell: targetCell, index: galaxyIndex( currentGalaxy ) };
+						const include = targetCell === 0 ? [ current, ...Object.values( homeDestinations ).filter( Boolean ) ] : [ current ];
+						streamWeb( include, ( next, built ) => swapWeb( next, targetCell, null, built ), { cell: targetCell, focus: null } );
 
 					}
 
@@ -4870,15 +5414,10 @@
 
 				const positions = map.positions;
 				const total = positions.length / 3 + 1;
-				const populations = new BigUint64Array( total );
-				let totalStars = 0n;
-
-				for ( let id = 0; id < total; id ++ ) {
-
-					populations[ id ] = BigInt( physical( id ).population );
-					totalStars += populations[ id ];
-
-				}
+				const populations = surveyPopulations;
+				const hostId = currentGalaxy;
+				const hostPop = BigInt( physical( hostId ).population );
+				const totalStars = surveyTotalStars - populations[ hostId ] + hostPop;
 
 				const clip = new THREE.Matrix4();
 				const disc = new THREE.Matrix4();
@@ -4911,7 +5450,7 @@
 						if ( Math.abs( m[ 1 ] * x + m[ 5 ] * y + m[ 9 ] * z + m[ 13 ] ) > w ) continue;
 
 						visible ++;
-						visibleStars += populations[ id ];
+						visibleStars += id === hostId ? hostPop : populations[ id ];
 
 					}
 
@@ -4940,6 +5479,131 @@
 			const surroundingsOpacity = uniform( 0 );
 			let surroundings;
 
+			function fillSurroundingsLayerChunk( source, origin, state, seed, radius, rotation, p, world, start, end ) {
+
+				const points = state.points, pos = source.positions, col = source.colors, mapCount = source.count;
+				let count = state.count;
+				for ( let i = start; i < end; i ++ ) {
+
+					const j = 3 * ( ( seed + i * 8191 ) % mapCount );
+					p.fromArray( pos, j ).applyMatrix4( rotation );
+					p.x += 0.23 * p.z * p.y;
+					p.z -= 0.18 * p.x * p.y;
+					const r = p.length();
+					if ( r <= 0.23 || r >= 1 ) continue;
+					// Complementary windows at r and r / 2. Reduce the excess of
+					// samples at the outside of each shell as its area increases.
+					const inner = THREE.MathUtils.smoothstep( r, 0.23, 0.5 );
+					const outer = 1 - THREE.MathUtils.smoothstep( r, 0.46, 1 );
+					const windowWeight = inner * outer * ( 0.64 / r ) ** 2;
+					p.multiplyScalar( radius );
+					world.copy( origin ).addScaledVector( p, surveyRadius );
+					const edge = 1 - THREE.MathUtils.smoothstep( world.length(), universeRadius - surveyRadius, universeRadius );
+					if ( edge === 0 ) continue;
+					const red = col[ j ], blue = col[ j + 2 ];
+					p.toArray( points, count * 4 );
+					const light = windowWeight * edge * Math.max( red, blue );
+					points[ count * 4 + 3 ] = ( red > blue ? - 1 : 1 ) * light / ( 0.72 + 0.46 * light );
+					count ++;
+
+				}
+
+				state.count = count;
+
+			}
+
+			function prepareSurroundings( source = map, origin = originRegion ) {
+
+				if ( ! source.count ) return null;
+				// Eight octaves span the local web to the opposite edge of the atlas.
+				// These unresolved luminous filaments carry no catalogue addresses.
+				const layers = 8, samples = 30720;
+				const state = { points: new Float32Array( layers * samples * 4 ), count: 0 };
+				const p = new THREE.Vector3(), world = new THREE.Vector3();
+				const rotation = new THREE.Matrix4();
+				for ( let layer = 0; layer < layers; layer ++ ) {
+
+					const seed = localHash( 0x78ad + layer );
+					const radius = 2 ** ( layer + 1 );
+					rotation.makeRotationFromEuler( new THREE.Euler(
+						turn * ( seed & 1023 ) / 1024,
+						turn * ( ( seed >>> 10 ) & 1023 ) / 1024,
+						turn * ( ( seed >>> 20 ) & 1023 ) / 1024
+					) );
+					fillSurroundingsLayerChunk( source, origin, state, seed, radius, rotation, p, world, 0, samples );
+
+				}
+
+				return { points: state.points.subarray( 0, state.count * 4 ), count: state.count };
+
+			}
+
+			async function prepareSurroundingsAsync( source, origin, shouldAbort = () => false ) {
+
+				if ( ! source.count ) return null;
+				const layers = 8, samples = 30720;
+				const state = { points: new Float32Array( layers * samples * 4 ), count: 0 };
+				const p = new THREE.Vector3(), world = new THREE.Vector3();
+				const rotation = new THREE.Matrix4();
+				let sliceStart = performance.now();
+				for ( let layer = 0; layer < layers; layer ++ ) {
+
+					const seed = localHash( 0x78ad + layer );
+					const radius = 2 ** ( layer + 1 );
+					rotation.makeRotationFromEuler( new THREE.Euler(
+						turn * ( seed & 1023 ) / 1024,
+						turn * ( ( seed >>> 10 ) & 1023 ) / 1024,
+						turn * ( ( seed >>> 20 ) & 1023 ) / 1024
+					) );
+					for ( let i = 0; i < samples; i += 4096 ) {
+
+						const end = Math.min( samples, i + 4096 );
+						fillSurroundingsLayerChunk( source, origin, state, seed, radius, rotation, p, world, i, end );
+						if ( performance.now() - sliceStart >= SLICE_BUDGET_MS ) {
+
+							await yieldToMain();
+							if ( shouldAbort() ) return null;
+							sliceStart = performance.now();
+
+						}
+
+					}
+
+				}
+
+				return { points: state.points.subarray( 0, state.count * 4 ), count: state.count };
+
+			}
+
+			function buildSurroundingsMesh( arrays ) {
+
+				const points = arrays.count ? arrays.points : new Float32Array( 4 );
+				const data = instancedArray( points, 'vec4' ).toReadOnly().element( instanceIndex );
+				const location = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyScale );
+				const view = cameraViewMatrix.mul( vec4( location, 1 ) ).xyz;
+				const pixel = view.z.negate().max( 0.01 ).div( focal );
+				// Reduce emission as a filament shrinks on screen. Keep the
+				// neighbouring scales overlapping throughout a continuous zoom.
+				const ratio = skyRange.mul( 0.25 ).div( surveyScale.mul( data.xyz.length() ).max( 1 ) );
+				const weight = smoothstep( 0.18, 0.88, ratio ).div( ratio.div( 3.5 ).pow2().pow2().add( 1 ).sqrt() );
+				const distance = view.length().div( skyRange.mul( 0.25 ) );
+				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.6, 1.9, distance ).mul( 0.68 ).oneMinus() );
+				const energy = data.w.abs().mul( weight ).mul( depth ).mul( surroundingsOpacity ).mul( epochLight );
+				const size = pixel.mul( data.w.abs().min( 1 ).mul( 1.2 ).add( 3.25 ) ).mul( weight.greaterThan( 0 ).select( 1, 0 ) );
+				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
+				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
+				const tint = data.w.lessThan( 0 ).select( vec3( 1, 0.69, 0.44 ), vec3( 0.42, 0.63, 1 ) );
+				const transfer = lightFrom( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) );
+				const glow = varying( redshiftColour( tint, transfer ).mul( energy ).mul( localExposure ).mul( withinReach( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) ) ) );
+				const r = uv().dot( uv() );
+				mat.colorNode = glow.mul( r.mul( - 10 ).exp().mul( 0.48 ).add( r.mul( - 4 ).exp().mul( 0.09 ) ) );
+				const mesh = new THREE.Mesh( triangle, mat );
+				mesh.count = arrays.count;
+				mesh.frustumCulled = false;
+				return mesh;
+
+			}
+
 			function updateSurroundings( range ) {
 
 				// The largest structures as a soft trace beneath the cell glows. It is
@@ -4959,72 +5623,10 @@
 				}
 
 				if ( ! visible ) return;
-
-				// Eight octaves span the local web to the opposite edge of the atlas.
-				// These unresolved luminous filaments carry no catalogue addresses.
-				const layers = 8, samples = 30720;
-				const points = new Float32Array( layers * samples * 4 );
-				const p = new THREE.Vector3(), world = new THREE.Vector3();
-				const rotation = new THREE.Matrix4();
-				let count = 0;
-				for ( let layer = 0; layer < layers; layer ++ ) {
-
-					const seed = localHash( 0x78ad + layer );
-					const radius = 2 ** ( layer + 1 );
-					rotation.makeRotationFromEuler( new THREE.Euler(
-						turn * ( seed & 1023 ) / 1024,
-						turn * ( ( seed >>> 10 ) & 1023 ) / 1024,
-						turn * ( ( seed >>> 20 ) & 1023 ) / 1024
-					) );
-					for ( let i = 0; i < samples; i ++ ) {
-
-						const j = 3 * ( ( seed + i * 8191 ) % map.count );
-						p.fromArray( map.positions, j ).applyMatrix4( rotation );
-						p.x += 0.23 * p.z * p.y;
-						p.z -= 0.18 * p.x * p.y;
-						const r = p.length();
-						if ( r <= 0.23 || r >= 1 ) continue;
-						// Complementary windows at r and r / 2. Reduce the excess of
-						// samples at the outside of each shell as its area increases.
-						const inner = THREE.MathUtils.smoothstep( r, 0.23, 0.5 );
-						const outer = 1 - THREE.MathUtils.smoothstep( r, 0.46, 1 );
-						const windowWeight = inner * outer * ( 0.64 / r ) ** 2;
-						p.multiplyScalar( radius );
-						world.copy( originRegion ).addScaledVector( p, surveyRadius );
-						const edge = 1 - THREE.MathUtils.smoothstep( world.length(), universeRadius - surveyRadius, universeRadius );
-						if ( edge === 0 ) continue;
-						const red = map.colors[ j ], blue = map.colors[ j + 2 ];
-						p.toArray( points, count * 4 );
-						const light = windowWeight * edge * Math.max( red, blue );
-						points[ count * 4 + 3 ] = ( red > blue ? - 1 : 1 ) * light / ( 0.72 + 0.46 * light );
-						count ++;
-
-					}
-
-				}
-
-				const data = instancedArray( points.subarray( 0, count * 4 ), 'vec4' ).toReadOnly().element( instanceIndex );
-				const location = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyScale );
-				const view = cameraViewMatrix.mul( vec4( location, 1 ) ).xyz;
-				const pixel = view.z.negate().max( 0.01 ).div( focal );
-				// Reduce emission as a filament shrinks on screen. Keep the
-				// neighbouring scales overlapping throughout a continuous zoom.
-				const ratio = skyRange.mul( 0.25 ).div( surveyScale.mul( data.xyz.length() ).max( 1 ) );
-				const weight = smoothstep( 0.18, 0.88, ratio ).div( ratio.div( 3.5 ).pow2().pow2().add( 1 ).sqrt() );
-				const distance = view.length().div( skyRange.mul( 0.25 ) );
-				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.6, 1.9, distance ).mul( 0.68 ).oneMinus() );
-				const energy = data.w.abs().mul( weight ).mul( depth ).mul( surroundingsOpacity ).mul( epochLight );
-				const size = pixel.mul( data.w.abs().min( 1 ).mul( 1.2 ).add( 3.25 ) ).mul( weight.greaterThan( 0 ).select( 1, 0 ) );
-				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
-				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
-				const tint = data.w.lessThan( 0 ).select( vec3( 1, 0.69, 0.44 ), vec3( 0.42, 0.63, 1 ) );
-				const transfer = lightFrom( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) );
-				const glow = varying( redshiftColour( tint, transfer ).mul( energy ).mul( localExposure ).mul( withinReach( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) ) ) );
-				const r = uv().dot( uv() );
-				mat.colorNode = glow.mul( r.mul( - 10 ).exp().mul( 0.48 ).add( r.mul( - 4 ).exp().mul( 0.09 ) ) );
-				surroundings = new THREE.Mesh( triangle, mat );
-				surroundings.count = count;
-				surroundings.frustumCulled = false;
+				const arrays = prepareSurroundings( map, originRegion );
+				if ( ! arrays ) return;
+				surroundings = buildSurroundingsMesh( arrays );
+				surroundings.visible = visible;
 				scene.add( surroundings );
 
 			}
@@ -5110,7 +5712,8 @@
 				query.delete( 'system' );
 				regionCentre( id, originRegion );
 				atlasOrigin.value.copy( originRegion );
-				map = makeMap();
+				map = makeMap( id === 0 ? Object.values( homeDestinations ).filter( Boolean ) : [] );
+				mapHashes = map.hashes;
 				currentGalaxy = 0;
 				generateStars();
 				seedData.value.needsUpdate = colorData.value.needsUpdate = true;
@@ -5125,15 +5728,6 @@
 				controls.target.copy( aim ).applyMatrix3( rotation ).multiplyScalar( scaleFactor.value / oldScale );
 				camera.lookAt( controls.target );
 				resetCameraSpeed();
-				for ( const option of el( 'destinations' ).options ) {
-
-					if ( ! option.value || option.dataset.nucleus ) continue;
-					const index = Number( option.value );
-					const host = galaxyProfile( index );
-					option.textContent = ( index ? host.type : host.name ) + ' · ' + compact.format( physical( index, false ).population );
-
-				}
-
 				rebuildWebMeshes();
 
 				if ( atlas ) {
@@ -5146,31 +5740,108 @@
 
 			}
 
-			// Both meshes share the static point triangle with the stellar field.
-			function rebuildWebMeshes() {
+			function replaceWebMeshes( built ) {
 
+				const prevSurveyVisible = surveyMesh.visible;
+				const prevGasVisible = gasMesh.visible;
+				const prevUnresolvedVisible = unresolvedMesh.visible;
 				scene.remove( surveyMesh );
 				surveyMesh.material.dispose();
-				surveyMesh = buildSurvey();
+				surveyMesh = built.surveyMesh;
+				surveyMesh.visible = prevSurveyVisible;
+				scene.add( surveyMesh );
+
 				scene.remove( gasMesh, unresolvedMesh );
 				gasMesh.material.dispose();
 				unresolvedMesh.material.dispose();
-				gasMesh = buildGas();
-				unresolvedMesh = buildUnresolved();
+				gasMesh = built.gasMesh;
+				gasMesh.visible = prevGasVisible && gasSetting !== 'off';
+				unresolvedMesh = built.unresolvedMesh;
+				unresolvedMesh.visible = prevUnresolvedVisible;
+				scene.add( gasMesh, unresolvedMesh );
+
+				surveyPopulations = built.populations;
+				surveyTotalStars = built.totalStars;
 
 				if ( surroundings ) {
 
+					const prevSurroundingsVisible = surroundings.visible;
 					scene.remove( surroundings );
 					surroundings.material.dispose();
-					surroundings = undefined;
+					if ( built.surroundingsMesh ) {
+
+						surroundings = built.surroundingsMesh;
+						surroundings.visible = prevSurroundingsVisible;
+						scene.add( surroundings );
+
+					} else {
+
+						surroundings = undefined;
+
+					}
+
+				} else if ( built.surroundingsMesh ) {
+
+					built.surroundingsMesh.material.dispose();
 
 				}
 
 			}
 
+			// Both meshes share the static point triangle with the stellar field.
+			function rebuildWebMeshes() {
+
+				const surveyArrays = prepareSurvey( map );
+				const gasArrays = prepareGas( map );
+				const unresolvedArrays = prepareUnresolved( map );
+				replaceWebMeshes( {
+					surveyMesh: buildSurveyMesh( surveyArrays ),
+					gasMesh: buildGasMesh( gasArrays ),
+					unresolvedMesh: buildUnresolvedMesh( unresolvedArrays ),
+					surroundingsMesh: null,
+					populations: surveyArrays.populations,
+					totalStars: surveyArrays.totalStars
+				} );
+
+			}
+
+			// Ensure a target address is present in map, rebuilding synchronously
+			// only when it lies outside the currently loaded neighbourhood.
+			function ensureGalaxyLoaded( address ) {
+
+				const existing = mapIdOf( address );
+				if ( existing >= 0 ) return existing;
+				if ( ! address || ! Universe.cellIdExists( address.cell ) || ! Number.isInteger( address.index ) || address.index < 0 ) return - 1;
+				const current = { cell: galaxyCell( currentGalaxy ), index: galaxyIndex( currentGalaxy ) };
+				const picked = pick?.galaxy !== undefined ? { cell: galaxyCell( pick.galaxy ), index: galaxyIndex( pick.galaxy ) } : null;
+				const dest = journey?.destination !== undefined ? { cell: galaxyCell( journey.destination ), index: galaxyIndex( journey.destination ) } : null;
+				const include = [ current, address ];
+				if ( picked ) include.push( picked );
+				if ( dest ) include.push( dest );
+				cancelWebStream();
+				const next = makeMap( include );
+				const nextTarget = mapIdOf( address, next );
+				const nextCurrent = mapIdOf( current, next );
+				if ( nextTarget < 0 || nextCurrent < 0 ) return - 1;
+				const nextPicked = picked ? mapIdOf( picked, next ) : - 1;
+				const nextDest = dest ? mapIdOf( dest, next ) : - 1;
+				map = next;
+				mapHashes = next.hashes;
+				currentGalaxy = nextCurrent;
+				if ( picked && nextPicked >= 0 ) pick.galaxy = nextPicked;
+				if ( dest && nextDest >= 0 ) journey.destination = nextDest;
+				webOrigin.value.copy( galaxyLocation( currentGalaxy ) );
+				rebuildWebMeshes();
+				addNucleusDestinations();
+				countView = null;
+				lastCensus = - Infinity;
+				return nextTarget;
+
+			}
+
 			// Swap a streamed web in atomically, keeping the current and selected
 			// galaxies at their grid addresses so nothing on screen jumps.
-			function swapWeb( next, nextCell, nextFocus ) {
+			function swapWeb( next, nextCell, nextFocus, built ) {
 
 				const current = { cell: galaxyCell( currentGalaxy ), index: galaxyIndex( currentGalaxy ) };
 				const picked = pick?.galaxy !== undefined ? { cell: galaxyCell( pick.galaxy ), index: galaxyIndex( pick.galaxy ) } : null;
@@ -5180,6 +5851,7 @@
 				const nextDest = dest ? mapIdOf( dest, next ) : - 1;
 				if ( nextCurrent < 0 || ( picked && nextPicked < 0 ) || ( dest && nextDest < 0 ) ) {
 
+					disposeBuiltWeb( built );
 					if ( ! swapWarned ) {
 
 						swapWarned = true;
@@ -5200,7 +5872,8 @@
 				if ( picked ) pick.galaxy = nextPicked;
 				if ( dest ) journey.destination = nextDest;
 				webOrigin.value.copy( galaxyLocation( currentGalaxy ) );
-				rebuildWebMeshes();
+				if ( built ) replaceWebMeshes( built );
+				else rebuildWebMeshes();
 				addNucleusDestinations();
 				countView = null;
 				lastCensus = - Infinity;
@@ -5228,7 +5901,7 @@
 				const current = { cell: galaxyCell( currentGalaxy ), index: galaxyIndex( currentGalaxy ) };
 				const picked = pick?.galaxy !== undefined ? { cell: galaxyCell( pick.galaxy ), index: galaxyIndex( pick.galaxy ) } : null;
 				const include = picked && ( picked.cell !== current.cell || picked.index !== current.index ) ? [ current, picked ] : [ current ];
-				streamWeb( include, next => swapWeb( next, nextCell, nextFocus ), { cell: nextCell, focus: nextFocus } );
+				streamWeb( include, ( next, built ) => swapWeb( next, nextCell, nextFocus, built ), { cell: nextCell, focus: nextFocus } );
 
 			}
 
@@ -5413,18 +6086,6 @@
 					el( 'seed-controls' ).requestSubmit();
 
 				};
-
-				if ( universeSeed ) {
-
-					for ( const option of el( 'destinations' ).options ) {
-
-						if ( ! option.value || option.value === '0' || option.dataset.nucleus ) continue;
-						const id = Number( option.value );
-						option.textContent = galaxyProfile( id ).type + ' · ' + compact.format( physical( id, false ).population );
-
-					}
-
-				}
 
 				el( 'universe' ).onclick = () => {
 
@@ -6466,13 +7127,28 @@
 
 			}
 
+			function parseVisitParam() {
+
+				if ( ! query.has( 'visit' ) ) return null;
+				const parts = query.get( 'visit' ).split( ',' );
+				if ( ! [ 8, 9, 14 ].includes( parts.length ) || parts.some( s => s === '' ) ) return null;
+				const values = parts.map( Number );
+				if ( values.some( a => ! Number.isFinite( a ) || Math.abs( a ) > 500000000 ) ) return null;
+				if ( values.length === 14 ) return { kind: 'star', values };
+				const cell = values.length === 9 ? values[ 7 ] : regionId;
+				const index = values.length === 9 ? values[ 8 ] : values[ 7 ];
+				if ( ! Number.isInteger( cell ) || ! Universe.cellIdExists( cell ) || ! Number.isInteger( index ) || index < 0 || index > Universe.DEFAULT_BUDGET ) return null;
+				return { kind: 'galaxy', values, address: { cell, index } };
+
+			}
+
 			function rememberVisit( data ) {
 
 				const params = new URLSearchParams( query );
 				for ( const key of [ 'benchmark', 'clean', 'zoom', 'web', 'intro', 'universe', 'fly', 'here', 'time', 'compare', 'visit', 'objects', 'horizon', 'scale', 'system', 'cinematic', 'shrink' ] ) params.delete( key );
 				const coords = [ ...camera.position, ...controls.target, seconds ];
 				const key = pick.galaxy !== undefined ? 'g-' + galaxyCell( pick.galaxy ) + '-' + galaxyIndex( pick.galaxy ) : [ 's', galaxyIndex( currentGalaxy ), catalogueSize, pick.id, pick.child || 0, pick.leaf || 0 ].join( '-' );
-				const saved = pick.galaxy !== undefined ? [ pick.galaxy ] : [ pick.id, pick.child || 0, pick.leaf || 0, ...pick.position, pick.time ];
+				const saved = pick.galaxy !== undefined ? [ galaxyCell( pick.galaxy ), galaxyIndex( pick.galaxy ) ] : [ pick.id, pick.child || 0, pick.leaf || 0, ...pick.position, pick.time ];
 				params.set( 'visit', [ ...coords, ...saved ].join( ',' ) );
 				params.set( 'view', 'auto' );
 				pick.link = '?' + params.toString();
@@ -6482,13 +7158,20 @@
 
 			function restoreVisit() {
 
-				if ( ! query.has( 'visit' ) ) return;
-				const values = query.get( 'visit' ).split( ',' ).map( Number );
-				if ( ! [ 8, 14 ].includes( values.length ) || values.some( a => ! Number.isFinite( a ) || Math.abs( a ) > 500000000 ) ) return;
-				const [ id, child, leaf ] = values.slice( 7 );
-				if ( ! Number.isInteger( id ) || id < 0 || id >= ( values.length === 8 ? map.count + 1 : count ) ) return;
-				if ( values.length === 14 ) {
+				const visit = parseVisitParam();
+				if ( ! visit ) return;
+				const { kind, values } = visit;
+				let id, child, leaf;
+				if ( kind === 'galaxy' ) {
 
+					id = mapIdOf( visit.address );
+					if ( id < 0 ) id = ensureGalaxyLoaded( visit.address );
+					if ( id < 0 ) return;
+
+				} else {
+
+					[ id, child, leaf ] = values.slice( 7 );
+					if ( ! Number.isInteger( id ) || id < 0 || id >= count ) return;
 					if ( ! Number.isInteger( child ) || child < 0 || child >= visibleMembers.value ||
 						! Number.isInteger( leaf ) || leaf < 0 || leaf >= visibleLeaves.value ) return;
 
@@ -6503,7 +7186,7 @@
 				flying = false;
 				choose( 'auto' );
 				frozen = true;
-				if ( values.length === 8 ) {
+				if ( kind === 'galaxy' ) {
 
 					view.sub( galaxyLocation( id ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( webScale() ) );
 					view.applyMatrix3( discFrame( id ).transpose().multiply( worldToDisc.value.clone().transpose() ) );
@@ -6514,6 +7197,13 @@
 					camera.lookAt( controls.target );
 					pick = { galaxy: id };
 					trackTarget( { title: galaxyProfile( id ).name, kind: 'Galaxy', description: galaxyStats( id ), action: 'Explore' } );
+					if ( visit.address.cell !== webCell ) {
+
+						const targetCell = visit.address.cell;
+						const include = targetCell === 0 ? [ visit.address, ...Object.values( homeDestinations ).filter( Boolean ) ] : [ visit.address ];
+						streamWeb( include, ( next, built ) => swapWeb( next, targetCell, null, built ), { cell: targetCell, focus: null } );
+
+					}
 
 				} else {
 
@@ -6596,12 +7286,21 @@
 
 				const g = galaxyProfile( id );
 				const data = physical( id );
-				const stars = id === currentGalaxy ? catalogueSize : data.population;
+				const isCurrent = ( ! identityMap || identityMap === map ) && id === currentGalaxy;
+				const stars = isCurrent ? catalogueSize : data.population;
 				return { ...data, kind: 'galaxy', key: 'g-' + galaxyCell( id ) + '-' + galaxyIndex( id ), name: g.name, type: g.type, population: stars,
-					density: data.density * stars / data.population, speed: id === currentGalaxy ? design.speed : g.speed,
-					color: id === currentGalaxy ? design.armsColor : g.armsColor,
-					arms: g.type === 'Spiral' ? ( id === currentGalaxy ? design.arms : g.arms ) : 0,
+					density: data.density * stars / data.population, speed: isCurrent ? design.speed : g.speed,
+					color: isCurrent ? design.armsColor : g.armsColor,
+					arms: g.type === 'Spiral' ? ( isCurrent ? design.arms : g.arms ) : 0,
 					url: '?galaxy=' + galaxyIndex( id ) + ( galaxyCell( id ) ? '&region=' + galaxyCell( id ) : '' ) + seedSuffix };
+
+			}
+
+			function galaxyObjectByAddress( address ) {
+
+				const id = mapIdOf( address );
+				if ( id >= 0 ) return galaxyObject( id );
+				return withCellAddress( address.cell, address.index, () => galaxyObject( 0 ) );
 
 			}
 
@@ -9654,7 +10353,10 @@
 
 			function openComparison() {
 
-				comparison ??= createComparison( galaxyObject( 0 ), starObject( 0, 0, 0, 0, regionId ? undefined : '?here' + seedSuffix ) );
+				comparison ??= createComparison(
+					galaxyObjectByAddress( { cell: regionId, index: 0 } ),
+					withCellAddress( regionId, 0, () => starObject( 0, 0, 0, 0, regionId ? undefined : '?here' + seedSuffix ) )
+				);
 				const selected = pick && pick.id !== undefined ? starObject( currentGalaxy, pick.id, pick.child || 0, pick.leaf || 0, pick.link ) :
 					galaxyObject( pick?.galaxy ?? currentGalaxy );
 				comparison.select( selected );
@@ -9670,7 +10372,11 @@
 
 				if ( ! mass || isMilkyWay( id ) ) return null;
 				const h = surveyHash( galaxySeed( id ) ^ 573017 );
-				if ( id !== nearbyBinary && id !== 11502 && ( mass < 1e7 || h % 31 !== 0 ) ) return null;
+				const cell = galaxyCell( id ), index = galaxyIndex( id );
+				const giantElliptical = homeDestinations[ 'giant-elliptical' ];
+				const isPresetBinary = giantElliptical && cell === giantElliptical.cell && index === giantElliptical.index;
+				const isLegacyBinary = cell === 0 && index === 11502;
+				if ( id !== nearbyBinary && ! isPresetBinary && ! isLegacyBinary && ( mass < 1e7 || h % 31 !== 0 ) ) return null;
 				const ratio = 1.2 + 0.8 * ( ( h >>> 8 ) & 255 ) / 255;
 				const primary = Math.round( mass * ratio / ( 1 + ratio ) );
 				// Centre separation in Schwarzschild radii of the total mass.
@@ -9698,12 +10404,13 @@
 				// The local sample includes the 96 central neighbours and any
 				// closer galaxies in the web. Sort only candidates in that sphere.
 				const near = [];
-				const point = new THREE.Vector3();
-				let limit = 0;
-				limit = 0.06 ** 2;
+				const positions = map.positions;
+				const limit = 0.06 ** 2;
 				for ( let id = 1; id <= map.count; id ++ ) {
 
-					const radius = point.fromArray( map.positions, ( id - 1 ) * 3 ).lengthSq();
+					const k = ( id - 1 ) * 3;
+					const x = positions[ k ], y = positions[ k + 1 ], z = positions[ k + 2 ];
+					const radius = x * x + y * y + z * z;
 					if ( radius <= limit ) near.push( { id, radius } );
 
 				}
@@ -9753,8 +10460,9 @@
 				group.label = 'Galactic centres';
 				for ( const id of [ single, nearbyBinary ] ) {
 
+					if ( id === undefined || id < 0 ) continue;
 					const label = nucleusLabel( id, physical( id, false ).mass );
-					const option = new Option( label, String( id ) );
+					const option = new Option( label, formatAddress( galaxyCell( id ), galaxyIndex( id ) ) );
 					option.dataset.nucleus = id === single ? 'single' : 'binary';
 					group.append( option );
 
@@ -9921,10 +10629,13 @@
 				el( 'destinations' ).onchange = e => {
 
 					if ( ! e.target.value ) return;
-					const target = Number( e.target.value );
-					const nucleus = e.target.selectedOptions[ 0 ].dataset.nucleus;
+					const address = parseAddress( e.target.value );
+					const nucleus = e.target.selectedOptions[ 0 ]?.dataset.nucleus;
 					e.target.value = '';
-					if ( target < 0 || target > map.count ) return;
+					if ( ! address ) return;
+					let target = mapIdOf( address );
+					if ( target < 0 ) target = ensureGalaxyLoaded( address );
+					if ( target < 0 ) return;
 					nucleusFlight = null;
 					if ( nucleus ) setScale( false );
 					if ( target === currentGalaxy ) {
@@ -10852,7 +11563,7 @@
 					const pair = pins[ kind ];
 					const selection = current?.kind === kind ? current : null;
 					const first = pair[ 0 ] || selection || reference;
-					const example = galaxy ? galaxyObject( 11502 ) : starObject( 0, focus / 4, 0, 0 );
+					const example = galaxy ? galaxyObjectByAddress( homeDestinations[ 'giant-elliptical' ] ?? { cell: 0, index: 11502 } ) : withCellAddress( regionId, 0, () => starObject( 0, focus / 4, 0, 0 ) );
 					const second = pair[ 1 ] || ( first.key !== reference.key ? reference : pair.length ? null : example );
 					const size = galaxy ? 'diameter' : 'radius';
 					const largest = Math.max( first[ size ], second?.[ size ] || 0 );

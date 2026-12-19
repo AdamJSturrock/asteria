@@ -585,6 +585,7 @@
 				<small>Model universe · 93 billion light-years across today</small>
 				<div><strong id="model-galaxies"></strong> galaxies</div>
 				<div><strong id="model-stars"></strong> stars</div>
+				<div><strong id="cosmos-seen"></strong> galaxies in view · <strong id="cosmos-seen-stars"></strong> stars</div>
 			</section>
 			<table id="census" hidden aria-label="Cosmic census">
 				<thead><tr><th></th><th>Galaxies</th><th>Stars represented</th></tr></thead>
@@ -4425,7 +4426,14 @@
 					if ( r + gr + bl < 1 ) continue;
 					const x = dx0 + a.positions[ b3 ], y = dy0 + a.positions[ b3 + 1 ], z = dz0 + a.positions[ b3 + 2 ];
 					const edge = 1 - THREE.MathUtils.smoothstep( Math.hypot( x + ox - fx, y + oy - fy, z + oz - fz ), webFade, webEdge );
-					if ( edge > 0 ) unresolved.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, r * edge, gr * edge, bl * edge );
+					if ( edge > 0 ) {
+
+						unresolved.push( x / surveyRadius, y / surveyRadius, z / surveyRadius, r * edge, gr * edge, bl * edge );
+						// Galaxies this bin stands in for, by its share of the bin's light.
+						const light = a.rgb[ b3 ] + a.rgb[ b3 + 1 ] + a.rgb[ b3 + 2 ];
+						( unresolved.counts ??= [] ).push( light > 0 ? a.counts[ b ] * ( r + gr + bl ) / light * edge : 0 );
+
+					}
 
 				}
 
@@ -5442,7 +5450,57 @@
 
 					}
 
-					return { visible, visibleStars, total, totalStars };
+					// Every galaxy in frame counts once at every zoom: the ones drawn
+					// above, the ones a light bin stands in for, and whole cells
+					// drawn only as a glow, beyond where the web is loaded.
+					const inFrame = ( x, y, z ) => {
+
+						const w = m[ 3 ] * x + m[ 7 ] * y + m[ 11 ] * z + m[ 15 ];
+						return w >= camera.near && w <= camera.far && Math.abs( m[ 0 ] * x + m[ 4 ] * y + m[ 8 ] * z + m[ 12 ] ) <= w && Math.abs( m[ 1 ] * x + m[ 5 ] * y + m[ 9 ] * z + m[ 13 ] ) <= w;
+
+					};
+
+					let seen = visible, seenStars = Number( visibleStars );
+					const bins = map.unresolved, binCounts = bins.counts ?? [];
+					if ( showWeb ) for ( let b = 0; b < binCounts.length; b ++ ) {
+
+						if ( inFrame( bins[ b * 6 ] - origin.x, bins[ b * 6 + 1 ] - origin.y, bins[ b * 6 + 2 ] - origin.z ) ) {
+
+							seen += binCounts[ b ];
+							seenStars += binCounts[ b ] * Universe.MEAN_STARS_PER_GALAXY;
+
+						}
+
+					}
+
+					if ( atlas?.mesh.visible ) {
+
+						const values = atlas.values, near = webFocus ? new THREE.Vector3().fromArray( webFocus ) : originRegion;
+						for ( let c = 0; c < atlas.counts.length; c ++ ) {
+
+							const wx = values[ c * 4 ], wy = values[ c * 4 + 1 ], wz = values[ c * 4 + 2 ];
+							// Cells inside the loaded web are already counted, galaxy by galaxy.
+							if ( showWeb && ( wx - near.x ) ** 2 + ( wy - near.y ) ** 2 + ( wz - near.z ) ** 2 < webEdge * webEdge ) continue;
+							if ( inFrame( ( wx - originRegion.x ) / surveyRadius - origin.x, ( wy - originRegion.y ) / surveyRadius - origin.y, ( wz - originRegion.z ) / surveyRadius - origin.z ) ) {
+
+								seen += atlas.counts[ c ];
+								seenStars += atlas.stars[ c ];
+
+							}
+
+						}
+
+					}
+
+					let nearby = total, nearbyStars = Number( totalStars );
+					for ( const n of binCounts ) {
+
+						nearby += n;
+						nearbyStars += n * Universe.MEAN_STARS_PER_GALAXY;
+
+					}
+
+					return { visible: Math.round( seen ), visibleStars: BigInt( Math.round( seenStars ) ), total: Math.round( nearby ), totalStars: BigInt( Math.round( nearbyStars ) ) };
 
 				};
 
@@ -5473,6 +5531,7 @@
 
 				const addresses = Universe.allCells().ids;
 				const positions = new Float32Array( addresses.length * 4 ), lights = new Float32Array( addresses.length );
+				const counts = new Float32Array( addresses.length ), stars = new Float64Array( addresses.length );
 				let mean = 0;
 				for ( let i = 0; i < addresses.length; i ++ ) {
 
@@ -5484,11 +5543,20 @@
 					positions[ i * 4 + 2 ] = cz + ( ( ( h >>> 20 ) & 1023 ) / 1023 - 0.5 ) * Universe.CELL_SIZE;
 					positions[ i * 4 + 3 ] = surveyHash( addresses[ i ] ^ 0x728fa8 ) / 4294967296;
 					lights[ i ] = cell.rgb[ 0 ] + cell.rgb[ 1 ] + cell.rgb[ 2 ];
+					counts[ i ] = cell.count;
+					stars[ i ] = Number( cell.stars );
 					mean += lights[ i ];
 
 				}
 
 				mean /= addresses.length;
+				// Per-cell estimates sum ~1% off the exact totals; scale them so the
+				// whole universe in frame reads exactly the model's totals.
+				const model = Universe.totals( { seed: universeSalt } );
+				let countSum = 0, starSum = 0;
+				for ( let i = 0; i < counts.length; i ++ ) { countSum += counts[ i ]; starSum += stars[ i ]; }
+				const countScale = model.galaxies / countSum, starScale = Number( model.stars ) / starSum;
+				for ( let i = 0; i < counts.length; i ++ ) { counts[ i ] *= countScale; stars[ i ] *= starScale; }
 				for ( let i = 0; i < lights.length; i ++ ) lights[ i ] /= mean;
 				const cellLight = instancedArray( lights, 'float' ).toReadOnly().element( instanceIndex );
 				const values = positions;
@@ -5520,7 +5588,7 @@
 				mesh.count = addresses.length;
 				mesh.frustumCulled = false;
 				scene.add( mesh );
-				return { mesh, values, addresses };
+				return { mesh, values, addresses, counts, stars };
 
 			}
 
@@ -5911,9 +5979,19 @@
 			function updateCounts() {
 
 				const now = performance.now();
-				if ( inAtlas || ! distant || ( now - lastCensus < 450 && ! query.has( 'benchmark' ) ) ) return;
+				if ( ! distant || ( now - lastCensus < 450 && ! query.has( 'benchmark' ) ) ) return;
 				countView ??= createCensus();
 				const { visible, visibleStars, total, totalStars } = countView();
+				if ( inAtlas ) {
+
+					el( 'cosmos-seen' ).textContent = integer.format( visible );
+					el( 'cosmos-seen-stars' ).textContent = visibleStars >= 1000000000000000000000n ? precision.format( Number( visibleStars ) / 1e21 ) + ' sextillion' :
+						visibleStars >= 1000000000000000000n ? precision.format( Number( visibleStars ) / 1e18 ) + ' quintillion' : precision.format( Number( visibleStars ) / 1e15 ) + ' quadrillion';
+					lastCensus = now;
+					return;
+
+				}
+
 				for ( const [ key, value ] of Object.entries( { 'seen-galaxies': visible, 'seen-stars': epochCount( visibleStars ), 'all-galaxies': total, 'all-stars': epochCount( totalStars ) } ) ) {
 
 					const field = el( key );

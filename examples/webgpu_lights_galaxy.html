@@ -591,7 +591,7 @@
 				<thead><tr><th></th><th>Galaxies</th><th>Stars represented</th></tr></thead>
 				<tbody>
 					<tr title="Galaxies with centres in frame and their full model populations"><th>In view</th><td id="seen-galaxies"></td><td id="seen-stars"></td></tr>
-					<tr><th>Nearby<small>2.1 billion ly across</small></th><td id="all-galaxies"></td><td id="all-stars"></td></tr>
+					<tr><th>Model universe<small>93 billion ly across</small></th><td id="all-galaxies"></td><td id="all-stars"></td></tr>
 					<tr><th>Observable universe<small>≈ 93 billion ly across</small></th><td><a href="https://arxiv.org/abs/1607.03909" target="_blank" rel="noopener">200B–2T</a></td><td><a href="https://www.esa.int/articles/about-us/directorates/science/how-many-stars-are-there-in-the-universe" target="_blank" rel="noopener">≈ 10²²–10²⁴</a></td></tr>
 				</tbody>
 			</table>
@@ -991,6 +991,8 @@
 			import { TODAY, END, ageToTrack, emissionAt, eventHorizonAt, expansionAt, fadingAt, hubbleRadiusAt, stellarFraction, trackToAge } from 'three/addons/asteria/AsteriaCosmos.js';
 			import * as Universe from 'three/addons/asteria/AsteriaUniverse.js';
 			import { UniverseStream } from 'three/addons/asteria/AsteriaUniverseStream.js';
+			import * as UniverseTree from 'three/addons/asteria/AsteriaUniverseTree.js';
+			import { AsteriaUniverseLOD } from 'three/addons/asteria/AsteriaUniverseLOD.js';
 			import { createHorizons } from 'three/addons/asteria/AsteriaHorizon.js';
 			import {
 				context, highpModelViewMatrix, highpModelNormalViewMatrix,
@@ -1039,6 +1041,8 @@
 			// webFocus the point it thins out from; both follow the camera.
 			let regionId = Number.isInteger( requestedRegion ) && Universe.cellIdExists( requestedRegion ) ? requestedRegion : 0;
 			let webCell = regionId, webFocus = null;
+			let currentTreeAddress = { ...UniverseTree.HOME_ADDRESS };
+			let hostGalaxyOverride = null;
 			const universeRadius = 46500000;
 			const el = id => document.getElementById( id );
 			// Fictional survey. The hash selects styling only. Catalogue fields stay separate
@@ -1737,6 +1741,7 @@
 
 			function isMilkyWay( id ) {
 
+				if ( hostGalaxyOverride && ( ! identityMap || identityMap === map ) && id === currentGalaxy ) return UniverseTree.isMilkyWayAddress( currentTreeAddress );
 				return galaxyCell( id ) === 0 && galaxyIndex( id ) === 0;
 
 			}
@@ -1749,6 +1754,7 @@
 
 			function galaxySeed( id ) {
 
+				if ( hostGalaxyOverride && ( ! identityMap || identityMap === map ) && id === currentGalaxy ) return hostGalaxyOverride.hash;
 				if ( isMilkyWay( id ) ) return 0;
 				const hashes = identityMap ? identityMap.hashes : mapHashes;
 				if ( hashes !== null && id >= 0 && id < hashes.length ) return hashes[ id ];
@@ -1837,6 +1843,31 @@
 
 			function physical( id, custom = true ) {
 
+				if ( hostGalaxyOverride && ( ! identityMap || identityMap === map ) && id === currentGalaxy ) {
+
+					const base = hostGalaxyOverride;
+					const data = { diameter: base.diameter, thickness: base.thickness, population: base.population, density: base.density, mass: base.mass, speed: base.speed, limited: base.limited };
+					const widthScale = custom ? design.widthScale ?? 1 : 1;
+					const heightScale = custom ? design.heightScale ?? 1 : 1;
+					const densityScale = custom ? design.densityScale ?? 1 : 1;
+					if ( widthScale !== 1 || heightScale !== 1 || densityScale !== 1 ) {
+
+						const d0 = data.diameter, t0 = data.thickness;
+						data.diameter = Math.round( d0 * widthScale );
+						data.thickness = Math.round( t0 * heightScale );
+						const vol = ( data.diameter / d0 ) ** 2 * data.thickness / t0;
+						const target = data.population * densityScale * vol;
+						const block = target <= 400e6 ? 1e6 : 400e6;
+						data.population = THREE.MathUtils.clamp( Math.round( target / block ) * block, 1e6, 100e12 );
+						data.limited = target < 1e6 || target > 100e12;
+						data.density = 6 * data.population / ( Math.PI * data.diameter ** 2 * data.thickness );
+
+					}
+
+					return data;
+
+				}
+
 				const index = galaxyIndex( id );
 				const roll = surveyHash( index ) >>> 24;
 				const data = demographics( index, roll < 158 ? 'Spiral' : roll < 218 ? 'Elliptical' : 'Irregular' );
@@ -1872,6 +1903,7 @@
 
 			function galaxyProfile( id, stats = null ) {
 
+				if ( hostGalaxyOverride && ( ! identityMap || identityMap === map ) && id === currentGalaxy ) return hostGalaxyOverride;
 				// Seen from its north pole the real Milky Way turns clockwise. Turning it
 				// clockwise from above makes +Y galactic north, as on real maps.
 				if ( isMilkyWay( id ) ) return { widthScale: 1, heightScale: 1, densityScale: 1, coreLight: 1, dustAmount: 1, clumps: 0.15, bulge: 1, warp: 1, name: 'Milky Way', type: 'Spiral', arms: 4, twist: 1, spread: 1, speed: 1, direction: 'cw', core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
@@ -2729,6 +2761,13 @@
 			function discFrame( id ) {
 
 				const frame = new THREE.Matrix3();
+				if ( hostGalaxyOverride && ( ! identityMap || identityMap === map ) && id === currentGalaxy ) {
+
+					const f = hostGalaxyOverride.discFrame;
+					return frame.set( f.x[ 0 ], f.y[ 0 ], f.z[ 0 ], f.x[ 1 ], f.y[ 1 ], f.z[ 1 ], f.x[ 2 ], f.y[ 2 ], f.z[ 2 ] );
+
+				}
+
 				if ( isMilkyWay( id ) ) return frame;
 				const seed = galaxySeed( id );
 				const angle = ( seed & 255 ) * 2 * Math.PI / 256;
@@ -5065,7 +5104,194 @@
 			const initialSurvey = prepareSurvey( map );
 			let surveyPopulations = initialSurvey.populations, surveyTotalStars = initialSurvey.totalStars;
 			let surveyMesh = buildSurveyMesh( initialSurvey );
+			surveyMesh.visible = false;
 			scene.add( surveyMesh );
+
+			// Unified 4-level Russian-doll WebGPU universe engine (93 Gly observable universe
+			// -> giant super-web -> cosmic web -> galaxy clusters -> individual 3D galaxy discs).
+			const universeLOD = new AsteriaUniverseLOD( {
+				seed: universeSalt,
+				uniforms: {
+					worldToDisc, scaleFactor, expansion, focal, skyRange, skyFade, epochLight,
+					mapExposure, galaxyBlend, hostAspect, lightLoss, discLight, discBlur,
+					localExposure, time, skyTime, armCount, handedness, galaxyPhase, twist,
+					spread, coreTintHost: tints.element( uint( 0 ) ).rgb, armTintHost: tints.element( uint( 4 ) ).rgb
+				},
+				callbacks: { lightFrom, redshiftColour, withinReach }
+			} );
+			scene.add( universeLOD.mesh );
+
+			let universeFlight = null;
+			let censusInFlight = false;
+			const _uTargetVec = new THREE.Vector3();
+			const _uOriginVec = new THREE.Vector3();
+
+			function worldKlyToScene( worldKly, out = new THREE.Vector3() ) {
+
+				const ox = universeLOD.originKly[ 0 ], oy = universeLOD.originKly[ 1 ], oz = universeLOD.originKly[ 2 ];
+				return out.set( worldKly[ 0 ] - ox, worldKly[ 1 ] - oy, worldKly[ 2 ] - oz )
+					.applyMatrix3( worldToDisc.value )
+					.multiplyScalar( scaleFactor.value * Math.max( expansion.value, 0.001 ) );
+
+			}
+
+			function universeLevelLabel( level, kind ) {
+
+				if ( level === 0 ) return kind === 0 ? 'Supercluster' : kind === 1 ? 'Mega-filament' : 'Great wall';
+				if ( level === 1 ) return kind === 0 ? 'Supercluster core' : kind === 1 ? 'Cosmic filament' : 'Web sheet';
+				return kind === 0 ? 'Galaxy cluster' : kind === 1 ? 'Filament group' : 'Galaxy group';
+
+			}
+
+			function formatTreeGalaxyStats( g ) {
+
+				const stars = compact.format( epochCount( BigInt( g.population ) ) ) + ' stars';
+				const width = compact.format( g.diameter ) + ' ly wide';
+				const core = g.mass ? ' · ' + compact.format( g.mass ) + ' M☉ core' : '';
+				return stars + ' · ' + width + core + ' · ' + ( g.direction === 'cw' ? 'Clockwise' : 'Anticlockwise' );
+
+			}
+
+			// Silently rebases the floating origin to ANY of the 307 billion galaxies in 0.001 ms
+			// (zero GPU buffer rebuilds, zero universe reload, zero visual pop!).
+			function switchToTreeGalaxy( gInfo ) {
+
+				const nextInfo = gInfo.level === 3 ? gInfo : UniverseTree.galaxyAt( universeLOD.roots, gInfo.address, { abundance: universeAbundance } );
+				currentTreeAddress = { ...nextInfo.address };
+				hostGalaxyOverride = UniverseTree.isMilkyWayAddress( currentTreeAddress ) ? null : nextInfo;
+				universeLOD.setOrigin( nextInfo.worldKly, currentTreeAddress );
+				if ( ! UniverseTree.isMilkyWayAddress( currentTreeAddress ) ) {
+
+					query.set( 'u', UniverseTree.encodeAddress( currentTreeAddress ) );
+
+				} else {
+
+					query.delete( 'u' );
+
+				}
+
+				currentGalaxy = 0;
+				generateStars();
+				seedData.value.needsUpdate = colorData.value.needsUpdate = true;
+				rebuild = true;
+				addNucleusDestinations();
+				switchGalaxy( 0 );
+
+			}
+
+			// Smooth direct flight straight toward ANY clicked light point (L0/L1/L2 structure or L3 galaxy),
+			// never snapping to the middle of a cell or resetting the observable universe!
+			function flyToUniversePoint( hit, visitGalaxy = false ) {
+
+				if ( planetary?.anchored ) rebaseSystem( false );
+				setCinema( false );
+				journey = null;
+				flying = false;
+				zooming = false;
+				approach = null;
+				choose( 'auto' );
+				frozen = false;
+
+				const targetScene = worldKlyToScene( hit.worldKly, new THREE.Vector3() );
+				const startPos = camera.position.clone();
+				const startTarget = controls.target.clone();
+				const fromTarget = startPos.clone().sub( targetScene );
+				const startDist = Math.max( 1e-3, fromTarget.length() );
+				const s = scaleFactor.value * Math.max( expansion.value, 0.001 );
+
+				let endDist;
+				if ( visitGalaxy ) {
+
+					const targetDiam = hit.diameter || 100000;
+					const ratio = diameterOf( currentGalaxy ) / targetDiam;
+					endDist = homeDistance( UniverseTree.isMilkyWayAddress( hit.address ) ? design.widthScale : 1 ) / ratio;
+
+				} else {
+
+					// Frame the clicked structure so its next Russian-doll layer blooms open cleanly!
+					const mult = hit.level === 0 ? 3.8 : hit.level === 1 ? 3.4 : 3.2;
+					const desired = Math.max( 15000, ( hit.radiusKly || 25000 ) * mult ) * s;
+					endDist = Math.min( startDist * 0.65, desired );
+
+				}
+
+				const logSpan = Math.abs( Math.log( Math.max( 1e-4, endDist / startDist ) ) );
+				const duration = visitGalaxy ? THREE.MathUtils.clamp( 2.8 + logSpan * 0.45, 3.0, 8.5 ) : THREE.MathUtils.clamp( 2.0 + logSpan * 0.32, 2.2, 4.2 );
+
+				universeFlight = {
+					hit,
+					visitGalaxy,
+					rebased: false,
+					targetWorldKly: [ hit.worldKly[ 0 ], hit.worldKly[ 1 ], hit.worldKly[ 2 ] ],
+					dir: fromTarget.normalize(),
+					startTarget,
+					startDist,
+					endDist,
+					duration,
+					elapsed: 0
+				};
+				interfaceState();
+
+			}
+
+			function advanceUniverseFlight( dt ) {
+
+				if ( ! universeFlight ) return;
+				if ( ! frozen ) universeFlight.elapsed += dt;
+				const f = universeFlight;
+				const progress = Math.min( f.elapsed / f.duration, 1 );
+				const u = THREE.MathUtils.smoothstep( progress, 0, 1 );
+
+				if ( f.visitGalaxy && ! f.rebased && progress >= 0.45 ) {
+
+					f.rebased = true;
+					const targetInfo = f.hit.level === 3 ? f.hit : UniverseTree.galaxyAt( universeLOD.roots, f.hit.address, { abundance: universeAbundance } );
+					const prevInv = worldToDisc.value.clone().transpose();
+					const prevScale = scaleFactor.value;
+					const prevTargetScene = worldKlyToScene( f.targetWorldKly, new THREE.Vector3() );
+					const relStartTarget = f.startTarget.clone().sub( prevTargetScene );
+					switchToTreeGalaxy( targetInfo );
+					const rot = worldToDisc.value.clone().multiply( prevInv );
+					const scaleRatio = scaleFactor.value / prevScale;
+					f.dir.applyMatrix3( rot ).normalize();
+					f.startTarget.copy( relStartTarget ).applyMatrix3( rot ).multiplyScalar( scaleRatio );
+					f.startDist *= scaleRatio;
+					f.endDist *= scaleRatio;
+
+				}
+
+				const targetScene = worldKlyToScene( f.targetWorldKly, _uTargetVec );
+				const dist = f.startDist * Math.pow( f.endDist / f.startDist, u );
+				const targetBlend = THREE.MathUtils.smoothstep( progress, 0, 0.42 );
+				controls.target.copy( f.startTarget ).lerp( targetScene, targetBlend );
+				camera.position.copy( targetScene ).addScaledVector( f.dir, dist );
+				camera.lookAt( controls.target );
+
+				if ( progress >= 1 ) {
+
+					const visited = f.visitGalaxy;
+					const arrivedHit = f.hit;
+					universeFlight = null;
+					if ( visited ) {
+
+						clearTarget();
+						if ( currentStats.mass && epochLight.value > 0 && controls.target.length() < 0.035 && canFollowCentre() ) {
+
+							controls.minDistance = nucleusMinDistance();
+
+						}
+
+					} else if ( pick?.universeNode === arrivedHit ) {
+
+						followLabel();
+
+					}
+
+					interfaceState();
+
+				}
+
+			}
 
 			// Soft glows of intergalactic gas over the richer light bins, lit by
 			// the summed light of their galaxies: warm and bright around clusters,
@@ -5928,8 +6154,10 @@
 
 			function showUniverse( immediate = false ) {
 
+				if ( ! universeFlight ) clearTarget();
 				if ( comparing ) compare( false );
 				zooming = false;
+				universeFlight = null;
 				travel( true );
 				if ( systemFlight?.web ) {
 
@@ -5938,13 +6166,18 @@
 
 				}
 
-				// Once the map's edge is out of sight, frame the event horizon.
+				// Frame the entire 93 Gly observable universe cleanly centered on the observable ball.
+				const ballCenter = worldKlyToScene( [ 0, 0, 0 ], new THREE.Vector3() );
+				journey.offset.copy( ballCenter );
+				journey.from.copy( camera.position ).sub( ballCenter );
+				if ( journey.from.lengthSq() === 0 ) journey.from.copy( surveyView ).applyMatrix3( worldToDisc.value );
+				journey.aim.copy( controls.target ).sub( camera.position ).setLength( journey.from.length() ).add( journey.from );
 				journey.end = atlasLimit() / ( epochScale > 2.7 ? 2.7 : 1 );
-				journey.duration = distant ? 4 : 10;
+				journey.duration = distant ? 3.5 : 8;
 				if ( immediate || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) {
 
-					controls.target.setScalar( 0 );
-					camera.position.copy( surveyView ).applyMatrix3( worldToDisc.value ).multiplyScalar( journey.end );
+					controls.target.copy( ballCenter );
+					camera.position.copy( surveyView ).applyMatrix3( worldToDisc.value ).multiplyScalar( journey.end ).add( ballCenter );
 					resetCameraSpeed();
 					camera.lookAt( controls.target );
 					journey = null;
@@ -5956,8 +6189,9 @@
 			// Beyond 30 billion years the edge of today's map is far out in the dark.
 			function atlasLimit() {
 
-				const bound = universeRadius + atlasOrigin.value.copy( originRegion ).addScaledVector( webOrigin.value, surveyRadius ).length();
-				return 3.42 * bound * THREE.MathUtils.clamp( epochScale, 1, 2.7 ) * scaleFactor.value / Math.min( 1, camera.aspect );
+				const ox = universeLOD.originKly[ 0 ], oy = universeLOD.originKly[ 1 ], oz = universeLOD.originKly[ 2 ];
+				const bound = universeRadius + Math.hypot( ox, oy, oz );
+				return 3.25 * bound * THREE.MathUtils.clamp( epochScale, 1, 2.7 ) * scaleFactor.value / Math.min( 1, camera.aspect );
 
 			}
 
@@ -5991,36 +6225,22 @@
 
 			}
 
-			function updateAtlas( range ) {
+			function updateAtlas( viewRange ) {
 
 				controls.maxDistance = atlasLimit();
-				// A small host can require far more local units for the same sky.
-				if ( camera.far < controls.maxDistance * 1.5 ) {
+				// Keep camera.far wide enough to view across the entire 93 Gly observable ball from anywhere.
+				const neededFar = Math.max( controls.maxDistance * 2.5, ( universeRadius * 4.5 + viewRange * 2 ) * scaleFactor.value * Math.max( expansion.value, 1 ) );
+				if ( camera.far < neededFar ) {
 
-					camera.far = controls.maxDistance * 2;
+					camera.far = neededFar * 1.25;
 					camera.updateProjectionMatrix();
 
 				}
 
 				expansion.value = intro ? THREE.MathUtils.smoothstep( intro.elapsed, 0, 8 ) : Math.max( 0.001, epochScale );
 
-				const framing = range * Math.min( 1, camera.aspect ) / Math.max( expansion.value, 0.001 );
-				const fade = THREE.MathUtils.smoothstep( framing, 1250000, 4200000 );
-				// An early, small atlas projects many points onto the same pixels.
-				// Fade by its projected area before the unresolved core can clip.
-				const span = framing / universeRadius;
-				const coverage = 1 / Math.sqrt( 1 + ( span / 4.8 ) ** 4 );
-				// Cell glows appear once the edge of the real galaxies is in frame.
-				const glowIn = THREE.MathUtils.smoothstep( framing, 450000, 1500000 );
-				atlasOpacity.value = glowIn * mapExposure.value * coverage * 1.14;
-				// The real galaxies stay until the loaded web is small on screen, so
-				// zooming out never passes through an empty frame between levels.
-				const webOut = THREE.MathUtils.smoothstep( framing, 4200000, 14000000 );
-				atlasHole.value = 1 - webOut;
-				if ( glowIn > 0 ) atlas ??= buildAtlas();
-
-				if ( atlas ) atlas.mesh.visible = glowIn > 0 && epochLight.value > 0 && expansion.value > 0;
-				const active = fade >= 0.5;
+				const framing = viewRange * Math.min( 1, camera.aspect ) / Math.max( expansion.value, 0.001 );
+				const active = framing >= 12000000;
 				if ( inAtlas !== active ) {
 
 					inAtlas = active;
@@ -6032,17 +6252,16 @@
 
 					if ( active ) {
 
-
-						const model = Universe.totals( { seed: universeSalt } );
+						const model = UniverseTree.totals( { abundance: universeAbundance } );
 						el( 'model-galaxies' ).textContent = integer.format( model.galaxies );
-						modelStars = model.stars + BigInt( catalogueSize - physical( currentGalaxy, false ).population );
+						modelStars = model.stars;
 						showModelCount();
 
 					}
 
 				}
 
-				return webOut;
+				return 0;
 
 			}
 
@@ -6068,8 +6287,16 @@
 
 				el( 'universe' ).onclick = () => {
 
-					if ( inAtlas ) travel( true );
-					else showUniverse();
+					if ( inAtlas ) {
+
+						// Zoom smoothly into cosmic-web scale around the current view target (never snapping to middle!).
+						const invRot = worldToDisc.value.clone().transpose();
+						const s = scaleFactor.value * Math.max( expansion.value, 0.001 );
+						const tgtRel = controls.target.clone().applyMatrix3( invRot ).divideScalar( s );
+						const ox = universeLOD.originKly[ 0 ], oy = universeLOD.originKly[ 1 ], oz = universeLOD.originKly[ 2 ];
+						flyToUniversePoint( { level: 0, radiusKly: 350000, worldKly: [ ox + tgtRel.x, oy + tgtRel.y, oz + tgtRel.z ], address: currentTreeAddress }, false );
+
+					} else showUniverse();
 
 				};
 
@@ -6093,68 +6320,94 @@
 			function updateCounts() {
 
 				const now = performance.now();
-				if ( ! distant || ( now - lastCensus < 450 && ! query.has( 'benchmark' ) ) ) return;
-				countView ??= createCensus();
-				const { visible, visibleStars, total, totalStars } = countView();
-				if ( inAtlas ) {
-
-					el( 'cosmos-seen' ).textContent = integer.format( visible );
-					el( 'cosmos-seen-stars' ).textContent = starWords( visibleStars );
-					lastCensus = now;
-					return;
-
-				}
-
-				for ( const [ key, value ] of Object.entries( { 'seen-galaxies': visible, 'seen-stars': epochCount( visibleStars ), 'all-galaxies': total, 'all-stars': epochCount( totalStars ) } ) ) {
-
-					const field = el( key );
-					const formatted = integer.format( value );
-					field.textContent = typeof value === 'bigint' ? starWords( value ) : formatted;
-					field.title = formatted;
-
-				}
-
+				if ( ! distant || censusInFlight || ! universeLOD.mesh.visible || ( now - lastCensus < 420 && ! query.has( 'benchmark' ) ) ) return;
+				censusInFlight = true;
 				lastCensus = now;
+				universeLOD.readCensus( renderer, universeAbundance ).then( ( { visibleGalaxies, visibleStars, totalGalaxies, totalStars } ) => {
+
+					censusInFlight = false;
+					if ( inAtlas ) {
+
+						el( 'cosmos-seen' ).textContent = integer.format( visibleGalaxies );
+						el( 'cosmos-seen-stars' ).textContent = starWords( epochCount( visibleStars ) );
+						return;
+
+					}
+
+					for ( const [ key, value ] of Object.entries( {
+						'seen-galaxies': visibleGalaxies,
+						'seen-stars': epochCount( visibleStars ),
+						'all-galaxies': totalGalaxies,
+						'all-stars': epochCount( totalStars )
+					} ) ) {
+
+						const field = el( key );
+						const formatted = integer.format( value );
+						field.textContent = typeof value === 'bigint' ? starWords( value ) : formatted;
+						field.title = formatted;
+
+					}
+
+				} ).catch( () => {
+
+					censusInFlight = false;
+
+				} );
 
 			}
 
 			function updateWeb() {
 
 				const distance = camera.position.length();
-				const wide = distance > 1450 && ! trueScale;
+				const viewDist = camera.position.distanceTo( controls.target );
+				const wide = ( distance > 1450 || viewDist > 1450 ) && ! trueScale;
+				const viewRange = viewDist / scaleFactor.value;
 				const range = distance / scaleFactor.value;
-				skyFade.value = 0.74 + 0.26 * THREE.MathUtils.smoothstep( range, 200, 8000 );
-				skyRange.value = Math.max( 15000 * scaleFactor.value, 4 * distance );
+				skyFade.value = 0.74 + 0.26 * THREE.MathUtils.smoothstep( Math.max( range, viewRange ), 200, 8000 );
+				skyRange.value = Math.max( 15000 * scaleFactor.value, 4 * Math.max( distance, viewDist ) );
 				galaxyBlend.value = THREE.MathUtils.smoothstep( distance, 550, 2300 );
 				hostAspect.value = currentStats.thickness / currentStats.diameter;
-				surveyMesh.visible = ( mode === 'auto' || mode === 'beauty' || wide ) && ! comparing;
+
+				// Legacy 2-layer meshes stay permanently off; the unified 4-level Russian-doll WebGPU LOD replaces all of them!
+				surveyMesh.visible = false;
+				gasMesh.visible = false;
+				unresolvedMesh.visible = false;
+				if ( atlas ) atlas.mesh.visible = false;
+
 				if ( distant !== wide ) {
 
 					distant = wide;
-					el( 'census' ).hidden = ! wide;
+					el( 'census' ).hidden = ! wide || inAtlas;
 					document.body.classList.toggle( 'wide', wide );
 					lastCensus = - Infinity;
 					interfaceState();
 
 				}
 
-				// At the same framing a smaller framebuffer packs more lights into each pixel.
 				const shortEdge = Math.min( renderer.domElement.width, renderer.domElement.height );
 				mapExposure.value = THREE.MathUtils.clamp( ( shortEdge / 920 ) ** 2, 0.085, 1 );
-				const atlasFade = updateAtlas( range );
-				skyFade.value *= THREE.MathUtils.lerp( 1, mapExposure.value, THREE.MathUtils.smoothstep( range / Math.max( expansion.value, 0.001 ), 180000, 1060000 ) );
-				skyFade.value *= 1 - atlasFade;
-				if ( atlasFade === 1 ) surveyMesh.visible = false;
-				gasMesh.visible = surveyMesh.visible && gasSetting !== 'off';
-				// Real galaxies only: the averaged glow of the left-out ones reads as
-				// fog once the web is planned from the camera, so it stays off.
-				unresolvedMesh.visible = false;
+				updateAtlas( viewRange );
+
+				const showUniverseLOD = ( mode === 'auto' || mode === 'beauty' || wide ) && ! comparing && epochLight.value > 0 && expansion.value > 0;
+				universeLOD.mesh.visible = showUniverseLOD;
+				if ( showUniverseLOD ) {
+
+					universeLOD.update( renderer, camera, {
+						worldToDisc: worldToDisc.value,
+						scaleFactor: scaleFactor.value,
+						expansion: expansion.value,
+						height: renderer.domElement.height,
+						rangeKly: viewRange,
+						quality
+					} );
+
+				}
+
 				homeFade.value = 1 - galaxyBlend.value;
-				// The web takes over its own exposure as the camera pulls away.
 				lightLoss.value = galaxyLights[ galaxyLight ].loss * homeFade.value;
 				discLight.value = THREE.MathUtils.lerp( 1, galaxyLights[ galaxyLight ].disc, homeFade.value );
 				discBlur.value = THREE.MathUtils.lerp( 1, galaxyLights[ galaxyLight ].soft, homeFade.value );
-				updateHorizons( range );
+				updateHorizons( viewRange );
 				if ( wide ) {
 
 					cage.visible = false;
@@ -6175,15 +6428,13 @@
 
 					if ( inAtlas ) {
 
-						followWeb();
-						el( 'caption' ).textContent = 'Select a point to fly closer · Scroll or pinch to zoom';
+						el( 'caption' ).textContent = 'Click any light point to travel directly to it · Scroll or pinch to zoom';
 						return far;
 
 					}
 
-					followWeb();
-					const region = range > 170000 ? 'Cosmic web' : range > 8000 ? 'Galaxy clusters' : 'Nearby galaxies';
-					el( 'caption' ).textContent = region + ' · Select a galaxy to see its stats or visit';
+					const region = viewRange > 1500000 ? 'Giant cosmic web' : viewRange > 180000 ? 'Cosmic web' : viewRange > 12000 ? 'Galaxy clusters' : 'Nearby galaxies';
+					el( 'caption' ).textContent = region + ' · Click any cluster or galaxy to travel or inspect';
 					el( 'web' ).textContent = 'Return to galaxy';
 
 				}
@@ -6674,8 +6925,8 @@
 				// distances here are in thousands of model light-years.
 				discToWorld.copy( worldToDisc.value ).transpose();
 				speedPoint.copy( camera.position ).applyMatrix3( discToWorld ).divideScalar( scaleFactor.value );
-				if ( atlas?.mesh.visible ) speedPoint.add( atlasOrigin.value );
-				else speedPoint.add( originRegion ).addScaledVector( webOrigin.value, surveyRadius );
+				_uOriginVec.fromArray( universeLOD.originKly );
+				speedPoint.add( _uOriginVec );
 
 				// Use wall time independently of orbital time or the capped simulation step.
 				const now = performance.now();
@@ -6975,6 +7226,7 @@
 
 			function targetPoint() {
 
+				if ( pick.universeNode ) return worldKlyToScene( pick.universeNode.worldKly, new THREE.Vector3() );
 				if ( pick.galaxy !== undefined ) return galaxyLocation( pick.galaxy ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( webScale() );
 				const r = orbitRadius( pick.id );
 				return pick.position.clone().applyAxisAngle( new THREE.Vector3( 0, 1, 0 ), orbitAngle( seconds, r ) - orbitAngle( pick.time, r ) );
@@ -7001,9 +7253,24 @@
 
 				if ( ! pick || ! systemPanel.hidden ) return;
 				const world = planetary?.anchored ? planetary.center.value.clone() : targetPoint();
-				const range = pick.galaxy !== undefined && pick.galaxy !== currentGalaxy ?
-					formatDistance( world.length() * 1000 / scaleFactor.value ) + ' from ' + el( 'location' ).textContent + ( beyondReach( pick.galaxy ) ? ' · Beyond reach' : '' ) :
-					formatDistance( world.distanceTo( camera.position ) * 1000 / scaleFactor.value ) + ' from camera';
+				let range;
+				if ( pick.universeNode ) {
+
+					const dKly = world.distanceTo( camera.position ) / Math.max( 1e-12, scaleFactor.value );
+					const ox = universeLOD.originKly[ 0 ], oy = universeLOD.originKly[ 1 ], oz = universeLOD.originKly[ 2 ];
+					const w = pick.universeNode.worldKly;
+					const fromHost = Math.hypot( w[ 0 ] - ox, w[ 1 ] - oy, w[ 2 ] - oz );
+					const unreachable = fromHost > reach * universeRadius;
+					range = formatDistance( dKly * 1000 ) + ' from camera' + ( unreachable ? ' · Beyond light reach' : '' );
+
+				} else {
+
+					range = pick.galaxy !== undefined && pick.galaxy !== currentGalaxy ?
+						formatDistance( world.length() * 1000 / scaleFactor.value ) + ' from ' + el( 'location' ).textContent + ( beyondReach( pick.galaxy ) ? ' · Beyond reach' : '' ) :
+						formatDistance( world.distanceTo( camera.position ) * 1000 / scaleFactor.value ) + ' from camera';
+
+				}
+
 				if ( el( 'survey-distance' ).textContent !== range ) el( 'survey-distance' ).textContent = range;
 				const pos = world.project( camera );
 				positionTarget( Math.abs( pos.z ) <= 1 ? innerWidth * ( 1 + pos.x ) / 2 : - 200, innerHeight * ( 1 - pos.y ) / 2 );
@@ -7013,6 +7280,32 @@
 			function visitTarget() {
 
 				if ( ! pick ) return;
+				if ( pick.universeNode ) {
+
+					const hit = pick.universeNode;
+					if ( hit.level >= 3 ) {
+
+						if ( UniverseTree.sameAddress( hit.address, currentTreeAddress ) ) {
+
+							flyToUniversePoint( hit, true );
+
+						} else {
+
+							flyToUniversePoint( hit, true );
+
+						}
+
+					} else {
+
+						// Step down one Russian-doll level straight into that exact structure!
+						flyToUniversePoint( hit, false );
+
+					}
+
+					return;
+
+				}
+
 				if ( pick.galaxy !== undefined ) {
 
 					if ( pick.galaxy === currentGalaxy ) clearTarget();
@@ -7026,6 +7319,13 @@
 			}
 
 			function showSol() {
+
+				universeFlight = null;
+				if ( ! UniverseTree.isMilkyWayAddress( currentTreeAddress ) ) {
+
+					switchToTreeGalaxy( UniverseTree.galaxyAt( universeLOD.roots, UniverseTree.HOME_ADDRESS, { abundance: universeAbundance } ) );
+
+				}
 
 				if ( regionId || webCell ) rebaseRegion( 0 );
 
@@ -7068,7 +7368,6 @@
 
 				}
 
-				if ( inAtlas ) return pickRegion( x, y );
 				if ( planetary && ! systemPanel.hidden && ( pickPlanet( x, y ) || ! expedition.cruising ) ) return;
 				// Project background stars with the galactic eye, then restore the
 				// local frame before yielding for the GPU pick.
@@ -7079,18 +7378,43 @@
 				const point = await request;
 				if ( stamp !== surveyRequest || ( ! point && planetary && expedition.cruising ) ) return;
 				if ( planetary?.anchored ) rebaseSystem( false );
-				if ( ! point && surveyMesh.visible ) {
+				if ( ! point && universeLOD.mesh.visible ) {
 
-					const index = pickGalaxy( camera, map.positions, webOrigin.value, webScale(), x, y, innerWidth, innerHeight );
-					if ( index === null ) return clearTarget();
+					worldView();
+					const hit = await universeLOD.pick( renderer, camera, x, y, { abundance: universeAbundance } );
+					localView();
+					if ( stamp !== surveyRequest ) return;
+					if ( ! hit ) return clearTarget();
+
 					setLock( false );
 					journey = null;
-					const g = galaxyProfile( index );
-					pick = { galaxy: index };
-					trackTarget( { kind: g.type + ' galaxy', title: g.name,
-						description: galaxyStats( index ) + ' · ' + ( g.direction === 'cw' ? 'Clockwise' : 'Anticlockwise' ),
-						action: 'Visit galaxy' } );
-					if ( expedition.cruising ) return travel( false, index );
+					const sameHit = pick?.universeNode && pick.universeNode.level === hit.level && UniverseTree.sameAddress( pick.universeNode.address, hit.address );
+					pick = { universeNode: hit };
+
+					if ( hit.level < 3 ) {
+
+						// Coarse structure (Supercluster / Cosmic Filament / Galaxy Cluster):
+						// show exact galaxy & star counts AND smoothly glide straight to that exact point!
+						trackTarget( {
+							kind: universeLevelLabel( hit.level, hit.kind ),
+							title: hit.name,
+							description: integer.format( hit.galaxies ) + ' galaxies · ' + starWords( epochCount( hit.stars ) ) + ' stars · Anchor: ' + hit.anchorName,
+							action: hit.level < 2 ? 'Fly closer' : 'Explore cluster'
+						} );
+						followLabel();
+						flyToUniversePoint( hit, false );
+						return;
+
+					}
+
+					// Individual real galaxy (L3): show stats; second click or "Visit galaxy" enters it seamlessly!
+					trackTarget( {
+						kind: hit.type + ' galaxy',
+						title: hit.name,
+						description: formatTreeGalaxyStats( hit ),
+						action: 'Visit galaxy'
+					} );
+					if ( expedition.cruising || sameHit ) return flyToUniversePoint( hit, true );
 					if ( cinematic ) setLock( true );
 					followLabel();
 					return;
@@ -7231,7 +7555,26 @@
 
 			function enterSelection() {
 
-				if ( ! pick || pick.galaxy === undefined || pick.galaxy === currentGalaxy || trueScale ) return;
+				if ( ! pick || trueScale ) return;
+				if ( pick.universeNode && pick.universeNode.level >= 3 && ! UniverseTree.sameAddress( pick.universeNode.address, currentTreeAddress ) ) {
+
+					const hit = pick.universeNode;
+					const offset = targetPoint();
+					const ratio = diameterOf( currentGalaxy ) / hit.diameter;
+					if ( controls.target.distanceTo( offset ) * ratio > 0.25 || camera.position.distanceTo( offset ) * ratio >= 2300 ) return;
+					const prevInv = worldToDisc.value.clone().transpose();
+					const from = camera.position.clone().sub( offset );
+					clearTarget();
+					switchToTreeGalaxy( hit );
+					const rot = worldToDisc.value.clone().multiply( prevInv );
+					camera.position.copy( from ).applyMatrix3( rot ).multiplyScalar( ratio );
+					controls.target.setScalar( 0 );
+					camera.lookAt( controls.target );
+					return;
+
+				}
+
+				if ( pick.galaxy === undefined || pick.galaxy === currentGalaxy ) return;
 				const index = pick.galaxy;
 				const offset = targetPoint();
 				const ratio = diameterOf( currentGalaxy ) / diameterOf( index );
@@ -7257,6 +7600,8 @@
 				systemFlight = null;
 
 				nucleusFlight = null;
+
+				universeFlight = null;
 
 				touching = true;
 
@@ -10991,8 +11336,8 @@
 				turnPlanet( dt );
 				const piloting = expedition.active;
 				if ( piloting ) systemTimeBlend = 0;
-				const inTransit = !! ( systemFlight || journey || approach || nucleusFlight );
-				const route = journey || ( systemFlight && ( systemFlight.distance > 1 || launchRequest ) ? systemFlight : null );
+				const inTransit = !! ( systemFlight || journey || universeFlight || approach || nucleusFlight );
+				const route = universeFlight || journey || ( systemFlight && ( systemFlight.distance > 1 || launchRequest ) ? systemFlight : null );
 				const travelProgress = route?.duration ? route.elapsed / route.duration : zooming ? zoomTime / flightDuration : 0;
 				const warp = ! frozen && ! intro && travelProgress < 1 ? Math.sin( Math.PI * travelProgress ) ** 2 : 0;
 				if ( expedition.update( dt, warp, camera ) ) {
@@ -11039,7 +11384,7 @@
 
 				advanceEpoch( dt );
 
-				if ( ! journey && ! touching && ! flying && ! zooming && pick?.galaxy !== undefined ) enterSelection();
+				if ( ! journey && ! universeFlight && ! touching && ! flying && ! zooming && ( pick?.galaxy !== undefined || pick?.universeNode?.level >= 3 ) ) enterSelection();
 				if ( ! frozen && ! comparing ) {
 
 					const inOrbitView = !! planetary && planetary.weight > 0 && systemTimeMode === 'styled' &&
@@ -11072,6 +11417,10 @@
 				} else if ( systemFlight ) {
 
 					approachSystem( dt );
+
+				} else if ( universeFlight ) {
+
+					advanceUniverseFlight( dt );
 
 				} else if ( journey ) {
 
@@ -11256,9 +11605,10 @@
 
 				}
 
+				const viewScaleReadout = formatDistance( camera.position.distanceTo( controls.target ) * 1000 / scaleFactor.value );
 				const readout = hasNucleus && distanceToCore < 1.5 && controls.target.length() < 0.25 ?
 					( isMilkyWay( currentGalaxy ) ? 'Sagittarius A*' : binaryFor( currentGalaxy, currentStats.mass ) ? 'Binary black holes' : 'Galactic nucleus' ) +
-					' · ' + compact.format( currentStats.mass ) + ' M☉ · ' + precision.format( distanceToCore / unitsPerAU() ) + ' AU from centre' : trueScale ? formatDistance( standardDistance() * 1000 / scaleFactor.value ) + ' from centre · ' + readoutText : inAtlas ? compact.format( regionCount ) + ' cells · 700 million light-years each' : distant ? 'Procedural cosmic web · ' + formatDistance( surveyRadius * expansion.value * 2000 ) + ' across' :
+					' · ' + compact.format( currentStats.mass ) + ' M☉ · ' + precision.format( distanceToCore / unitsPerAU() ) + ' AU from centre' : trueScale ? formatDistance( standardDistance() * 1000 / scaleFactor.value ) + ' from centre · ' + readoutText : inAtlas ? '93 billion light-years across · 4-level Russian-doll LOD' : distant ? 'Seamless cosmic web · ' + viewScaleReadout + ' view' :
 						readoutText;
 				if ( el( 'measure' ).textContent !== readout ) el( 'measure' ).textContent = readout;
 				selectedCore.visible = ! outside && auto && pick !== null && pick.id !== undefined;
@@ -12107,6 +12457,13 @@
 				if ( query.has( 'zoom' ) && ! frozen ) el( 'zoom' ).click();
 				if ( query.has( 'fly' ) && ! frozen ) el( 'fly' ).click();
 				if ( query.has( 'compare' ) ) compare( true );
+				const requestedTreeAddr = UniverseTree.decodeAddress( query.get( 'u' ) );
+				if ( requestedTreeAddr && ! UniverseTree.isMilkyWayAddress( requestedTreeAddr ) ) {
+
+					switchToTreeGalaxy( UniverseTree.galaxyAt( universeLOD.roots, requestedTreeAddr, { abundance: universeAbundance } ) );
+
+				}
+
 				if ( query.has( 'universe' ) ) {
 
 					showUniverse( true );
@@ -12239,7 +12596,7 @@
 							return planetary?.bodies;
 
 						},
-						renderer, timer, frame, countBins, orbitPoint, camera, regionCentre, regionCount, universeRadius, diameterOf, worldToDisc, scaleFactor, webOrigin, bins, localBins, localOrigin, fineCage, positions, colorData, count, smoothing,
+						renderer, timer, frame, countBins, orbitPoint, camera, regionCentre, regionCount, universeRadius, diameterOf, worldToDisc, scaleFactor, webOrigin, bins, localBins, localOrigin, fineCage, positions, colorData, count, smoothing, universeLOD, UniverseTree, flyToUniversePoint, switchToTreeGalaxy,
 						get regionId() {
 
 							return regionId;

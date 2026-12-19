@@ -312,19 +312,23 @@ let latticeCache = null;
 
 function boundaryInsideFraction( i, j, k ) {
 
+	// 6 x 6 x 6 cell-centred samples. A sliver of a cell can hold no sample;
+	// it then counts as empty rather than a guessed floor, because generateCell
+	// clips galaxies to the ball and finds next to none there.
+	const n = 6;
 	const cx = i * CELL_SIZE, cy = j * CELL_SIZE, cz = k * CELL_SIZE;
-	const step = CELL_SIZE / 3;
-	const base = - CELL_SIZE / 3;
+	const step = CELL_SIZE / n;
+	const base = - HALF_CELL + step / 2;
 	let inside = 0;
-	for ( let a = 0; a < 3; a ++ ) {
+	for ( let a = 0; a < n; a ++ ) {
 
 		const x = cx + base + a * step;
 		const x2 = x * x;
-		for ( let b = 0; b < 3; b ++ ) {
+		for ( let b = 0; b < n; b ++ ) {
 
 			const y = cy + base + b * step;
 			const xy2 = x2 + y * y;
-			for ( let c = 0; c < 3; c ++ ) {
+			for ( let c = 0; c < n; c ++ ) {
 
 				const z = cz + base + c * step;
 				if ( xy2 + z * z <= UNIVERSE_RADIUS_SQ ) inside ++;
@@ -335,7 +339,7 @@ function boundaryInsideFraction( i, j, k ) {
 
 	}
 
-	return inside > 0 ? inside / 27 : 1 / 54;
+	return inside / ( n * n * n );
 
 }
 

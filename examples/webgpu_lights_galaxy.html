@@ -4300,7 +4300,7 @@
 			// glows of the galaxies left out (and gas) stay within glowEdge.
 			const webFull = 180000, webKnee = 600000, webFade = 4500000, webEdge = 5000000;
 			const glowFade = 850000, glowEdge = 1050000;
-			const webBudget = 250000;
+			const webBudget = 300000;
 			let planReach = 0, lastPlanEye = null;
 			// Where the drawn galaxies end: the cell glows take over beyond it.
 			// World kly for the cell glows, survey units for the galaxies.
@@ -5131,7 +5131,7 @@
 				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
 				const distance = data.xyz.sub( webOrigin ).length().mul( surveyRadius );
 				const transfer = lightFrom( distance );
-				const energy = data.w.pow( 0.8 ).mul( 0.009 ).mul( gasLevel ).mul( skyFade ).mul( galaxyBlend ).mul( epochLight ).mul( withinReach( distance ) );
+				const energy = data.w.pow( 0.8 ).mul( 0.0045 ).mul( gasLevel ).mul( skyFade ).mul( galaxyBlend ).mul( epochLight ).mul( withinReach( distance ) );
 				const glow = varying( redshiftColour( tint, transfer ).mul( energy ).mul( localExposure ) );
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 3.2 ).exp().sub( 0.04 ).max( 0 ) );
@@ -5633,7 +5633,11 @@
 				const tint = mix( ice, vec3( 1, 0.64, 0.34 ), smoothstep( 0.94, 1, data.w.abs() ) );
 				// Brightness grows with the square of a cell's light, so the giant
 				// web's strands stand out through the depth of the whole universe.
-				const strength = data.w.pow( 8 ).mul( 0.2 ).add( 0.1 ).mul( cellLight.pow( 2 ) ).mul( 0.25 ).mul( radius.div( filtered ).pow2() );
+				// Light falls with the square of distance from the camera, so the sky's
+				// brightness per area holds as you zoom in among the cells (tuned so
+				// the whole-universe view, ~110 Gly away, is unchanged).
+				const near = float( 110000000 ).div( view.length().div( scaleFactor.mul( expansion.max( 0.001 ) ) ).max( 1 ) ).pow2().clamp( 1, 40 );
+				const strength = data.w.pow( 8 ).mul( 0.2 ).add( 0.1 ).mul( cellLight.pow( 2 ) ).mul( 0.25 ).mul( near ).mul( radius.div( filtered ).pow2() );
 				const distance = view.length().div( skyRange.mul( 0.25 ) );
 				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.58, 1.33, distance ).mul( 0.78 ).oneMinus() );
 				const transfer = lightFrom( data.xyz.sub( atlasOrigin ).length() );
@@ -6121,7 +6125,9 @@
 				skyFade.value *= 1 - atlasFade;
 				if ( atlasFade === 1 ) surveyMesh.visible = false;
 				gasMesh.visible = surveyMesh.visible && gasSetting !== 'off';
-				unresolvedMesh.visible = surveyMesh.visible;
+				// Real galaxies only: the averaged glow of the left-out ones reads as
+				// fog once the web is planned from the camera, so it stays off.
+				unresolvedMesh.visible = false;
 				homeFade.value = 1 - galaxyBlend.value;
 				// The web takes over its own exposure as the camera pulls away.
 				lightLoss.value = galaxyLights[ galaxyLight ].loss * homeFade.value;

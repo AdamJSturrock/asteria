@@ -9,6 +9,7 @@ import { createTerrain } from './AsteriaTerrain.js';
 import { createWater } from './AsteriaWater.js';
 import { createFlora } from './AsteriaFlora.js';
 import { createScatter } from './AsteriaScatter.js';
+import { createBotany, hasBotany } from './AsteriaBotany.js';
 import { createShip } from './AsteriaShip.js';
 import { createPilot } from './AsteriaPilot.js';
 import { createDrive } from './AsteriaDrive.js';
@@ -137,8 +138,9 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	const flora = solid ? createFlora( options ) : null;
-	const scatter = solid ? createScatter( options ) : null;
+	const alien = hasBotany( planet );
+	const flora = solid ? createFlora( { ...options, alien } ) : null;
+	const scatter = solid ? createScatter( { ...options, alien } ) : null;
 	const outpost = solid ? createOutpost( options ) : null;
 	const { ship, jets } = rig;
 	// Ground layers use transparent materials during the terrain crossfade.
@@ -176,6 +178,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	scene.add( shadow );
 
 	const sea = ( x, z ) => - ( x * x + z * z ) / ( radius + Math.sqrt( Math.max( 0, radius ** 2 - x ** 2 - z ** 2 ) ) );
+	const botany = alien ? createBotany( { ...options, sea } ) : null;
 	const bed = ( x, z ) => solid ? Math.max( terrain.heightAt( x, z ), outpost.heightAt( x, z ) ) : sea( x, z ) + 620;
 	const ground = ( x, z ) => wet ? Math.max( bed( x, z ), sea( x, z ) ) : bed( x, z );
 	// Sample the keel and both wings so a submerged bank or a shoal
@@ -270,7 +273,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	function draw( renderer, time, height, dt, thrust, heat, landed, extend, hover, detached, craft, submergence ) {
+	function draw( renderer, time, height, dt, thrust, reverse, heat, flow, landed, extend, hover, detached, craft, submergence ) {
 
 		const { x, y, z } = camera.position;
 		const altitude = Math.max( 0, localUp.subVectors( camera.position, globe.position ).length() - radius );
@@ -278,19 +281,20 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		const daylight = smoothstep( elevation, - 0.13, 0.08 );
 		camera.aspect = renderer.domElement.width / renderer.domElement.height;
 		camera.near = clamp( height * 0.0009, 0.065, detached ? radius * 0.01 : 2 );
-		// Only the near hemisphere can be seen. Bound the depth range by
-		// the horizon, including the recessed globe under the terrain.
+		// Reversed depth keeps sub-millimetre precision even with a distant far
+		// plane, so include the full atmosphere shell and rings without clipping.
 		const reach = altitude + 3000;
 		camera.far = Math.max( 480000, 1.5 * Math.sqrt( reach * ( reach + 2 * radius ) ) );
+		if ( renderer.reversedDepthBuffer ) camera.far = Math.max( camera.far, 1e7, altitude + 4 * radius );
 		// Rings reach far past the horizon, out to 2.25 radii from the centre.
 		if ( planet.rings ) camera.far = Math.max( camera.far, altitude + 3.3 * radius );
 		camera.updateProjectionMatrix();
 		if ( ! detached ) {
 
 			if ( ship.group.parent !== scene ) scene.add( ship.group );
-			ship.update( dt, { time, thrust, heat, landed, gear: extend, hover } );
+			ship.update( dt, { time, thrust, reverse, heat, flow, landed, gear: extend, hover } );
 			jets.update( dt, { time, altitude: height, power: landed ? 0 : ( 1 - 0.65 * submergence ) * ( 1 - smoothstep( height, 8, 200 ) ),
-				engineAngle: ship.engineAngle, thrust, heat, landed, submergence, wet: wet && bed( craft.position.x, craft.position.z ) < sea( craft.position.x, craft.position.z ) } );
+				engineAngle: ship.engineAngle, thrust, reverse, heat, landed, submergence, wet: wet && bed( craft.position.x, craft.position.z ) < sea( craft.position.x, craft.position.z ) } );
 
 		}
 
@@ -336,11 +340,13 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 			const cameraDepth = Math.max( 0, sea( x, z ) - y );
 			reef?.update( x, z, cameraDepth, time, craft.position );
 			shoals?.update( x, z, cameraDepth, time, craft.position );
-			flora.update( x, z, height, time );
-			scatter.update( x, z, height, time );
+			flora.update( x, z, height, time, craft.position );
+			scatter.update( x, z, height, time, craft.position );
 			outpost.update( x, z, height, time );
 
 		}
+
+		if ( cover > 0 || ! solid ) botany?.update( x, z, height, time, dt, { craft, sun, storm: sky.storm, daylight, submergence } );
 
 		terrain?.setFade( cover );
 		water?.setFade?.( cover );
@@ -361,7 +367,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	function dispose() {
 
-		for ( const layer of [ terrain, water, reef, shoals, flora, scatter, outpost, sky ] ) layer?.dispose();
+		for ( const layer of [ terrain, water, reef, shoals, flora, scatter, botany, outpost, sky ] ) layer?.dispose();
 		key.shadow.dispose();
 		shadowMap.dispose();
 		shadow.material.dispose();
@@ -372,29 +378,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	return { align, background, observe, inverseNorth, sun, spin: body.spin, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, scene, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
-
-}
-
-// Monotone cubic through orbital, atmospheric and final-approach waypoints.
-// Slopes are in metres per second. Log altitude avoids a stall above the clouds.
-function altitudeAt( t, orbit ) {
-
-	const profile = [
-		[ 0, orbit, 0 ], [ 3.8, 116000, - 24600 ], [ 7, 49000, - 19000 ],
-		[ 9.5, 9700, - 6600 ], [ 12, 950, - 880 ], [ 15, 56, - 38 ], [ 18, 1, 0 ]
-	];
-	for ( let i = 1; i < profile.length; i ++ ) {
-
-		const [ a, p, v ] = profile[ i - 1 ], [ b, q, w ] = profile[ i ];
-		if ( t > b ) continue;
-		const u = clamp( ( t - a ) / ( b - a ), 0, 1 );
-		const y = lerp( Math.log( p ), Math.log( q ), u * u * ( 3 - 2 * u ) );
-		return Math.exp( y + u * ( 1 - u ) * ( b - a ) * ( ( 1 - u ) * v / p - u * w / q ) ) - 1;
-
-	}
-
-	return 0;
+	return { align, background, observe, inverseNorth, sun, spin: body.spin, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, scene, ship, sky, terrain, botany, ground, sea, bed, clearance, outpost, draw, dispose };
 
 }
 
@@ -462,7 +446,7 @@ function createFlightHelp( after, onOpen ) {
 			<table>
 				<tr><th>Steer or look</th><td>Drag or arrow keys</td></tr>
 				<tr><th>Capture mouse</th><td>Double-click</td></tr>
-				<tr><th>Fly or walk</th><td>W A S D</td></tr>
+				<tr><th>Forward / reverse / strafe</th><td>W S · A D</td></tr>
 				<tr><th>Roll or bank</th><td>Q / E</td></tr>
 				<tr><th>Climb / descend</th><td>Space / X</td></tr>
 				<tr><th>Boost or run / brake</th><td>Shift / F</td></tr>
@@ -518,7 +502,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const start = new THREE.Vector3(), previous = new THREE.Vector3();
 	const aim = new THREE.Quaternion(), from = new THREE.Quaternion();
 	const chase = new THREE.Vector3();
-	let world, mode = 'idle', time = 0, phase = 0, heat = 0, thrust = 0, weather = 'auto';
+	let world, mode = 'idle', time = 0, phase = 0, heat = 0, thrust = 0, reverse = 0, weather = 'auto';
+	let mainCommand = 0, retroCommand = 0, retroThrottle = 0;
 	let yaw = 0, pitch = 0, bank = 0, transition = 0, duration = 0;
 	let dayMode = 0;
 	let speed = 0, height = 0, cockpit = false, jump = false, wheel = 0, touchLift = 0;
@@ -526,6 +511,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	let exposure, shadows, rig;
 	const craft = { position, velocity, speed: 0, dt: 0, cockpit: false, walking: false };
 	const diveFrom = new THREE.Vector3();
+	const shipFlow = new THREE.Vector3( 0, 0, - 1 ), shipForward = new THREE.Vector3();
+	const invShip = new THREE.Quaternion();
 	let waterCourse = null, submergence = 0, depth = 0, aboveBed = 0;
 	let cruising = false, cruise = false, freeLook = false, held = false;
 	let lookYaw = 0, lookPitch = 0, zoom = 1, hover = 0, throttle = 0;
@@ -666,8 +653,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 			ship.group.visible = ! cockpit;
 			ship.group.position.setScalar( 0 );
 			ship.group.quaternion.copy( facing );
-			ship.update( dt, { time, thrust, heat, landed: false, gear: false, hover: vectorThrust() } );
-			jets.update( dt, { time, altitude: height, power: 0, wet: false, engineAngle: ship.engineAngle, thrust, heat, landed: false } );
+			ship.update( dt, { time, thrust, reverse, heat, flow: shipFlow, landed: false, gear: false, hover: vectorThrust() } );
+			jets.update( dt, { time, altitude: height, power: 0, wet: false, engineAngle: ship.engineAngle, thrust, reverse, heat, landed: false } );
 
 		}
 
@@ -677,7 +664,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		camera.quaternion.copy( facing ).multiply( look );
 		if ( cockpit ) camera.position.setScalar( 0 );
 		else cameraOffset( camera.position, aspect ).applyQuaternion( camera.quaternion );
-		cabin.update( dt, { active: cockpit, heat, thrust, speed, altitude: depth > 0 ? - depth : height, time, lookYaw, lookPitch, nav: cruising ? nav : null } );
+		cabin.update( dt, { active: cockpit, heat, thrust, reverse, speed, altitude: depth > 0 ? - depth : height, time, lookYaw, lookPitch, nav: cruising ? nav : null } );
 		if ( ! cockpit && ! detached ) return;
 		const clear = renderer.autoClear;
 		renderer.autoClear = false;
@@ -697,7 +684,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	function effects( dt, warp = 0 ) {
 
 		const state = {
-			time, speed, heat, thrust, warp, mode, submergence, viewX: motion.x, viewY: motion.y, viewZ: motion.z, altitude: height, storm: weather === 'storm',
+			time, speed, heat, thrust: Math.max( thrust, reverse ), reverse, warp, mode, submergence, viewX: motion.x, viewY: motion.y, viewZ: motion.z, altitude: height, storm: weather === 'storm',
 			wet: world?.wet, atmosphere: world?.planet.atmosphere
 		};
 		soundtrack.flight( state );
@@ -731,11 +718,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		hud.dataset.mode = next;
 		hud.classList.toggle( 'cockpit', cockpit );
-		pilot.update( 0, next === 'landed' ? 'flight' : next );
+		pilot.update( 0, next === 'landed' || next === 'landing' ? 'flight' : next );
 		wheel = 0;
 		touchLift = 0;
 		velocity.setScalar( 0 );
-		const entry = mode === 'entry', walk = mode === 'walk', flight = mode === 'flight', parked = mode === 'landed';
+		const walk = mode === 'walk', flight = mode === 'flight', parked = mode === 'landed';
 		element( 'flight-weather' ).hidden = ! world.planet.atmosphere || ! world.wet && world.planet.surface !== 'cloud';
 		element( 'takeoff' ).hidden = ! parked;
 		element( 'flight-day' ).hidden = ! parked && ! walk && ! flight;
@@ -743,7 +730,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		element( 'disembark' ).hidden = ! parked;
 		element( 'board' ).hidden = ! walk;
 		element( 'orbit' ).hidden = mode === 'ascent';
-		element( 'manual' ).hidden = ! entry && mode !== 'landing';
+		element( 'manual' ).hidden = mode !== 'landing';
 		element( 'touchdown' ).hidden = ! flight || ! world.solid;
 		element( 'flight-camera' ).hidden = ! flight && ! parked;
 		lookButton.hidden = burn.hidden = ! flight && ! parked;
@@ -756,12 +743,12 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		element( 'pilot-hint' ).textContent = matchMedia( '(pointer: coarse)' ).matches ?
 			( flight || walk ? 'Drag left to move · Drag right to look' : '' ) :
 			walk ? 'WASD to walk · Drag to look · Shift to run · Space to jump · E to board' :
-				flight ? 'WASD to fly · Drag to steer · Space/X to climb or dive · Shift to boost · F to brake · T to tilt engines' :
+				flight ? 'W/S forward or reverse · A/D strafe · Drag to steer · Space/X climb or dive · Shift boost · F brake' :
 					parked ? 'Drag to look around · E to walk · Space to take off' : '';
 
 	}
 
-	function launch( body, camera, distance, land, natural = false ) {
+	function launch( body, camera, distance, land, natural = false, direct = false ) {
 
 		const returning = cruising;
 		if ( ! returning ) {
@@ -783,7 +770,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		renderer.shadowMap.enabled = true;
 		document.body.classList.add( 'piloting' );
 		hud.hidden = false;
-		time = phase = heat = thrust = yaw = bank = height = speed = 0;
+		time = phase = heat = thrust = reverse = mainCommand = retroCommand = yaw = bank = height = speed = 0;
+		shipFlow.set( 0, 0, - 1 );
 		weather = 'auto';
 		element( 'flight-weather' ).textContent = 'Weather · Auto';
 		element( 'flight-camera' ).textContent = cockpit ? 'Chase' : 'Cockpit';
@@ -805,11 +793,41 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		}
 
-		// Wheel descent over open water holds a hover instead of inventing
-		// an island. The pilot can continue into the sea from here.
+		// Direct URL links (?land= or ?lat=&lon=) open directly on site.
+		// All interactive descents start straight in manual free flight.
 		const dry = ! natural || ! world.wet || world.bed( 0, 0 ) > 1;
-		setMode( manualEntry ? 'flight' : land && world.solid && dry ? 'entry' : 'approach' );
-		element( 'manual' ).hidden = manualEntry;
+		if ( direct ) {
+
+			if ( land && world.solid && dry ) {
+
+				position.set( 0, world.ground( 0, 0 ), 0 );
+				previous.copy( position );
+				pitch = - 0.13;
+				setMode( 'landed' );
+
+			} else {
+
+				position.set( 0, world.ground( 0, 0 ) + ( world.solid ? 320 : 1200 ), 0 );
+				previous.copy( position );
+				pitch = - 0.13;
+				setMode( 'flight' );
+
+			}
+
+		} else {
+
+			setMode( 'flight' );
+			if ( ! manualEntry && world.orbit > 5000 ) {
+
+				// Give a gentle initial orbital insertion glide toward the planet
+				// while keeping 100% manual flight control from the first frame.
+				velocity.set( 0, - Math.min( world.orbit * 0.28, 3500000 ), 0 );
+
+			}
+
+		}
+
+		element( 'manual' ).hidden = true;
 
 	}
 
@@ -828,7 +846,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		pilot.update( 0, 'idle' );
 		renderer.toneMappingExposure = exposure;
 		renderer.shadowMap.enabled = shadows;
-		speed = heat = thrust = height = 0;
+		speed = heat = thrust = reverse = mainCommand = retroCommand = retroThrottle = height = 0;
 		effects( 0 );
 		onExit();
 
@@ -854,7 +872,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	function manual() {
 
-		if ( ! world || ! [ 'entry', 'approach', 'landing', 'landed' ].includes( mode ) ) return;
+		if ( ! world || ! [ 'landing', 'landed' ].includes( mode ) ) return;
 		lift = mode === 'landed';
 		if ( lift ) phase = 0;
 		pitch = clamp( pitch, - Math.PI / 2, Math.PI / 2 );
@@ -1109,7 +1127,6 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		}
 
 		if ( mode === 'flight' ) wheel = clamp( wheel + event.deltaY * 0.012, - 1, 1 );
-		else if ( event.deltaY > 0 && ( mode === 'entry' || mode === 'approach' ) ) orbit();
 		else if ( event.deltaY < 0 && mode === 'landed' ) walk();
 		else if ( event.deltaY > 0 && mode === 'walk' ) board();
 		else if ( event.deltaY > 0 && mode === 'landed' ) orbit();
@@ -1145,7 +1162,23 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		orientation.set( walk ? 0 : pitch, - yaw, 0 );
 		direction.set( input.strafe, 0, - input.forward ).applyEuler( orientation );
 		// A level heading holds depth. Strafe is lateral even while banking.
-		const air = ( 54 + 1.38 * height ) * ( input.boost ? 2.4 : 1 );
+		const h = position.y - sea( position.x, position.z );
+		const atmo = Math.max( 0, ( world.planet.atmosphere ?? 0 ) / 0.58 );
+		const atmDensity = atmo * Math.exp( - Math.max( 0, h ) / 9000 ) * ( 1 - smoothstep( h, 95000, 145000 ) );
+		const vacuum = ( 54 + 1.38 * height ) * ( input.boost ? 2.4 : 1 );
+		// Realistic atmospheric drag slows orbital descent as air thickens.
+		// Climbing straight out retains extra rocket authority to clear orbit.
+		let air = vacuum;
+		if ( ! walk && atmDensity > 1e-7 ) {
+
+			const atmoBase = ( input.boost ? 4400 : 2200 ) / Math.pow( atmDensity, 0.32 );
+			const intentLen = Math.hypot( direction.x, direction.y + input.lift, direction.z );
+			const climbRate = intentLen > 1e-4 ? ( direction.y + input.lift ) / intentLen : 0;
+			const climbFactor = smoothstep( climbRate, 0.2, 0.85 );
+			air = Math.min( vacuum, lerp( atmoBase, vacuum, climbFactor * 0.72 ) );
+
+		}
+
 		// Speed up in open water and ease back to manoeuvring speed as
 		// either the surface or the seabed comes into range.
 		const offshore = smoothstep( Math.min( depth, aboveBed ), 190, 850 );
@@ -1154,10 +1187,42 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( ! walk ) direction.y += input.lift * lerp( 1, 0.78 + 0.22 * offshore, submergence );
 		const forwardBurn = smoothstep( Math.max( 0, input.forward ), 0.05, 0.95 );
 		hover = ( 1 - smoothstep( height, 65, 1900 ) ) * ( 1 - forwardBurn * ( 1 - Math.max( 0, input.lift ) ) );
+		const commanded = direction.lengthSq() > 0;
 		direction.clampLength( 0, 1 ).multiplyScalar( limit );
+		shipForward.set( 0, 0, - 1 ).applyEuler( orientation );
+		const forwardSpeed = velocity.dot( shipForward );
+		retroCommand = walk ? 0 : input.brake ? clamp( Math.max( forwardSpeed, speed * 0.4 ) / 35, 0, 1 ) : clamp( - input.forward, 0, 1 );
+		mainCommand = walk || input.brake ? 0 : Math.min( 1, Math.max( 0, input.forward ) + Math.abs( input.strafe ) * 0.65 + Math.abs( input.lift ) * 0.75 );
 		const fall = velocity.y;
-		const response = input.brake ? 19 : walk || direction.lengthSq() === 0 ? 10 : 6.5;
+		const dragTone = Math.pow( atmDensity, 0.35 );
+		const coastResponse = walk ? 10 : lerp( 10, 1.5 + 5.5 * dragTone, smoothstep( height, 1500, 12000 ) );
+		const aerobraking = ! walk && submergence === 0 && atmDensity > 1e-7 && velocity.length() > air * 1.02;
+		const response = input.brake ? 19 :
+			retroCommand > 0.1 && forwardSpeed > 15 ? 12 :
+				! commanded ? coastResponse : 6.5;
 		velocity.lerp( direction, 1 - Math.exp( - dt * response ) );
+		// Realistic atmospheric aerobraking sheds excess orbital entry velocity
+		// as air density rises, preventing the ship from tunneling past the sky.
+		if ( aerobraking ) {
+
+			const currentSpeed = velocity.length();
+			if ( currentSpeed > air ) {
+
+				const brakeRate = 5.5 + 14 * dragTone;
+				const nextSpeed = air + ( currentSpeed - air ) * Math.exp( - dt * brakeRate );
+				velocity.multiplyScalar( nextSpeed / currentSpeed );
+
+			}
+
+		}
+
+		// Bound single-frame descent fraction so high-speed dives never skip the atmosphere.
+		if ( ! walk && velocity.y < 0 && height > 200 ) {
+
+			const maxDescent = Math.max( 120, height * 0.28 ) / Math.max( dt, 0.001 );
+			if ( - velocity.y > maxDescent ) velocity.multiplyScalar( maxDescent / - velocity.y );
+
+		}
 		if ( walk ) {
 
 			const jumpNow = input.lift > 0 && ! jump && position.y < ground( position.x, position.z ) + 0.03;
@@ -1234,18 +1299,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	function course( dt ) {
 
-		const { orbit: far, ground, solid } = world;
-		if ( mode === 'entry' || mode === 'approach' ) {
-
-			phase = reduce.matches ? 18 : Math.min( 18, phase + dt );
-			if ( mode === 'approach' ) phase = Math.min( phase, solid ? 13.3 : 10.2 );
-			const progress = solid ? smoothstep( phase, 6.6, 15.1 ) : smoothstep( phase, 6.7, 11.4 );
-			pitch = lerp( - Math.PI / 2, - 0.13, progress );
-			position.y = ground( 0, 0 ) + altitudeAt( phase, far - ground( 0, 0 ) + 1 );
-			if ( mode === 'approach' && phase >= ( solid ? 13.3 : 10.2 ) ) manual();
-			else if ( phase >= 18 ) setMode( 'landed' );
-
-		} else if ( mode === 'landing' ) {
+		const { orbit: far, ground } = world;
+		if ( mode === 'landing' ) {
 
 			phase += dt;
 			const u = smoothstep( phase, 0, clamp( 2 + Math.log1p( Math.max( 0, startHeight ) ) * 0.6, homeSite ? 10 : 3, 13 ) );
@@ -1300,8 +1355,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		facing.setFromEuler( orientation );
 		// The chase camera looks over the bow without pitching the ship
 		// into the seabed. Reduce lateral roll for an easier horizon.
-		const viewPitch = pitch - ( cockpit ? 0 : 0.23 * submergence * Math.cos( pitch ) );
-		aim.setFromEuler( orientation.set( viewPitch, - yaw, - bank * ( cockpit ? 1 : 0.42 ) ) ).multiply( look );
+		const buffet = ! reduce.matches && ! parked && submergence === 0 && heat > 0.08 ? ( heat - 0.08 ) * 0.0045 : 0;
+		const tremorPitch = buffet * ( Math.sin( time * 29 ) + 0.6 * Math.sin( time * 47 ) );
+		const tremorRoll = buffet * ( Math.cos( time * 33 ) + 0.5 * Math.sin( time * 53 ) );
+		const viewPitch = pitch - ( cockpit ? 0 : 0.23 * submergence * Math.cos( pitch ) ) + tremorPitch;
+		aim.setFromEuler( orientation.set( viewPitch, - yaw, - bank * ( cockpit ? 1 : 0.42 ) + tremorRoll ) ).multiply( look );
 		if ( ! walk ) {
 
 			ship.group.position.copy( position );
@@ -1332,7 +1390,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	const labels = { landed: 'Touchdown', walk: 'On foot', flight: 'Free flight', ascent: 'Returning to orbit', landing: 'Landing', entry: 'Descent', approach: 'Approach' };
+	const labels = { landed: 'Touchdown', walk: 'On foot', flight: 'Free flight', ascent: 'Returning to orbit', landing: 'Landing' };
 	function display() {
 
 		const { x, z } = position;
@@ -1359,6 +1417,9 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		hud.dataset.z = z.toFixed( 2 );
 		hud.dataset.altitude = height.toFixed( 2 );
 		hud.dataset.depth = depth.toFixed( 2 );
+		hud.dataset.speed = speed.toFixed( 2 );
+		hud.dataset.heat = heat.toFixed( 3 );
+		hud.dataset.reverse = reverse.toFixed( 3 );
 		element( 'flight-status' ).textContent = waterCourse ? waterCourse.surface ? 'Surfacing' : 'Diving' :
 			depth > 0 ? 'Submerged · ' + range( aboveBed ) + ' above bed' : submergence > 0 ? 'Waterline' : labels[ mode ];
 		element( 'height-label' ).textContent = depth > 0 ? 'Depth' : 'Altitude';
@@ -1433,9 +1494,10 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		element( 'orbit' ).textContent = 'Exit flight';
 		element( 'orbit' ).setAttribute( 'aria-keyshortcuts', 'Escape' );
 		element( 'pilot-hint' ).textContent = matchMedia( '(pointer: coarse)' ).matches ?
-			'Drag left to fly · Drag right to look · Tap a destination' : 'WASD to fly · Drag to steer · Space/X to climb or dive · Shift to boost · T to tilt engines';
+			'Drag left to fly · Drag right to look · Tap a destination' : 'W/S forward or reverse · A/D strafe · Drag to steer · Space/X climb or dive · Shift boost · F brake';
 		pilot.update( 0, mode );
-		heat = hover = 0;
+		heat = hover = reverse = retroThrottle = 0;
+		shipFlow.set( 0, 0, - 1 );
 
 	}
 
@@ -1601,7 +1663,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		direction.set( input.strafe, 0, - input.forward ).applyQuaternion( facing );
 		radial.multiplyScalar( Math.exp( rate * outward ) ).addScaledVector( direction, distance * rate ).clampLength( min, max );
 		camera.position.copy( target ).add( radial );
-		throttle = Math.min( 1, Math.abs( outward ) + direction.length() );
+		retroThrottle = input.brake ? 0.7 : Math.max( 0, - input.forward );
+		throttle = input.brake ? 0 : Math.min( 1, Math.abs( outward ) + Math.max( 0, input.forward ) + Math.abs( input.strafe ) * 0.8 );
 		const range = radial.length();
 		if ( range >= max * 0.999999 && outward > 0 ) {
 
@@ -1665,7 +1728,9 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		nav.up.subVectors( camera.position, target ).normalize();
 		nav.detail = countdown || ( settled ? 'PERIOD ' + ( tau / circular.omega / 60 ).toFixed( 1 ) + ' min' : travelling ? 'IN TRANSIT' : 'FREE FLIGHT' );
 		motion.normalize().applyQuaternion( delta.copy( camera.quaternion ).invert() );
-		thrust = damp( thrust, settled || turning ? 0 : 0.11 + 0.89 * throttle, 4.5, dt );
+		reverse = damp( reverse, settled || turning || travelling ? 0 : retroThrottle, 7, dt );
+		thrust = damp( thrust, settled || turning ? 0 : ( retroThrottle > 0.1 ? 0.06 : 0.11 + 0.89 * throttle ), 4.5, dt );
+		shipFlow.set( 0, 0, - 1 );
 		const cruiseTrail = ! travelling && ! circular ? smoothstep( speed, 3e6, 3e8 ) * throttle * 0.4 : 0;
 		effects( dt, Math.max( warp, cruiseTrail ) );
 		drawRig( dt, true, camera.aspect );
@@ -1673,6 +1738,9 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		orbitButton.hidden = ! local || !! moon;
 		hud.dataset.radialFacing = forward.set( 0, 0, - 1 ).applyQuaternion( facing ).dot( nav.up ).toFixed( 4 );
 		hud.dataset.altitude = height.toFixed( 2 );
+		hud.dataset.speed = speed.toFixed( 2 );
+		hud.dataset.heat = '0';
+		hud.dataset.reverse = reverse.toFixed( 3 );
 		element( 'height-label' ).textContent = local ? 'Altitude' : 'Range';
 		element( 'flight-alt' ).textContent = distanceLabel( height );
 		element( 'flight-speed' ).textContent = settled ? ( speed / 1000 ).toFixed( 2 ) + ' km/s' : distanceLabel( speed ) + '/s';
@@ -1692,7 +1760,13 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		}
 
-		const input = mode === 'walk' || mode === 'flight' || mode === 'landed' ? readInput( dt ) : pilot.update( dt, mode );
+		const input = mode === 'walk' || mode === 'flight' || mode === 'landed' || mode === 'landing' ? readInput( dt ) : pilot.update( dt, mode );
+		if ( mode === 'landing' && ( input.forward || input.strafe || input.lift || input.roll || input.brake || input.yaw || input.pitch ) ) {
+
+			manual();
+
+		}
+
 		if ( mode === 'flight' || mode === 'walk' ) steer( Math.min( 0.1, dt ), input );
 		else if ( ! course( dt ) ) {
 
@@ -1723,8 +1797,26 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		const density = world.planet.atmosphere / 0.58 * Math.exp( - Math.max( 0, h ) / 8200 ) * ( 1 - smoothstep( h, 90000, 135000 ) );
 		const flux = Math.sqrt( density ) * ( Math.min( speed, 40000 ) / 5700 ) ** 3;
 		heat = damp( heat, 1 - Math.exp( - flux ), flux > heat ? 4 : 1.2, dt );
-		thrust = mode === 'landed' || mode === 'walk' ? 0 : 0.15 + 0.85 * smoothstep( speed, 0, lerp( 260, 154, submergence ) );
+		const landed = mode === 'landed' || mode === 'walk';
+		const targetReverse = mode === 'flight' && retroCommand > 0.01 ? ( 0.35 + 0.65 * retroCommand ) * ( input.boost ? 1 : 0.85 ) : 0;
+		reverse = damp( reverse, targetReverse, 11, dt );
+		const targetThrust = landed ? 0 :
+			mode === 'flight' && ( retroCommand > 0.1 || input.brake ) ? 0.08 * ( 1 - retroCommand ) :
+				0.15 + 0.85 * Math.max( mode === 'flight' ? mainCommand * 0.85 : 0, smoothstep( speed, 0, lerp( 260, 154, submergence ) ) );
+		thrust = landed ? 0 : damp( thrust, targetThrust, 8, dt );
 		pose( dt );
+		const detached = height >= 4000;
+		if ( speed > 1 ) {
+
+			invShip.copy( detached ? facing : world.ship.group.quaternion ).invert();
+			shipFlow.copy( motion ).normalize().applyQuaternion( invShip );
+
+		} else {
+
+			shipFlow.set( 0, 0, - 1 );
+
+		}
+
 		motion.normalize().applyQuaternion( delta.copy( world.camera.quaternion ).invert() );
 		if ( mode === 'flight' && ( h >= world.radius * 1.93 && velocity.y > 0 || Math.hypot( x, z ) > world.radius * 0.23 ) ) {
 
@@ -1741,19 +1833,26 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		renderer.autoClear = false;
 		renderer.clearDepth();
 
-		const detached = height >= 4000;
-		const landed = mode === 'landed' || mode === 'walk';
 		const extend = submergence === 0 && ! waterCourse && height < 95 && ( mode !== 'flight' && mode !== 'ascent' || mode === 'flight' && lift && phase < 0.7 );
 		craft.speed = speed;
 		craft.dt = dt;
 		craft.cockpit = cockpit;
 		craft.walking = mode === 'walk';
-		world.draw( renderer, time, height, dt, thrust, heat, landed, extend, vectorThrust(), detached, craft, submergence );
+		world.draw( renderer, time, height, dt, thrust, reverse, heat, shipFlow, landed, extend, vectorThrust(), detached, craft, submergence );
 		renderer.autoClear = clear;
 		drawRig( dt, detached, world.camera.aspect );
 		effects( dt );
 		display();
 		return true;
+
+	}
+
+	// Allow manual flight input to immediately override interplanetary cruise warps.
+	function interrupt( dt ) {
+
+		if ( ! cruising ) return false;
+		const input = pilot.update( Math.min( dt, 0.1 ), 'flight' );
+		return Boolean( input.forward || input.strafe || input.lift || input.roll || input.brake || input.yaw || input.pitch );
 
 	}
 
@@ -1764,7 +1863,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, update, dayRate, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get frame() {
+	return { launch, update, dayRate, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, interrupt, heading: () => world ? facing.clone().premultiply( world.inverseNorth ) : facing.clone(), get frame() {
 
 		// The flight's own scene, for drawing things beside the ship. Its axes
 		// are the host's turned by the inverse of inverseNorth, in metres.
@@ -1777,7 +1876,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	}, get site() {
 
 		// For regression tests and captures. The pilot may be moved through it.
-		return world ? { position, velocity, terrain: world.terrain, sun: world.sun, sea: world.sea, aim( heading, tilt ) {
+		return world ? { position, velocity, terrain: world.terrain, botany: world.botany, sun: world.sun, sea: world.sea, aim( heading, tilt ) {
 
 			yaw = heading;
 			pitch = tilt;

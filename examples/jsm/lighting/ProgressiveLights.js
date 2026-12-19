@@ -52,6 +52,7 @@ class ProgressiveLights {
 		const resolving = members > 1;
 		const footprint = uniform( 1 );
 		const extent = uniform( radius );
+		const reversed = uniform( 0 );
 		const deep = leaves > 1;
 		const fine = uniform( 1 );
 		const format = deep ? 'uvec4' : 'uvec2';
@@ -87,8 +88,10 @@ class ProgressiveLights {
 
 			const i = instanceIndex;
 			const clip = projection.mul( vec4( emitter( i ).position, 1 ) ).toVar();
+			const minZ = extent.negate().mul( reversed.oneMinus() );
+			const maxZ = clip.w.add( extent.mul( reversed ) );
 			const visible = clip.xy.abs().lessThan( margin.mul( clip.w ).add( padding ) ).all()
-				.and( clip.z.greaterThanEqual( extent.negate() ) ).and( clip.z.lessThanEqual( clip.w ) );
+				.and( clip.z.greaterThanEqual( minZ ) ).and( clip.z.lessThanEqual( maxZ ) );
 
 			If( visible, () => {
 
@@ -258,6 +261,7 @@ class ProgressiveLights {
 		this._margin = margin;
 		this._padding = padding;
 		this._extent = extent;
+		this._reversed = reversed;
 		this._scale = scale;
 		this._density = density;
 		this._fraction = budget / count;
@@ -360,6 +364,7 @@ class ProgressiveLights {
 
 		camera.updateWorldMatrix( true, false );
 		this._projection.value.multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse );
+		this._reversed.value = camera.reversedDepth ? 1 : 0;
 		this._margin.value.set( 1 + 84 / ( height * camera.aspect ), 1 + 84 / height );
 		const m = camera.projectionMatrix.elements;
 		this._padding.value.set( Math.hypot( m[ 0 ], this._margin.value.x ), Math.hypot( m[ 5 ], this._margin.value.y ) ).multiplyScalar( this._extent.value );

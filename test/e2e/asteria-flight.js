@@ -411,9 +411,35 @@ try {
 	assert.equal( ( await advance( 5 ) ).planet, 'Earth' );
 	assert.equal( await page.$eval( '#system-planet-2', b => b.dataset.moons ), '1' );
 	await page.click( '#land-planet' );
-	const arrival = await advance( 6 );
-	assert.equal( arrival.mode, 'entry' );
+	const arrival = await advance( 0.5, 0.1 );
+	assert.equal( arrival.mode, 'flight', 'Planet descent must start directly in free flight' );
 	assert( Number( arrival.altitude ) > 10000 );
+	// Dive manually through orbit into the atmosphere and verify reentry heating
+	// and atmospheric drag slowdown, then test reverse thrusters.
+	await page.keyboard.down( 'w' );
+	await page.keyboard.down( 'Shift' );
+	let peakHeat = 0, upperSpeed = 0, lowerSpeed = 0;
+	for ( let step = 0; step < 36; step ++ ) {
+
+		const snap = await advance( 0.25, 0.05 );
+		const alt = Number( snap.altitude ), spd = Number( snap.speed );
+		peakHeat = Math.max( peakHeat, Number( snap.heat ) );
+		if ( alt > 50000 && alt < 110000 && upperSpeed === 0 ) upperSpeed = spd;
+		if ( alt > 4000 && alt < 18000 && lowerSpeed === 0 ) lowerSpeed = spd;
+		if ( alt < 1800 ) break;
+
+	}
+
+	await page.keyboard.up( 'Shift' );
+	await page.keyboard.up( 'w' );
+	assert( peakHeat > 0.25, 'Reentry heating should ignite during atmospheric descent: ' + peakHeat );
+	assert( upperSpeed > lowerSpeed * 2 && lowerSpeed > 0, 'Atmospheric drag should slow descent (' + upperSpeed + ' -> ' + lowerSpeed + ')' );
+	// Engage reverse thrusters and confirm retro thrust fires and slows/reverses motion.
+	await page.keyboard.down( 's' );
+	const retro = await advance( 0.6, 0.05 );
+	await page.keyboard.up( 's' );
+	assert( Number( retro.reverse ) > 0.3, 'Reverse thrusters should fire when holding S: ' + retro.reverse );
+	await page.click( '#touchdown' );
 	assert.equal( ( await advance( 14 ) ).mode, 'landed' );
 	// The ground turns under the real sun. A minute on foot is an hour of the
 	// planet's day, and the light points at the star drawn in the sky.

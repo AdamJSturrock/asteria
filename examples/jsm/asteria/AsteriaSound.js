@@ -127,7 +127,7 @@ export function createFlightAudio( context, output = context.destination ) {
 	let buffer, active, disposed = false, armed = false, next = 0;
 
 	function update( {
-		warp = 0, heat = 0, speed = 0, thrust = 0, altitude = 0, mode = 'idle',
+		warp = 0, heat = 0, speed = 0, thrust = 0, reverse = 0, altitude = 0, mode = 'idle',
 		storm = 0, wet = false, atmosphere = wet ? .58 : .25, submergence = 0
 	} ) {
 
@@ -160,6 +160,7 @@ export function createFlightAudio( context, output = context.destination ) {
 
 		const flight = mode === 'flight';
 		const engine = flight ? thrust : 0;
+		const retro = flight ? reverse : 0;
 		const velocity = Math.min( 1, Math.log10( 1 + Math.abs( speed ) ) / 9 );
 		const gust = .69 + .19 * Math.sin( now * .81 ) + .12 * Math.sin( now * 1.43 );
 		const swell = .5 + .5 * Math.sin( now * 1.04 + .74 * Math.sin( now * .44 ) );
@@ -173,16 +174,16 @@ export function createFlightAudio( context, output = context.destination ) {
 		const water = Math.max( 0, Math.min( 1, submergence ) );
 		const dry = 1 - water;
 		const hum = flight ? water * ( .012 + .022 * engine ) : 0;
-		const pitch = ( 42 + 23 * engine + 11 * velocity + 39 * warp ) * ( 1 - .18 * water );
+		const pitch = ( 42 + 23 * engine + 14 * retro + 11 * velocity + 39 * warp ) * ( 1 - .18 * water );
 		const harmonic = 3.01 * pitch * dry + ( 2.013 * pitch + .74 + .26 * swell ) * water;
 
 		active.bass( now, pitch, ( flight ? .012 : 0 ) + .029 * engine + .025 * warp );
 		active.drive( now, pitch * 2.013, ( .013 * engine + .011 * warp ) * ( 1 - .68 * water ) );
 		active.harmonic( now, harmonic, .024 * warp * warp * dry + hum );
-		active.air( now, 190 + ( 570 * weather + 1630 * warp + 2370 * heat + 520 * rush ) * dry + 115 * engine * water,
-			( .19 * weather + .076 * engine + .15 * warp + .2 * heat + .12 * rush + .06 * surf ) * dry + .069 * water );
-		active.foam( now, 510 + ( 1380 * swell + 1950 * heat + 1700 * warp ) * dry + 210 * engine * water,
-			( .083 * surf + .074 * weather * storm + .135 * heat + .055 * warp ) * dry + hum * swell );
+		active.air( now, 190 + ( 570 * weather + 1630 * warp + 2370 * heat + 520 * rush + 480 * retro ) * dry + 115 * engine * water,
+			( .19 * weather + .076 * engine + .065 * retro + .15 * warp + .2 * heat + .12 * rush + .06 * surf ) * dry + .069 * water );
+		active.foam( now, 510 + ( 1380 * swell + 1950 * heat + 1700 * warp + 620 * retro ) * dry + 210 * engine * water,
+			( .083 * surf + .074 * weather * storm + .135 * heat + .045 * retro + .055 * warp ) * dry + hum * swell );
 
 	}
 

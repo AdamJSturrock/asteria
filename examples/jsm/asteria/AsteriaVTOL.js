@@ -62,11 +62,12 @@ export function createVTOL( group ) {
 	group.add( root );
 
 	const clock = uniform( 0 ), heat = uniform( 0 );
-	const lift = uniform( 0 ), main = uniform( 0 );
+	const lift = uniform( 0 ), main = uniform( 0 ), retro = uniform( 0 );
 	const box = new THREE.BoxGeometry( 2, 2, 1 ).translate( 0, 0, 0.5 );
 	const immersion = uniform( 0 );
 	const front = exhaust( clock, heat, lift, immersion );
 	const rear = exhaust( clock, heat, main, immersion );
+	const reverseExhaust = exhaust( clock, heat, retro, immersion );
 	const ports = new THREE.InstancedMesh( new THREE.CircleGeometry( 0.38, 32 ).rotateX( Math.PI / 2 ), new THREE.MeshBasicMaterial(), 2 );
 	ports.name = 'Lift cores';
 	ports.visible = false;
@@ -74,16 +75,32 @@ export function createVTOL( group ) {
 
 	const frame = new THREE.Object3D();
 	const jets = [], impacts = [];
-	for ( let i = 0; i < 4; i ++ ) {
+	for ( let i = 0; i < 8; i ++ ) {
 
-		const jet = new THREE.Mesh( box, i < 2 ? front : rear );
-		jet.name = i < 2 ? 'Forward lift jet' : 'Vectoring exhaust';
+		const jet = new THREE.Mesh( box, i < 2 ? front : i < 4 ? rear : reverseExhaust );
+		jet.name = i < 2 ? 'Forward lift jet' : i < 4 ? 'Vectoring exhaust' : 'Reverse thruster';
 		jet.visible = false;
-		jet.position.set( i % 2 ? 2.39 : - 2.39, 0.693, 0.16 );
-		if ( i < 2 ) ports.setMatrixAt( i, frame.matrix.makeTranslation( jet.position.x, 0.695, 0.16 ) );
+		const side = i % 2 ? 1 : - 1;
+		if ( i < 4 ) {
+
+			jet.position.set( side * 2.39, 0.693, 0.16 );
+			if ( i < 2 ) ports.setMatrixAt( i, frame.matrix.makeTranslation( jet.position.x, 0.695, 0.16 ) );
+			impacts.push( new THREE.Vector3() );
+
+		} else if ( i < 6 ) {
+
+			jet.position.set( side * 2.39, 1.58, - 1.94 );
+			jet.rotation.y = Math.PI - side * 0.38;
+
+		} else {
+
+			jet.position.set( side * 5.35, 1.74, 2.82 );
+			jet.rotation.y = Math.PI - side * 0.24;
+
+		}
+
 		root.add( jet );
 		jets.push( jet );
-		impacts.push( new THREE.Vector3() );
 
 	}
 
@@ -132,9 +149,10 @@ export function createVTOL( group ) {
 		let count = 0;
 		for ( let i = 0; i < bubbles.instanceMatrix.count; i ++ ) {
 
-			const jet = jets[ i % 4 ];
+			const slot = i % 8;
+			const jet = jets[ slot ];
 			if ( ! jet.visible ) continue;
-			const strength = i % 4 < 2 ? lift.value : main.value;
+			const strength = slot < 2 ? lift.value : slot < 4 ? main.value : retro.value;
 			const seed = i * 2.39996;
 			const age = euclideanModulo( time * ( 0.71 + i % 7 * 0.058 ) + i * 0.61803, 1 );
 			const spread = ( 0.17 + 0.69 * age ) * ( 0.75 + 0.25 * Math.sin( seed * 3 ) );
@@ -154,7 +172,7 @@ export function createVTOL( group ) {
 	}
 
 	function update( dt, {
-		time, altitude, power, wet, thrust = 0, heat: temperature = 0, landed = false,
+		time, altitude, power, wet, thrust = 0, reverse = 0, heat: temperature = 0, landed = false,
 		engineAngle = joint?.rotation.x ?? Math.PI / 2, submergence = 0
 	} ) {
 
@@ -168,9 +186,11 @@ export function createVTOL( group ) {
 		const active = landed ? 0 : Math.max( water, ramp( clearance, 0, 0.08 ) );
 		const hover = clamp( power, 0, 1 ) * active;
 		const cruise = clamp( thrust, 0, 1 ) * active;
+		const braking = clamp( reverse, 0, 1 ) * active;
 		const contact = ( 1 - ramp( clearance, 0.6, 8 ) ) * ( 1 - ramp( water, 0, 0.65 ) );
 		lift.value = damp( lift.value, hover, 11, dt );
 		main.value = damp( main.value, Math.max( hover * vertical, cruise ), 14, dt );
+		retro.value = damp( retro.value, braking, 16, dt );
 		heat.value = damp( heat.value, clamp( temperature, 0, 1 ) * ( 1 - water ), 7, dt );
 		clock.value = time;
 		ports.visible = lift.value > 0.005;
@@ -180,7 +200,7 @@ export function createVTOL( group ) {
 		// thrust axis onto the tangent plane under the landing gear.
 		group.getWorldQuaternion( rotation );
 		let haze = 0;
-		for ( let i = 0; i < jets.length; i ++ ) {
+		for ( let i = 0; i < 4; i ++ ) {
 
 			const jet = jets[ i ];
 			const aft = i >= 2;
@@ -213,9 +233,24 @@ export function createVTOL( group ) {
 
 		}
 
+		// Forward-facing retro-thrusters on the twin pod bows and wingtip pylons.
+		for ( let i = 4; i < 8; i ++ ) {
+
+			const jet = jets[ i ];
+			const inner = i < 6;
+			const level = retro.value;
+			const pulse = 1 + 0.05 * Math.sin( 27 * time + i ) + 0.035 * Math.cos( 43 * time + 3 * i );
+			const airLength = ( inner ? 1.1 + level * 6.4 : 0.85 + level * 4.8 ) * pulse;
+			const wakeLength = ( inner ? 1.35 : 1.0 ) * ( 0.42 + level * 0.58 ) * pulse;
+			const width = ( inner ? 0.92 : 0.72 ) * ( 0.74 + 0.26 * level );
+			jet.visible = level > 0.005;
+			jet.scale.set( width, width, THREE.MathUtils.lerp( airLength, wakeLength, water ) );
+
+		}
+
 		rotation.invert();
 		wash.visible = haze > 0.006 && contact > 0;
-		bubbles.visible = water > 0.002 && ( ports.visible || jets[ 2 ].visible );
+		bubbles.visible = water > 0.002 && ( ports.visible || jets[ 2 ].visible || jets[ 4 ].visible );
 		if ( bubbles.visible ) updateBubbles( time );
 		if ( ! wash.visible ) return;
 
@@ -250,6 +285,7 @@ export function createVTOL( group ) {
 		box.dispose();
 		front.dispose();
 		rear.dispose();
+		reverseExhaust.dispose();
 		for ( const mesh of [ ports, wash, bubbles ] ) {
 
 			mesh.geometry.dispose();

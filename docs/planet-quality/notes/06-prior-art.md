@@ -119,6 +119,7 @@ How it looks: eye-level grass with layered hills is the best open, licensed grou
 | [threejs-procedural-planets](https://github.com/dgreenheck/threejs-procedural-planets) | MIT, 307, 2025-02-03 | One sphere, noise shader, sprite clouds | Stylised globe, no landing | Nothing new |
 | [ProceduralTerrain_Part10](https://github.com/simondevyoutube/ProceduralTerrain_Part10), [Quick_3D_MMORPG](https://github.com/simondevyoutube/Quick_3D_MMORPG) | MIT, 62 and 490, 2022 to 2023 | Cube-sphere quadtree in workers, WebGL | Dated | Teaching only |
 | [False Earth](https://github.com/momentchan/false-earth) | MIT, README asks for credit; the astronaut model is bought. 173, 2026-07-04 **[doc]** | TSL compute grass, not a planet | Beautiful grass field | Grass clumping and wind. Not the model |
+| [Pinionfall](https://dev.pinionfall.com/) (`@3merillon`) | Commercial source licence (owner gave permission to inspect) **[doc]** | 800 m RPG planets: GPU Manifold Dual Contouring on single-cut octree, infinite-far Reversed-Z (`depth32float`), visibility buffer, separated cirrus layer, LUT air, volumetric clouds | Strong RPG worlds & ground-to-orbit | Reversed-Z sequencing & depth-read traps, split-derived morph bands, last-sibling queue priority, px/s pop census, WGSL `select()`/inlining gotchas. Skip MDC for Asteria's 6,371 km heightfield planets unless caves/overhangs are added |
 | [terrain-kit](https://github.com/vibegameengine/terrain-kit) | MIT, 0, 2026-11-08. three >= 0.185 **[doc]** | GPU-selected quadtree, flat | Not shown | Small TSL example of GPU selection |
 | the-matrix | MIT, already used by Asteria | Real Earth, one fixed valley | - | Its planet quadtree is still on its roadmap |
 
@@ -269,6 +270,10 @@ Classes: **USE** (MIT, BSD, Apache, public domain; keep the notice). **CONDITION
 | lagrange (EepyBerry) | "I'm So Tired" no-resale licence | INFORMS | Nothing |
 | Space Engineers source | EULA | INFORMS | Nothing |
 | Unity Asset Store content, Shadertoy without a stated licence | Store EULA **[mem]**, CC BY-NC-SA 3.0 **[mem]** | INFORMS | Nothing |
+| Pinionfall devlogs (Reversed-Z + Infinite Far, Manifold Dual Contouring) | Copyright blog | INFORMS | Reversed-Z + infinite far, split-derived morph bands, hysteresis, speculative pre-gen, single-pass scratch bake |
+| mote (`3merillon/mote`) | MIT | USE (ideas) | Procedural GPU Gaussian-splat Earth (29 levels, 60,000 km to 1.4 mm). Requires Chrome/Edge 157+ 64-bit atomics + RTX-class desktop GPU (no Safari/Firefox/M1/mobile), so not a direct fit for Asteria's cross-browser target |
+| lightweightvk_ai (`corporateshark/lightweightvk_ai`) | MIT | USE (ideas) | Block-level forest scatter culling (96 m blocks vs view + shadow), trimmed octahedral impostor cards (3-view soft blend), far-cascade shadow caching, Hi-Z/mesh-shader stem+leaf culling (Vulkan 1.3; compute + indirect draw equivalent in WebGPU) |
+| GeoloJS (`maxliebscher/GeoloJS`) | MIT | USE (worker templates) | Procedural Three.js rocks, stratified waterfront cliffs and boulders with geological wear. Best used via Web Worker baking 6–8 multi-LOD templates per planet on landing + GPU instancing (exact same architecture as `AsteriaBotany.worker.js`) |
 | KSP2, SpaceEngine, Outerra posts; game talks | Copyright | INFORMS | Techniques only |
 
 README and licence file disagreements: False Earth (MIT file, README adds a credit request), pixel-biosphere (README splits code and art, and an `ASSETS.md` backs it), Cosmos Journeyer (AGPL overall, one Apache package), bevy_terrain (GitHub shows only Apache), Pioneer (GPL-3 in README, no top-level file).

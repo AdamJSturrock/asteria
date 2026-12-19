@@ -822,6 +822,7 @@
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
 			import { TODAY, END, ageToTrack, emissionAt, eventHorizonAt, expansionAt, fadingAt, hubbleRadiusAt, stellarFraction, trackToAge } from 'three/addons/asteria/AsteriaCosmos.js';
 			import { createHorizons } from 'three/addons/asteria/AsteriaHorizon.js';
+			import { createGalacticNebulae, createProtostarCradle } from 'three/addons/asteria/AsteriaNebulae.js';
 			import {
 				context, highpModelViewMatrix, highpModelNormalViewMatrix,
 				atan, wgslFn, If, Loop, atomicLoad, atomicMin, atomicStore, attributeArray, cameraPosition, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
@@ -1648,6 +1649,15 @@
 
 				}
 
+				if ( ! old && roll > 0.985 ) {
+
+					// Active Class I protostar (YSO) still accreting inside its natal molecular cloud.
+					const p = profile( 'YSO I', 'Protostar', Math.round( ( 3200 + 1800 * u ) / 50 ) * 50, 1.8 + 2.4 * v, 0.75 + 2.6 * u );
+					p.protostar = true;
+					return p;
+
+				}
+
 				// Interpolate mass along the same Pecaut & Mamajek sequence as radius.
 				const masses = [ 0.09, 0.162, 0.37, 0.57, 0.70, 0.88, 1, 1.33, 1.88, 2.18, 4.7, 7.3, 17.7 ];
 				const value = Number.isFinite( spark ) ? Math.min( 1, Math.max( 0, spark ) ) : 0;
@@ -2301,7 +2311,7 @@
 
 			worldToDisc.value.copy( discFrame( currentGalaxy ) ).transpose();
 			camera.up.copy( north ).applyMatrix3( worldToDisc.value );
-			const renderer = new THREE.WebGPURenderer();
+			const renderer = new THREE.WebGPURenderer( { reversedDepthBuffer: true } );
 			renderer.toneMapping = THREE.ACESFilmicToneMapping;
 			scene.background = new THREE.Color( 0x03050d );
 			let controls = createControls();
@@ -2424,6 +2434,8 @@
 			const restFrame = uniform( 0 );
 			let rebuild = true;
 
+			let galacticNebulae = null;
+
 			function applyDesign() {
 
 				const profile = galaxyProfile( currentGalaxy );
@@ -2464,6 +2476,19 @@
 				palette[ 5 ].copy( palette[ 4 ] ).lerp( white, 0.48 );
 				palette[ 6 ].set( design.knots );
 				palette[ 7 ].copy( palette[ 4 ] ).lerp( palette[ 6 ], 0.33 );
+				if ( galacticNebulae ) {
+
+					galacticNebulae.configure( {
+						seed: localHash( currentGalaxy ),
+						shapeType: shapeType.value,
+						armCount: armCount.value,
+						twist: twist.value,
+						galaxyPhase: galaxyPhase.value,
+						handedness: handedness.value,
+						depthRatio: depthRatio.value
+					} );
+
+				}
 				rebuild = true;
 
 			}
@@ -2964,6 +2989,17 @@
 				.mul( gasTransmission ).mul( scattering );
 			gas.colorNode = mergedGas;
 			scene.add( dust );
+
+			galacticNebulae = createGalacticNebulae( { scene, noiseMap, infrared, epochLight, homeFade } );
+			galacticNebulae.configure( {
+				seed: localHash( currentGalaxy ),
+				shapeType: shapeType.value,
+				armCount: armCount.value,
+				twist: twist.value,
+				galaxyPhase: galaxyPhase.value,
+				handedness: handedness.value,
+				depthRatio: depthRatio.value
+			} );
 
 			// The five slices share the same filtered volume as the base
 			// shader. Dense clumps reduce their own scattered light.
@@ -5505,7 +5541,7 @@
 					formatDistance( world.distanceTo( camera.position ) * 1000 / scaleFactor.value ) + ' from camera';
 				if ( el( 'survey-distance' ).textContent !== range ) el( 'survey-distance' ).textContent = range;
 				const pos = world.project( camera );
-				positionTarget( Math.abs( pos.z ) <= 1 ? innerWidth * ( 1 + pos.x ) / 2 : - 200, innerHeight * ( 1 - pos.y ) / 2 );
+				positionTarget( pos.z >= 0 && pos.z <= 1 ? innerWidth * ( 1 + pos.x ) / 2 : - 200, innerHeight * ( 1 - pos.y ) / 2 );
 
 			}
 
@@ -6078,7 +6114,7 @@
 					planets.push( {
 						name, kind, radius, orbit, period, color, seed, rings,
 						surface, mass: planetMass, gravity, albedo, temperature, tilt, atmosphere, ringOpacity,
-						makeup, layers, density: matter.density, air, sky, foliage: life ? foliageOf( seed, star.temperature ) : null
+						makeup, layers, density: matter.density, carbide: matter.carbide, starTemperature: star.temperature, air, sky, foliage: life ? foliageOf( seed, star.temperature ) : null
 					} );
 					lastLarge = large;
 
@@ -6668,13 +6704,13 @@
 
 			}
 
-			function launchShip( land, natural = false ) {
+			function launchShip( land, natural = false, direct = false ) {
 
 				const body = destinationBody();
 				if ( ! body || expedition.active ) return;
 				setCinema( false );
 				if ( body !== planetary.bodies[ planetary.selected ] ) moveToPlanet( planetary.bodies.indexOf( body ) );
-				launchRequest = { body, land, natural };
+				launchRequest = { body, land, natural, direct };
 
 			}
 
@@ -7036,6 +7072,33 @@
 					orbitalFamily( host, planets );
 					const distance = local ? 0 : orbitPoint( id, seconds, child, leaf ).distanceTo( origin ) * 1000 / scaleFactor.value;
 					systems ++;
+					if ( host.protostar ) {
+
+						const range = local ? '0.0 AU' : formatDistance( distance );
+						worlds.push( {
+							host,
+							planet: {
+								name: host.name + ' (Protostar)',
+								surface: 'lava',
+								color: '#ff9452',
+								rings: true,
+								moons: [],
+								radius: host.radius * 109,
+								gravity: 27,
+								temperature: host.temperature,
+								makeup: { H: 0.72, He: 0.25, C: 0.015, O: 0.015 }
+							},
+							kind: 'Star nursery · Protostar',
+							local,
+							distance,
+							range,
+							id,
+							child,
+							leaf,
+							index: undefined
+						} );
+
+					}
 					for ( const [ index, planet ] of planets.entries() ) {
 
 						const kind = planet.kind !== 'Rocky' ? planet.kind :
@@ -7050,7 +7113,12 @@
 				if ( active ) add( active.id, active.child || 0, active.leaf || 0, true );
 				// Always include the home system inside the Milky Way. The stride
 				// visits distinct stellar anchors in an evenly dispersed order.
-				if ( ! currentGalaxy && ! regionId ) add( 0, 0, 0, false );
+				if ( ! currentGalaxy && ! regionId ) {
+
+					add( 0, 0, 0, false );
+					if ( offset === 0 ) add( 106, 0, 0, false );
+
+				}
 				for ( let i = offset; i < Math.min( count, offset + limit ); i ++ ) {
 
 					const id = ( i * 618033 + 12347 ) % count;
@@ -7496,6 +7564,9 @@
 				halo.colorNode = sunLight.mul( r.mul( - 15 ).exp().mul( 2.4 ).add( r.mul( - 6 ).exp().mul( 0.19 ) ) ).mul( smoothstep( 0.33, 0.5, r ).oneMinus() );
 				const corona = new THREE.Sprite( halo );
 				group.add( corona );
+				const cradleScale = Math.max( radius * 2.4, outerRadius * 0.032 );
+				const protostar = star.protostar ? createProtostarCradle( { radius: cradleScale, seed: star.seed ?? ( pick?.id || 1 ), noiseMap, color: sun } ) : null;
+				if ( protostar ) group.add( protostar.group );
 				const suns = [ { mesh: sunMesh, tint: sun } ];
 				if ( binary ) {
 
@@ -7576,7 +7647,7 @@
 					if ( atmosphere > 0.03 ) {
 
 						const material = new THREE.MeshBasicNodeMaterial( {
-							side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+							side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
 						} );
 						material.colorNode = planetAir( positionGeometry, localEye, localLight, air );
 						const shell = new THREE.Mesh( sphere, material );
@@ -7669,7 +7740,7 @@
 				overview.dataset.stars = binary ? 2 : 1;
 				orbitalScene.add( group );
 				const system = {
-					group, star, center, sunMesh, corona, binary, suns, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback, small, irradiance, luminosity,
+					group, star, center, sunMesh, corona, protostar, binary, suns, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback, small, irradiance, luminosity,
 					au, radius, outerRadius, selected: - 1, moon: - 1, focus: new THREE.Vector3(), origin: new THREE.Vector3(), anchored: false, weight: 0,
 					motion, trails, drift: null, driftVelocity: new THREE.Vector3()
 				};
@@ -7756,6 +7827,7 @@
 				const { group, bodies, sunMesh, orbitLine } = planetary;
 				if ( planetary.anchored ) rebaseSystem( false );
 				orbitMap.close();
+				planetary.protostar?.dispose();
 				planetary.small.dispose();
 				planetary.trails.dispose();
 				orbitalScene.remove( group );
@@ -7867,7 +7939,7 @@
 				if ( destination ) {
 
 					el( 'land-planet' ).hidden = !! moon || ! canLand( destination.planet );
-					el( 'land-planet' ).textContent = destination.night ? 'Land at Earth outpost' : 'Land on ' + destination.planet.name;
+					el( 'land-planet' ).textContent = destination.night ? 'Descend to Earth outpost' : 'Descend to ' + destination.planet.name;
 					el( 'pilot-planet' ).textContent = canLand( destination.planet ) ? 'Fly above surface' : 'Fly through clouds';
 					if ( planet && ! moon ) el( 'system-stats' ).textContent += ' · ' + Math.round( planet.radius * 12742 ).toLocaleString( 'en' ) + ' km across';
 
@@ -7999,6 +8071,12 @@
 				const days = planetary.days;
 				sunMesh.scale.setScalar( radius );
 				corona.scale.setScalar( radius * 19 );
+				if ( planetary.protostar ) {
+
+					planetary.protostar.group.position.copy( sunMesh.position );
+					planetary.protostar.update( seconds );
+
+				}
 				if ( binary ) {
 
 					positionAt( sunMesh.position, binary, days, 0.7, 0, - binary.primaryD ).applyQuaternion( tilt );
@@ -8370,6 +8448,20 @@
 				describePlanet();
 				const body = selectedBody();
 				const end = body ? body.worldSize * ( body.planet?.rings ? 9.8 : 6.8 ) / Math.min( 1, camera.aspect ) : systemDistance();
+				// If already flying close to the clicked planet in space flight, keep free-flight control.
+				if ( expedition.cruising && body && ! star ) {
+
+					const targetPos = viewOffset.copy( body.mesh.position ).multiplyScalar( planetary.au ).add( planetary.center.value );
+					if ( camera.position.distanceTo( targetPos ) <= end * 1.15 ) {
+
+						planetary.focus.copy( body.mesh.position ).multiplyScalar( planetary.au );
+						controls.target.copy( targetPos );
+						return;
+
+					}
+
+				}
+
 				beginDolly( star ? 7 * star.scale.x * planetary.au : end, false );
 
 			}
@@ -9167,7 +9259,7 @@
 
 					if ( ! reliefReady( launchRequest ) ) return;
 
-					const { body, land, natural } = launchRequest;
+					const { body, land, natural, direct = false } = launchRequest;
 					launchRequest = null;
 					if ( planetary && planetary.bodies[ planetary.selected ] === body ) {
 
@@ -9176,7 +9268,7 @@
 						refreshRoutes();
 						controls.enabled = false;
 						body.atSite = ! natural;
-						expedition.launch( body, camera, camera.position.distanceTo( controls.target ), land, natural );
+						expedition.launch( body, camera, camera.position.distanceTo( controls.target ), land, natural, direct );
 
 					}
 
@@ -9248,7 +9340,16 @@
 
 				} else if ( systemFlight ) {
 
-					approachSystem( dt );
+					if ( expedition.cruising && expedition.interrupt( dt ) ) {
+
+						systemFlight = null;
+						launchRequest = null;
+
+					} else {
+
+						approachSystem( dt );
+
+					}
 
 				} else if ( journey ) {
 
@@ -9424,6 +9525,13 @@
 				const distanceToCore = camera.position.length();
 				const hasNucleus = !! currentStats.mass && ! outside && auto && epochLight.value > 0;
 				updateNucleus( hasNucleus && dustOn, distanceToCore, dustAmount.value * 0.7 );
+				galacticNebulae.update( {
+					time: seconds,
+					orbitAngleAt: orbitAngle,
+					warpAt,
+					depthRatio: depthRatio.value,
+					visibility: dustOn && ! outside && auto && ! comparing ? dustAmount.value * ( 1 - ( planetary?.weight || 0 ) * 0.55 ) : 0
+				} );
 				updateLens( hasNucleus );
 				if ( planetary ) {
 
@@ -10308,7 +10416,7 @@
 					if ( planetary.bodies[ index ] ) {
 
 						moveToPlanet( index );
-						if ( query.has( 'land' ) ) launchShip( true );
+						if ( query.has( 'land' ) ) launchShip( true, false, true );
 						else if ( query.has( 'loworbit' ) ) {
 
 							// A low-orbit link opens at its destination. Interactive
@@ -10326,7 +10434,7 @@
 								const a = THREE.MathUtils.degToRad( lat ), b = THREE.MathUtils.degToRad( lon );
 								systemFlight.site = new THREE.Vector3( Math.cos( a ) * Math.cos( b ), Math.sin( a ), - Math.cos( a ) * Math.sin( b ) );
 								if ( planetary.bodies[ index ].night && systemFlight.site.dot( himalaya ) >= 0.95 ) prepareHimalaya();
-								launchShip( false, true );
+								launchShip( false, true, true );
 
 							}
 

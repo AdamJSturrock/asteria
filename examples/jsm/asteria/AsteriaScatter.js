@@ -6,13 +6,13 @@ import { loadPlant, plantsOf, stonesOf, unpackPlant } from './AsteriaPlants.js';
 
 const tau = Math.PI * 2;
 
-export function createScatter( { scene, planet, seed, terrain } ) {
+export function createScatter( { scene, planet, seed, terrain, alien = false } ) {
 
 	const wet = planet.surface === 'earth' || planet.surface === 'ocean';
 	const group = new THREE.Group();
 	group.name = 'Undergrowth and stones';
 	scene.add( group );
-	const observer = uniform( new THREE.Vector3() ), breeze = uniform( 0 );
+	const observer = uniform( new THREE.Vector3() ), focus = uniform( new THREE.Vector3() ), breeze = uniform( 0 );
 	const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), tip = new THREE.Euler();
 	const place = new THREE.Vector3(), scale = new THREE.Vector3(), color = new THREE.Color();
 	const ground = new THREE.Color( planet.color || 0xa09080 ).lerp( new THREE.Color( 0xffffff ), 0.45 );
@@ -20,7 +20,7 @@ export function createScatter( { scene, planet, seed, terrain } ) {
 
 	// Stones thin out with distance, so their cells can be wider apart.
 	const layers = [ { step: 7.5, reach: 210, limit: 620, stone: true, salt: 31, models: [], ids: stonesOf( planet ) } ];
-	if ( wet && planet.foliage ) layers.push( { step: 3.4, reach: 88, limit: 460, stone: false, salt: 57, models: [], ids: plantsOf( planet ).herbs } );
+	if ( ! alien && wet && planet.foliage ) layers.push( { step: 3.4, reach: 140, limit: 760, stone: false, salt: 57, models: [], ids: plantsOf( planet ).herbs } );
 
 	function addModel( layer, buffer ) {
 
@@ -29,7 +29,8 @@ export function createScatter( { scene, planet, seed, terrain } ) {
 			const material = new THREE.MeshLambertNodeMaterial( { map, vertexColors: true, side: layer.stone ? THREE.FrontSide : THREE.DoubleSide, alphaTest: leaf && map.image.width > 1 ? 0.31 : 0 } );
 			const height = positionGeometry.y.max( 0 );
 			// Sink into the ground at the edge of the layer instead of popping.
-			const sunk = smoothstep( layer.reach * 0.72, layer.reach * 0.97, positionLocal.sub( observer ).length() ).mul( height.add( 0.8 ) ).mul( 2 );
+			const dist = positionLocal.sub( observer ).length().min( positionLocal.sub( focus ).length() );
+			const sunk = smoothstep( layer.reach * 0.75, layer.reach * 0.97, dist ).mul( height.add( 0.8 ) ).mul( 2 );
 			const sway = layer.stone ? 0 : sin( positionLocal.x.mul( 0.5 ).add( positionLocal.z.mul( 0.3 ) ).add( breeze ) ).mul( height ).mul( 0.035 );
 			material.positionNode = positionLocal.add( vec3( sway, sunk.negate(), 0 ) );
 			const mesh = new THREE.InstancedMesh( geometry, material, layer.limit );
@@ -74,7 +75,7 @@ export function createScatter( { scene, planet, seed, terrain } ) {
 			for ( let i = cx - n; i <= cx + n; i ++ ) {
 
 				const px = ( i + 0.9 * ( hash( seed, i, j, salt ) - 0.5 ) ) * step, pz = ( j + 0.9 * ( hash( seed, i, j, salt + 1 ) - 0.5 ) ) * step;
-				if ( ( px - x ) ** 2 + ( pz - z ) ** 2 > reach * reach || terrain.landingMargin( px, pz ) < 5 ) continue;
+				if ( ( px - x ) ** 2 + ( pz - z ) ** 2 > reach * reach || terrain.landingMargin( px, pz ) < 5 && px * px + pz * pz < 46 * 46 ) continue;
 				const chance = hash( seed, i, j, salt + 2 );
 				// Cheap rules first. Most cells stay empty.
 				if ( chance > ( stone ? 0.62 : 0.42 ) ) continue;
@@ -135,7 +136,7 @@ export function createScatter( { scene, planet, seed, terrain } ) {
 	}
 
 	let revision = terrain.revision;
-	function update( x, z, altitude, time ) {
+	function update( x, z, altitude, time, craft = null ) {
 
 		// Unpacking takes a few milliseconds. One model per frame is enough.
 		if ( queue.length ) addModel( ...queue.shift() );
@@ -148,13 +149,15 @@ export function createScatter( { scene, planet, seed, terrain } ) {
 
 		}
 
+		const fx = craft ? craft.x : x, fz = craft ? craft.z : z;
 		breeze.value = time * 1.3;
 		observer.value.set( x, terrain.heightAt( x, z ) + altitude, z );
+		focus.value.set( fx, terrain.heightAt( fx, fz ) + altitude, fz );
 		// At most one layer is planted again in a frame.
 		for ( const layer of layers ) {
 
-			if ( ! layer.models.length || ( layer.x - x ) ** 2 + ( layer.z - z ) ** 2 < ( layer.reach * 0.06 ) ** 2 ) continue;
-			rebuild( layer, x, z );
+			if ( ! layer.models.length || ( layer.x - fx ) ** 2 + ( layer.z - fz ) ** 2 < ( layer.reach * 0.06 ) ** 2 ) continue;
+			rebuild( layer, fx, fz );
 			break;
 
 		}

@@ -1,5 +1,8 @@
 import * as THREE from 'three/webgpu';
-import { color, normalView, positionViewDirection, reflectVector } from 'three/tsl';
+import {
+	color, cos, Fn, mix, normalLocal, normalView, positionLocal, positionViewDirection,
+	reflectVector, sin, smoothstep, uniform, uv, vec3
+} from 'three/tsl';
 import { createBridge } from './AsteriaCockpit.js';
 
 // A four-metre repeating sheet, generated once on the CPU. Surface detail
@@ -233,9 +236,50 @@ export function createShip() {
 
 	}
 
-	const shell = () => new THREE.MeshStandardMaterial( { vertexColors: true, roughness: 0.48, metalness: 0.33 } );
+	const heatUniform = uniform( 0 );
+	const clockUniform = uniform( 0 );
+	const flowUniform = uniform( new THREE.Vector3( 0, 0, - 1 ) );
+
+	// Glowing red-orange reentry heating along the silhouette edges and windward
+	// surfaces of the hull, flickering with turbulent plasma as the ship burns
+	// down through an atmosphere.
+	function reentryEmissive( rimBoost = 1 ) {
+
+		return Fn( () => {
+
+			const h = heatUniform;
+			const rim = normalView.dot( positionViewDirection ).abs().oneMinus().clamp();
+			const windward = normalLocal.dot( flowUniform ).clamp( 0, 1 );
+			// Swept leading-edge profile (nose at z=-7, wingtips at |x|=5.5, z=+3).
+			const edgeZ = positionLocal.x.abs().mul( 1.55 ).sub( 7.2 );
+			const leading = smoothstep( 2.8, - 0.6, positionLocal.z.sub( edgeZ ) );
+			const stream = positionLocal.z.mul( 1.9 ).sub( clockUniform.mul( 22 ) );
+			const waveA = sin( stream.add( positionLocal.x.mul( 3.1 ) ) );
+			const waveB = cos( stream.mul( 1.6 ).sub( positionLocal.y.mul( 4.3 ) ).add( clockUniform.mul( 7 ) ) );
+			const flicker = waveA.mul( waveB ).mul( 0.24 ).add( 0.88 );
+			const edgeGlow = rim.pow( 2.2 ).mul( 0.85 * rimBoost ).mul( leading.mul( 0.65 ).add( 0.35 ) );
+			const faceGlow = windward.pow( 1.6 ).mul( leading.mul( 0.8 ).add( 0.25 ) ).mul( 0.95 );
+			const intensity = edgeGlow.add( faceGlow ).mul( flicker ).mul( h );
+			const crimson = vec3( 2.35, 0.14, 0.015 );
+			const orangeHot = vec3( 3.9, 0.88, 0.12 );
+			const core = mix( crimson, orangeHot, smoothstep( 0.25, 0.95, windward.mul( h ).add( rim.mul( h ).mul( 0.35 ) ) ) );
+			return core.mul( intensity );
+
+		} )();
+
+	}
+
+	const shell = ( glow = false ) => {
+
+		if ( ! glow ) return new THREE.MeshStandardMaterial( { vertexColors: true, roughness: 0.48, metalness: 0.33 } );
+		const material = new THREE.MeshStandardNodeMaterial( { vertexColors: true, roughness: 0.48, metalness: 0.33 } );
+		material.emissiveNode = reentryEmissive( 1.15 );
+		return material;
+
+	};
+
 	const lamp = () => new THREE.MeshBasicMaterial( { vertexColors: true } );
-	const hull = batch( 'Ceramic armour and titanium frame', shell() );
+	const hull = batch( 'Ceramic armour and titanium frame', shell( true ) );
 	// A single outer skin. Reflect the sky band at grazing angles and let
 	// the actual sun and rim lights glint off each facet.
 	const coating = new THREE.MeshStandardNodeMaterial( {
@@ -244,14 +288,18 @@ export function createShip() {
 	const grazing = normalView.dot( positionViewDirection ).abs().oneMinus().clamp().pow( 4 );
 	const horizon = reflectVector.y.abs().mul( - 12 ).exp();
 	coating.opacityNode = grazing.mul( 0.57 ).add( 0.143 );
-	coating.emissiveNode = color( 0x83d7ff ).mul( horizon.mul( 0.52 ).add( grazing.mul( 0.33 ) ) );
+	coating.emissiveNode = color( 0x83d7ff ).mul( horizon.mul( 0.52 ).add( grazing.mul( 0.33 ) ) )
+		.add( vec3( 2.4, 0.28, 0.03 ).mul( grazing.mul( 1.4 ).add( 0.12 ) ).mul( heatUniform ) );
 	const glass = batch( 'Polarised canopy', coating );
 	const bridge = createBridge();
 	group.add( bridge );
 	const gear = batch( 'Landing struts', shell() );
 	const lights = batch( 'Navigation and cabin lights', lamp() );
 	const drive = batch( 'Ion cores', lamp() );
-	const rotator = batch( 'Vectoring nacelles', new THREE.MeshStandardMaterial( { vertexColors: true, roughness: .32, metalness: .57 } ) );
+	const retro = batch( 'Reverse thruster cores', lamp() );
+	const rotatorMat = new THREE.MeshStandardNodeMaterial( { vertexColors: true, roughness: .32, metalness: .57 } );
+	rotatorMat.emissiveNode = reentryEmissive( 0.9 );
+	const rotator = batch( 'Vectoring nacelles', rotatorMat );
 	const blades = batch( 'Counter-rotating turbines', shell(), 2 );
 	// Local pivot and half-spacing are shared with AsteriaVTOL.
 	const pivotY = 1.57, pivotZ = 5.75, spacing = 2.39;
@@ -554,6 +602,18 @@ export function createShip() {
 		// Twin engine pods with canted tail fins and recessed, luminous throats.
 		const x = side * spacing;
 		body( hull, dark, x, [[ - 1.66, 1.51, .19, .27 ], [ .31, 1.55, .72, .7 ], [ 4.61, 1.57, .79, .79 ], [ 5.08, 1.57, .65, .6 ]] );
+		// Forward-facing retro-thruster shroud and glowing core on each pod bow and wingtip pylon.
+		const retroAxis = ( u, v, d ) => [ x + u, 1.51 + v, - 1.68 - d ];
+		turn( hull, carbon, retroAxis, [[ .28, - .04 ], [ .26, .2 ], [ .21, .26 ], [ .16, .24 ], [ .15, .04 ]], 16 );
+		turn( hull, steel, retroAxis, [[ .29, .02 ], [ .275, .18 ], [ .235, .24 ]], 12, .85 );
+		turn( hull, orange, retroAxis, [[ .285, .12 ], [ .28, .17 ]], 12, .85 );
+		turn( retro, 0x55dfff, retroAxis, [[ .155, .2 ], [ .13, .1 ], [ .01, .1 ]], 16 );
+		turn( retro, 0xd1fcff, retroAxis, [[ .11, .14 ], [ .01, .14 ]], 16 );
+		const tipRetro = ( u, v, d ) => [ side * 5.35 + u, 1.74 + v, 2.98 - d ];
+		turn( hull, carbon, tipRetro, [[ .17, - .04 ], [ .16, .14 ], [ .13, .18 ], [ .1, .16 ], [ .09, .02 ]], 12 );
+		turn( hull, orange, tipRetro, [[ .175, .08 ], [ .17, .12 ]], 12, .85 );
+		turn( retro, 0x55dfff, tipRetro, [[ .1, .14 ], [ .08, .06 ], [ .01, .06 ]], 12 );
+		turn( retro, 0xd1fcff, tipRetro, [[ .065, .09 ], [ .01, .09 ]], 12 );
 		body( hull, white, x, [[ - 1.5, 1.61, .26, .22 ], [ .53, 1.9, .77, .59 ], [ 1.4, 1.92, .77, .59 ]] );
 		body( hull, teal, x, [[ 1.42, 1.91, .77, .59 ], [ 1.92, 1.91, .78, .61 ]] );
 		body( hull, orange, x, [[ 1.96, 1.97, .75, .55 ], [ 2.08, 1.97, .75, .55 ]] );
@@ -714,6 +774,193 @@ export function createShip() {
 
 	skin( hull.mesh.geometry, hull.mesh.material );
 	lights.mesh.material.color.setScalar( 2.4 );
+	retro.mesh.material.color.setScalar( 0.18 );
+
+	// Volumetric glowing red-orange plasma sheath and burning embers peeling off
+	// the nose, swept wing leading edges and wingtips during atmospheric descent.
+	const plasmaGroup = new THREE.Group();
+	plasmaGroup.name = 'Reentry plasma';
+	plasmaGroup.visible = false;
+	plasmaGroup.renderOrder = 9;
+	group.add( plasmaGroup );
+
+	const spine = [
+		[ - 5.55, 1.48, 5.55, - 0.96, - 0.14, 0.25 ],
+		[ - 5.68, 1.72, 3.05, - 0.94, 0.05, - 0.34 ],
+		[ - 4.35, 1.68, 0.85, - 0.86, 0.04, - 0.51 ],
+		[ - 2.65, 1.57, - 1.85, - 0.82, 0.02, - 0.57 ],
+		[ - 1.12, 1.55, - 4.25, - 0.78, 0.01, - 0.62 ],
+		[ - 0.48, 1.54, - 6.25, - 0.54, 0.0, - 0.84 ],
+		[ 0, 1.53, - 7.38, 0, - 0.04, - 1 ],
+		[ 0.48, 1.54, - 6.25, 0.54, 0.0, - 0.84 ],
+		[ 1.12, 1.55, - 4.25, 0.78, 0.01, - 0.62 ],
+		[ 2.65, 1.57, - 1.85, 0.82, 0.02, - 0.57 ],
+		[ 4.35, 1.68, 0.85, 0.86, 0.04, - 0.51 ],
+		[ 5.68, 1.72, 3.05, 0.94, 0.05, - 0.34 ],
+		[ 5.55, 1.48, 5.55, 0.96, - 0.14, 0.25 ]
+	];
+
+	function buildReentrySheath() {
+
+		const positions = [], uvs = [], indices = [];
+		const rings = [
+			[ 0.02, 0, 0, 0 ],
+			[ 0.42, 0.2, 0.58, 0.28 ],
+			[ 0.96, 0.46, 1.95, 0.65 ],
+			[ 1.62, 0.78, 3.85, 1 ]
+		];
+
+		function addSkirt( liftSign ) {
+
+			const base = positions.length / 3;
+			const cols = spine.length;
+			for ( let r = 0; r < rings.length; r ++ ) {
+
+				const [ out, liftY, trailZ, u ] = rings[ r ];
+				for ( let c = 0; c < cols; c ++ ) {
+
+					const [ px, py, pz, ox, oy, oz ] = spine[ c ];
+					const v = c / ( cols - 1 );
+					const noseWeight = 1 - Math.abs( v * 2 - 1 );
+					const flare = out * ( 0.72 + 0.58 * noseWeight );
+					const aft = trailZ * ( 0.85 + 0.4 * noseWeight );
+					const dy = liftSign * liftY * ( 0.85 + 0.35 * noseWeight );
+					positions.push( px + ox * flare, py + oy * flare + dy, pz + oz * flare * 0.4 + aft );
+					uvs.push( u, v );
+
+				}
+
+			}
+
+			for ( let r = 0; r < rings.length - 1; r ++ ) {
+
+				for ( let c = 0; c < cols - 1; c ++ ) {
+
+					const a = base + r * cols + c;
+					const b = a + 1;
+					const d = a + cols;
+					const e = d + 1;
+					indices.push( a, b, e, a, e, d );
+
+				}
+
+			}
+
+		}
+
+		// Upper and lower burning plasma skirts flare off the swept edges.
+		addSkirt( 1 );
+		addSkirt( - 0.85 );
+
+		const geometry = new THREE.BufferGeometry();
+		geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( positions, 3 ) );
+		geometry.setAttribute( 'uv', new THREE.Float32BufferAttribute( uvs, 2 ) );
+		geometry.setIndex( indices );
+		geometry.computeVertexNormals();
+		return geometry;
+
+	}
+
+	const sheathMat = new THREE.MeshBasicNodeMaterial( {
+		transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending
+	} );
+	sheathMat.colorNode = Fn( () => {
+
+		const st = uv();
+		const u = st.x;
+		const v = st.y;
+		// Flowing turbulent plasma streaming backward from the leading edge (u=0 -> 1).
+		const flow = u.mul( 11 ).sub( clockUniform.mul( 24 ) );
+		const gust = sin( flow.add( v.mul( 27 ) ) ).mul( 0.5 ).add( 0.5 );
+		const lick = cos( flow.mul( 1.73 ).sub( v.mul( 53 ) ).add( clockUniform.mul( 9 ) ) ).mul( 0.5 ).add( 0.5 );
+		const wisps = gust.mul( 0.6 ).add( lick.mul( 0.4 ) );
+		const reach = heatUniform.mul( 0.62 ).add( 0.38 );
+		const entry = smoothstep( 0, 0.14, u );
+		const tail = smoothstep( reach, 0.12, u.add( wisps.sub( 0.5 ).mul( 0.34 ) ) );
+		const tips = smoothstep( 0, 0.08, v ).mul( smoothstep( 1, 0.92, v ) );
+		const band = entry.mul( tail ).mul( tips );
+		const red = vec3( 2.85, 0.09, 0.01 );
+		const orangeHot = vec3( 3.6, 0.62, 0.07 );
+		const whiteHot = vec3( 3.8, 1.55, 0.42 );
+		const flame = mix( red, orangeHot, smoothstep( 0.62, 0.05, u ).mul( 0.68 ).add( wisps.mul( 0.32 ) ) );
+		const hotCore = mix( flame, whiteHot, smoothstep( 0.3, 0.04, u ).mul( smoothstep( 0.48, 0.95, heatUniform ) ).mul( 0.5 ) );
+		return hotCore.mul( band ).mul( heatUniform.pow( 1.1 ) ).mul( 1.28 );
+
+	} )();
+	const reentrySheath = new THREE.Mesh( buildReentrySheath(), sheathMat );
+	reentrySheath.name = 'Reentry plasma sheath';
+	reentrySheath.renderOrder = 9;
+	plasmaGroup.add( reentrySheath );
+
+	// Streaming glowing red-orange embers peeling off the burning edges.
+	const emberGeo = new THREE.PlaneGeometry( 0.14, 1.35 );
+	const emberMat = new THREE.MeshBasicNodeMaterial( {
+		transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending
+	} );
+	emberMat.colorNode = Fn( () => {
+
+		const st = uv();
+		const radial = st.x.sub( 0.5 ).mul( 2 ).abs().oneMinus().clamp().pow( 2.2 );
+		const lengthFade = smoothstep( 0, 0.25, st.y ).mul( smoothstep( 1, 0.15, st.y ) );
+		const tint = mix( vec3( 2.4, 0.15, 0.015 ), vec3( 3.6, 1.15, 0.22 ), smoothstep( 0.3, 0.95, st.y ) );
+		return tint.mul( radial ).mul( lengthFade ).mul( heatUniform );
+
+	} )();
+	const emberCount = 72;
+	const reentryEmbers = new THREE.InstancedMesh( emberGeo, emberMat, emberCount );
+	reentryEmbers.name = 'Reentry embers';
+	reentryEmbers.frustumCulled = false;
+	reentryEmbers.renderOrder = 9;
+	reentryEmbers.instanceMatrix.setUsage( THREE.DynamicDrawUsage );
+	plasmaGroup.add( reentryEmbers );
+
+	const emberMatrix = new THREE.Matrix4();
+	const emberPos = new THREE.Vector3();
+	const emberQuat = new THREE.Quaternion();
+	const emberScale = new THREE.Vector3();
+	const emberDir = new THREE.Vector3( 0, 0, 1 );
+	const emberUp = new THREE.Vector3( 0, 1, 0 );
+
+	function updateEmbers( time, level ) {
+
+		emberDir.copy( flowUniform.value ).negate();
+		if ( emberDir.lengthSq() < 1e-4 ) emberDir.set( 0, 0, 1 );
+		else emberDir.normalize();
+		emberQuat.setFromUnitVectors( emberUp, emberDir );
+
+		for ( let i = 0; i < emberCount; i ++ ) {
+
+			const age = THREE.MathUtils.euclideanModulo( time * ( 1.9 + ( i % 7 ) * 0.24 ) + i * 0.61803, 1 );
+			const s = ( ( i * 0.371 + 0.05 ) % 1 ) * ( spine.length - 1 );
+			const idx = Math.min( spine.length - 2, Math.floor( s ) );
+			const f = s - idx;
+			const a = spine[ idx ], b = spine[ idx + 1 ];
+			const px = THREE.MathUtils.lerp( a[ 0 ], b[ 0 ], f );
+			const py = THREE.MathUtils.lerp( a[ 1 ], b[ 1 ], f );
+			const pz = THREE.MathUtils.lerp( a[ 2 ], b[ 2 ], f );
+			const ox = THREE.MathUtils.lerp( a[ 3 ], b[ 3 ], f );
+			const oy = THREE.MathUtils.lerp( a[ 4 ], b[ 4 ], f );
+			const travel = ( 0.35 + age * ( 5.5 + 5.5 * level ) );
+			const spread = ( 0.12 + 0.95 * age ) * ( 0.7 + 0.3 * Math.sin( i * 4.1 ) );
+			const wobble = Math.sin( time * 17 + i * 2.3 ) * 0.22 * age;
+			emberPos.set(
+				px + ox * spread + wobble,
+				py + oy * spread + Math.cos( time * 13 + i * 1.9 ) * 0.25 * age + 0.12 * age,
+				pz
+			).addScaledVector( emberDir, travel );
+			const fade = Math.sin( age * Math.PI );
+			const w = ( 0.65 + ( i % 5 ) * 0.18 ) * fade;
+			const l = ( 0.55 + 1.45 * level ) * ( 0.6 + 0.6 * age ) * fade;
+			emberScale.set( w, Math.max( 0.001, l ), 1 );
+			emberMatrix.compose( emberPos, emberQuat, emberScale );
+			reentryEmbers.setMatrixAt( i, emberMatrix );
+
+		}
+
+		reentryEmbers.instanceMatrix.needsUpdate = true;
+
+	}
+
 	const joint = new THREE.Group();
 	joint.name = 'Asteria · Engine gimbal';
 	joint.position.set( 0, pivotY, pivotZ );
@@ -724,7 +971,7 @@ export function createShip() {
 	const cool = new THREE.Color( 0xeaffff ), hot = new THREE.Color( 0xff7632 );
 	let extension = 0, elapsed = 0, spin = 0, rpm = 0, tilt = 0;
 
-	function update( dt, { time, thrust = 0, heat = 0, landed = false, gear: deployment = landed, hover = deployment } = {} ) {
+	function update( dt, { time, thrust = 0, reverse = 0, heat = 0, flow = null, landed = false, gear: deployment = landed, hover = deployment } = {} ) {
 
 		elapsed = time ?? elapsed + dt;
 		const target = THREE.MathUtils.clamp( Number( deployment ), 0, 1 );
@@ -735,6 +982,13 @@ export function createShip() {
 		gear.mesh.position.y = 1.24 * ( 1 - extension );
 
 		const power = THREE.MathUtils.clamp( thrust, 0, 1 );
+		const retroPower = THREE.MathUtils.clamp( reverse, 0, 1 );
+		const burn = THREE.MathUtils.clamp( heat, 0, 1 );
+		heatUniform.value = burn;
+		clockUniform.value = elapsed;
+		if ( flow ) flowUniform.value.copy( flow );
+		else flowUniform.value.set( 0, 0, - 1 );
+
 		// A quarter-turn redirects +Z exhaust towards the ground. The
 		// particle layer samples the damped angle after this step.
 		const setpoint = THREE.MathUtils.clamp( Number( hover ), 0, 1 );
@@ -743,7 +997,7 @@ export function createShip() {
 		joint.rotation.x = tilt * Math.PI / 2;
 
 		// Keep the blade frequency below the aliasing limit at 30 fps.
-		rpm = THREE.MathUtils.damp( rpm, landed ? 0 : 7 + 54 * power, 3, dt );
+		rpm = THREE.MathUtils.damp( rpm, landed ? 0 : 7 + 54 * Math.max( power, retroPower * 0.5 ), 3, dt );
 		spin = ( spin + dt * rpm * Math.PI / 30 ) % ( 2 * Math.PI );
 		for ( let i = 0; i < 2; i ++ ) {
 
@@ -757,7 +1011,21 @@ export function createShip() {
 
 		const pulse = 1 + .04 * Math.sin( 19 * elapsed ) + .025 * Math.sin( 31 * elapsed );
 		const brightness = ( landed ? .42 : 1.57 + power * 3.6 ) * pulse;
-		drive.mesh.material.color.copy( cool ).lerp( hot, THREE.MathUtils.clamp( heat, 0, 1 ) ).multiplyScalar( brightness );
+		drive.mesh.material.color.copy( cool ).lerp( hot, burn ).multiplyScalar( brightness );
+
+		const retroBrightness = ( landed ? 0.08 : 0.22 + retroPower * 4.4 ) * pulse;
+		retro.mesh.material.color.copy( cool ).lerp( hot, burn ).multiplyScalar( retroBrightness );
+
+		plasmaGroup.visible = ! landed && burn > 0.015;
+		if ( plasmaGroup.visible ) {
+
+			// Tilt the plasma sheath subtly away from the incoming airflow.
+			const tiltX = THREE.MathUtils.clamp( - flowUniform.value.y * 0.22, - 0.25, 0.25 );
+			const tiltY = THREE.MathUtils.clamp( flowUniform.value.x * 0.22, - 0.25, 0.25 );
+			reentrySheath.rotation.set( tiltX, tiltY, 0 );
+			updateEmbers( elapsed, burn );
+
+		}
 
 	}
 
@@ -768,6 +1036,11 @@ export function createShip() {
 		bridge.geometry.dispose();
 		bridge.material.dispose();
 		bridge.dispose();
+		reentrySheath.geometry.dispose();
+		sheathMat.dispose();
+		emberGeo.dispose();
+		emberMat.dispose();
+		reentryEmbers.dispose();
 		hull.mesh.material.map.dispose();
 		hull.mesh.material.normalMap.dispose();
 		hull.mesh.material.roughnessMap.dispose();

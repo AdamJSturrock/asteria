@@ -78,7 +78,7 @@ export function createHorizons( scene, labels ) {
 			const narrow = innerWidth < 720;
 			const x = ( centre.x + 1 ) * 0.5 * innerWidth + ( narrow ? 0 : side * ( rim * 0.94 + 10 ) );
 			const y = ( 1 - centre.y ) * 0.5 * innerHeight - ( narrow ? side * ( rim + 16 ) : rim * 0.342 );
-			const fits = shown > 0.5 && centre.z < 1 && outline > 34 && x > 0 && x < innerWidth && y > 0 && y < innerHeight;
+			const fits = shown > 0.5 && centre.z >= 0 && centre.z <= 1 && outline > 34 && x > 0 && x < innerWidth && y > 0 && y < innerHeight;
 			label.style.visibility = fits ? 'visible' : 'hidden';
 			if ( ! fits ) continue;
 			if ( label.firstElementChild.textContent !== texts[ i ] ) label.firstElementChild.textContent = texts[ i ];

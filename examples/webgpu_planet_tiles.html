@@ -551,8 +551,11 @@
 					let grad=n.yzw*M;
 					if(CRATERS>0.0){h+=crater(vec3i(jobs[k].xyz)+vec3i(c),q-c,R/F,o);}
 					let ridge=o<${ FIRST + 7 };
-					let crest=sqrt(n.x*n.x+0.0016);
-					let peak=select(n.x,0.42-crest*1.9,ridge); let dp=select(1.0,-1.9*n.x/crest,ridge);
+					var peak=n.x; var dp=1.0;
+					if(ridge){
+						let crest=sqrt(n.x*n.x+0.0016);
+						peak=0.42-crest*1.9; dp=-1.9*n.x/crest;
+					}
 					let lift=0.3+0.7*smoothstep(-500.0,900.0,rise);
 					let damp=1.0/(1.0+1.1*dot(s,s));
 					let big=w.x*m.y*lift*damp; let small=w.y*damp;
@@ -941,11 +944,14 @@
 
 			};
 
+			const bakedClimate = instancedArray( JOBS * T * T + 64, 'vec4' );
 			const raise = Fn( () => {
 
 				const { job, x, y } = where();
 				const h = terrain( jobs, texture( macroMap ), job, x, y ).toVar();
 				storageTexture( heightMap ).depth( int( jobs.element( job.mul( STRIDE ).add( 1 ) ).x ) ).store( uvec2( x, y ), vec4( h.x, 0, 0, 1 ) );
+				bakedClimate.element( instanceIndex ).assign( vec4( h.y, h.z, h.w, 0 ) );
+
 			} )().computeKernel( [ 64 ] );
 
 			const dress = Fn( () => {
@@ -953,10 +959,10 @@
 				const { job, x, y } = where();
 				const layer = int( jobs.element( job.mul( STRIDE ).add( 1 ) ).x );
 				const n = finish( jobs, texture( heightMap ), job, x, y ).toVar();
-				const m = terrain( jobs, texture( macroMap ), job, x, y ).toVar();
+				const m = bakedClimate.element( instanceIndex ).toVar();
 				const cavity = cavityOf( jobs, texture( heightMap ), job, x, y );
 				const up = tileUp( jobs, job, x, y ).toVar();
-				const c = palette( n.w, n.xyz.dot( up ).oneMinus().mul( 2.2 ), cavity, m.y, m.z, m.w, 0, up.y.abs() );
+				const c = palette( n.w, n.xyz.dot( up ).oneMinus().mul( 2.2 ), cavity, m.x, m.y, m.z, 0, up.y.abs() );
 				storageTexture( normalMap ).depth( layer ).store( uvec2( x, y ), n );
 				storageTexture( colourMap ).depth( layer ).store( uvec2( x, y ), c );
 
@@ -995,7 +1001,7 @@
 				// ac and bc are equal angles across the face. uc and vc lie on the cube.
 				const hs = 2 ** - level, ac = ( 2 * ix + 1 ) * hs - 1, bc = ( 2 * iy + 1 ) * hs - 1, uc = toU( ac ), vc = toU( bc );
 				const dir = faceDir( face, uc, vc, [ 0, 0, 0 ] );
-				return { face, level, ix, iy, parent, hs, ac, bc, uc, vc, dir, size: ROOT * hs, layer: - 1, used: 0, children: null };
+				return { face, level, ix, iy, parent, hs, ac, bc, uc, vc, dir, size: ROOT * hs, layer: - 1, used: 0, split: false, children: null };
 
 			};
 
@@ -1053,7 +1059,9 @@
 
 				node.used = stamp;
 				const range = rangeTo( node );
-				if ( node.level < MAXLEVEL && range < reach * node.size ) {
+				const limit = reach * node.size;
+				const shouldSplit = node.level < MAXLEVEL && range < ( node.split ? limit * 1.06 : limit );
+				if ( shouldSplit ) {
 
 					if ( ! node.children ) {
 
@@ -1062,26 +1070,52 @@
 
 					}
 
-					let ready = true;
+					const missing = [];
 					for ( const child of node.children ) {
 
 						child.seen = visible( child );
 						if ( ! child.seen ) continue;
 						// Keep finished children while they wait for their siblings.
 						child.used = stamp;
-						if ( child.layer < 0 ) {
-
-							ready = false;
-							wanted.push( { node: child, order: range / node.size } );
-
-						}
+						if ( child.layer < 0 ) missing.push( child );
 
 					}
 
-					if ( ready ) {
+					if ( ! missing.length ) {
 
+						node.split = true;
 						for ( const child of node.children ) if ( child.seen ) walk( child );
 						return;
+
+					}
+
+					// Last-sibling priority: finish a nearly ready split before starting a new one.
+					const boost = 0.35 + 0.2 * missing.length;
+					for ( const child of missing ) wanted.push( { node: child, order: ( range / node.size ) * boost } );
+
+				} else {
+
+					node.split = false;
+					// Speculative pre-generation inside the approach band so splits commit on time.
+					if ( node.level < MAXLEVEL && range < limit * 1.18 && free.length > JOBS ) {
+
+						if ( ! node.children ) {
+
+							const { face, level, ix, iy } = node;
+							node.children = [ 0, 1, 2, 3 ].map( i => makeNode( face, level + 1, ix * 2 + ( i & 1 ), iy * 2 + ( i >> 1 ), node ) );
+
+						}
+
+						for ( const child of node.children ) {
+
+							if ( visible( child ) ) {
+
+								child.used = stamp;
+								if ( child.layer < 0 ) wanted.push( { node: child, order: 10 + range / node.size } );
+
+							}
+
+						}
 
 					}
 
@@ -1136,6 +1170,7 @@
 						}
 						free.push( oldest.layer );
 						oldest.layer = - 1;
+						oldest.split = false;
 						oldest.children = null;
 						resident.delete( oldest );
 
@@ -1229,18 +1264,20 @@
 			const i0 = at( 0 ), i1 = at( 1 ), i2 = at( 2 ), i3 = at( 3 );
 			const uniforms = {
 				sun: uniform( new THREE.Vector3( 1, 0, 0 ) ), eye: uniform( new THREE.Vector3() ), up: uniform( new THREE.Vector3() ),
-				eyeHeight: uniform( 0 ), ground: uniform( 0 ), pixel: uniform( 0.001 ), time: uniform( 0 ), gain: uniform( 1 ),
+				eyeHeight: uniform( 0 ), ground: uniform( 0 ), morphStart: uniform( 0.78 ), pixel: uniform( 0.001 ), time: uniform( 0 ), gain: uniform( 1 ),
 				right: uniform( new THREE.Vector3() ), above: uniform( new THREE.Vector3() ), forward: uniform( new THREE.Vector3() )
 			};
 
-			const place = wgslFn( `
-			fn placeVertex(g:vec3f,i0:vec4f,i1:vec4f,i2:vec4f,i3:vec4f,ground:f32,heights:texture_2d_array<f32>,mode:i32) -> vec4f {
-				let face=i32(i1.z); let c0=faceN(face)+faceU(face)*i1.x+faceV(face)*i1.y; let l0=length(c0); let d0=c0/l0;
-				var st=g.xy;
+			// Compute morph weight and height once per vertex, then derive offset and normal
+			// without inlining the height lookups three times.
+			const placeMeta = wgslFn( `
+			fn placeMeta(g:vec3f,i0:vec4f,i1:vec4f,i2:vec4f,ground:f32,morphStart:f32,heights:texture_2d_array<f32>) -> vec4f {
+				let face=i32(i1.z); let c0=faceN(face)+faceU(face)*i1.x+faceV(face)*i1.y; let d0=normalize(c0);
+				let st=g.xy;
 				let flat=warp(i1.xy,(st/${ ( GRID / 2 ).toFixed( 1 ) }-1.0)*i0.w);
 				let o=turnTo(c0,faceU(face)*flat.x+faceV(face)*flat.y);
 				let range=length(i0.xyz+o*R+(d0+o)*ground);
-				var m=smoothstep(0.78,0.99,range/i2.w);
+				var m=smoothstep(morphStart,0.98,range/i2.w);
 				if(i2.y<0.0){m=0.0;}
 				let even=floor(st*0.5)*2.0;
 				let q=mix(st,even,m);
@@ -1248,13 +1285,20 @@
 				var h=a;
 				if(m>0.0){ h=mix(a,textureLoad(heights,vec2i(even)*${ 64 / GRID }+vec2i(i2.yz)+2,i32(i2.x),0).r,m); }
 				if(KIND==0){h=max(h,0.0);}
-				let f=warp(i1.xy,(q/${ ( GRID / 2 ).toFixed( 1 ) }-1.0)*i0.w);
-				let p=turnTo(c0,faceU(face)*f.x+faceV(face)*f.y);
-				let n=d0+p;
-				if(mode==1){return vec4f(q/${ GRID.toFixed( 1 ) },m,h);}
-				if(mode==2){return vec4f(n,0.0);}
-				let drop=g.z*(i0.w*R*0.016+2.0);
-				return vec4f(i0.xyz+p*R+n*(h-drop),1.0);
+				return vec4f(q/${ GRID.toFixed( 1 ) },m,h);
+			}
+			`, [ common ] );
+			const placeOffset = wgslFn( `
+			fn placeOffset(qNorm:vec2f,i0:vec4f,i1:vec4f) -> vec3f {
+				let face=i32(i1.z); let c0=faceN(face)+faceU(face)*i1.x+faceV(face)*i1.y;
+				let f=warp(i1.xy,(qNorm*2.0-1.0)*i0.w);
+				return turnTo(c0,faceU(face)*f.x+faceV(face)*f.y);
+			}
+			`, [ common ] );
+			const placeCentreDir = wgslFn( `
+			fn placeCentreDir(i1:vec4f) -> vec3f {
+				let face=i32(i1.z);
+				return normalize(faceN(face)+faceU(face)*i1.x+faceV(face)*i1.y);
 			}
 			`, [ common ] );
 
@@ -1384,10 +1428,13 @@
 
 			const material = new THREE.MeshBasicNodeMaterial();
 			const heights = texture( heightMap );
-			const local = place( positionGeometry, i0, i1, i2, i3, uniforms.ground, heights, int( 0 ) ).xyz;
+			const meta = placeMeta( positionGeometry, i0, i1, i2, uniforms.ground, uniforms.morphStart, heights ).toVar();
+			const offset = placeOffset( meta.xy, i0, i1 ).toVar();
+			const vertDir = placeCentreDir( i1 ).add( offset ).toVar();
+			const drop = positionGeometry.z.mul( i0.w.mul( R * 0.016 ).add( 2.0 ) );
+			const local = i0.xyz.add( offset.mul( R ) ).add( vertDir.mul( meta.w.sub( drop ) ) ).toVar();
 			material.positionNode = local;
-			const shaded = surface( varying( place( positionGeometry, i0, i1, i2, i3, uniforms.ground, heights, int( 1 ) ) ),
-				varying( place( positionGeometry, i0, i1, i2, i3, uniforms.ground, heights, int( 2 ) ).xyz ), varying( local ),
+			const shaded = surface( varying( meta ), varying( vertDir ), varying( local ),
 				varying( i1 ), varying( i2 ), varying( i3 ), uniforms.sun, uniforms.time,
 				texture( normalMap ), texture( normalMap ), texture( colourMap ), texture( colourMap ), texture( detailMap ), texture( detailMap ),
 				texture( transmitMap ), texture( transmitMap ), texture( psiMap ), texture( psiMap ), texture( coverMap ), texture( coverMap ), texture3D( volumeMap ), texture3D( volumeMap ), uniforms.pixel, uniforms.eye, uniforms.eyeHeight );
@@ -1573,6 +1620,8 @@
 				// Sharpest from orbit, where few tiles are in view and the eye rests longest.
 				const wanted = texelPixels || 1 + 0.75 * ( 1 - smooth( Math.log10( Math.max( 1, eyeHeight - floor ) ), 4.3, 6 ) );
 				reach = Math.max( 3 / squeeze ** 0.5, target.height / ( 2 * t ) / ( 128 * wanted * squeeze ) );
+				// Start morphing only past a node's own split distance + diagonal so parents never morph before splitting.
+				uniforms.morphStart.value = Math.max( 0.72, Math.min( 0.92, 0.5 + 0.75 / reach ) );
 				uniforms.eye.value.set( ...eye );
 				uniforms.eyeHeight.value = eyeHeight;
 				uniforms.ground.value = floor;
@@ -1760,8 +1809,55 @@
 
 			};
 
+			// Measure non-parallax screen-space vertex motion (px/s) across actual LOD splits.
+			function popCensus( steps = 120, dt = 1 / 60, speed = 200 ) {
+
+				const saved = { ...pose };
+				let splits = 0, lateSplits = 0, peakPxPerSec = 0, maxMorphMismatch = 0;
+				const keyOf = node => `${ node.face }:${ node.level }:${ node.ix }:${ node.iy }`;
+				const activeSet = new Set();
+				render( 0 );
+				for ( let i = 0; i < drawn; i ++ ) activeSet.add( keyOf( list[ i ] ) );
+				for ( let s = 0; s < steps; s ++ ) {
+
+					const h = pose.heading * rad;
+					pose.lat = Math.max( - 89.9, Math.min( 89.9, pose.lat + Math.cos( h ) * speed * dt / R / rad ) );
+					pose.lon += Math.sin( h ) * speed * dt / R / rad / Math.max( 0.02, Math.cos( pose.lat * rad ) );
+					render( dt );
+					const focal = target.height / ( 2 * Math.tan( pose.fov * rad / 2 ) );
+					for ( let i = 0; i < drawn; i ++ ) {
+
+						const node = list[ i ];
+						if ( ! node.parent || activeSet.has( keyOf( node ) ) || ! activeSet.has( keyOf( node.parent ) ) ) continue;
+						splits ++;
+						const r = rangeTo( node );
+						const ratio = r / ( reach * node.size * 2 );
+						const m = smooth( ratio, uniforms.morphStart.value, 0.98 );
+						if ( m < 0.99 ) {
+
+							lateSplits ++;
+							const mismatch = 1 - m;
+							maxMorphMismatch = Math.max( maxMorphMismatch, mismatch );
+							// Approximate geometric jump in pixels from unmorphed height delta.
+							const px = ( node.size * 0.02 * mismatch / Math.max( 1, r ) ) * focal;
+							peakPxPerSec = Math.max( peakPxPerSec, px / dt );
+
+						}
+
+					}
+
+					activeSet.clear();
+					for ( let i = 0; i < drawn; i ++ ) activeSet.add( keyOf( list[ i ] ) );
+
+				}
+
+				Object.assign( pose, saved );
+				return { steps, speed, splits, lateSplits, onTimeRate: splits ? ( splits - lateSplits ) / splits : 1, maxMorphMismatch, peakPxPerSec };
+
+			}
+
 			window.proto = {
-				world, pose, render, settle, verify, profile, heightAt, direction, renderer, resize,
+				world, pose, render, settle, verify, profile, popCensus, heightAt, direction, renderer, resize,
 				coverAt( d ) {
 
 					const f = faceOf( d ), [ n, a, b ] = faces[ f ], t = 1 / dot3( d, n ), at = x => Math.min( CW - 1, Math.floor( ( x * t + 1 ) / 2 * CW ) );

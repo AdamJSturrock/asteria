@@ -125,7 +125,7 @@ export function createProjection( cabin, camera ) {
 			point.copy( position ).applyMatrix4( matrix );
 			v.x = ( 1 + point.x ) * innerWidth / 2 - bounds.left;
 			v.y = ( 1 - point.y ) * innerHeight / 2 - bounds.top;
-			v.k = 1 - point.z;
+			v.k = camera.reversedDepth ? point.z : 1 - point.z;
 
 		}
 

@@ -61,9 +61,10 @@ export function createCockpit( camera ) {
 	glass.addColorStop( 0.52, '#061520' );
 	glass.addColorStop( 1, '#06101a' );
 
-	function draw( speed, altitude, thrust, heat, nav ) {
+	function draw( speed, altitude, thrust, heat, nav, reverse = 0 ) {
 
-		const aqua = '#8cfff0', gold = heat > 0.8 ? '#ff7957' : '#ffbf71';
+		const aqua = '#8cfff0', gold = heat > 0.8 ? '#ff7957' : '#ffbf71', amber = '#ffb34a';
+		const reversing = reverse > 0.05;
 		ctx.fillStyle = glass;
 		ctx.fillRect( 0, 0, 840, 210 );
 		ctx.textAlign = 'center';
@@ -77,7 +78,7 @@ export function createCockpit( camera ) {
 			ctx.fillStyle = '#f3ffff';
 			ctx.font = 'bold 49px monospace';
 			ctx.fillText( reading( left ? speed : Math.abs( altitude ), left ), x, 98, 296 );
-			ctx.fillStyle = left ? aqua : gold;
+			ctx.fillStyle = left ? ( reversing ? amber : aqua ) : gold;
 			ctx.font = '600 26px monospace';
 			if ( ! left && nav ) {
 
@@ -89,10 +90,12 @@ export function createCockpit( camera ) {
 
 			}
 
-			ctx.fillText( left ? 'THRUST' : 'HEAT', x, 147 );
+			ctx.fillText( left ? ( reversing ? 'REVERSE' : 'THRUST' ) : 'HEAT', x, 147 );
+			const level = left ? ( reversing ? reverse : thrust ) : heat;
+			const barColor = left ? ( reversing ? amber : aqua ) : gold;
 			for ( let k = 0; k < 22; k ++ ) {
 
-				ctx.fillStyle = k < Math.round( 22 * ( left ? thrust : heat ) ) ? ( left ? aqua : gold ) : '#213444';
+				ctx.fillStyle = k < Math.round( 22 * level ) ? barColor : '#213444';
 				ctx.fillRect( x - 141 + k * 13, 161, 10, 23 );
 
 			}
@@ -149,7 +152,7 @@ export function createCockpit( camera ) {
 
 	}
 
-	function update( dt, { active, heat = 0, thrust = 0, speed = 0, altitude = 0, lookYaw = 0, lookPitch = 0, nav = null } ) {
+	function update( dt, { active, heat = 0, thrust = 0, reverse = 0, speed = 0, altitude = 0, lookYaw = 0, lookPitch = 0, nav = null } ) {
 
 		if ( ! active ) {
 
@@ -185,7 +188,7 @@ export function createCockpit( camera ) {
 			const rise = - 0.036 * Math.sin( lookPitch ) + 0.018 * Math.tanh( delta.x * rate );
 			cabin.position.x = THREE.MathUtils.damp( cabin.position.x, lean * factor, 9, dt );
 			cabin.position.y = THREE.MathUtils.damp( cabin.position.y, rise * factor, 9, dt );
-			cabin.position.z = THREE.MathUtils.damp( cabin.position.z, - 0.019 * thrust, 7, dt );
+			cabin.position.z = THREE.MathUtils.damp( cabin.position.z, - 0.019 * thrust + 0.016 * reverse, 7, dt );
 
 		}
 
@@ -194,7 +197,7 @@ export function createCockpit( camera ) {
 		refresh -= dt;
 		if ( refresh <= 0 ) {
 
-			draw( speed, altitude, thrust, heat, nav );
+			draw( speed, altitude, thrust, heat, nav, reverse );
 			refresh = 1 / 15;
 
 		}

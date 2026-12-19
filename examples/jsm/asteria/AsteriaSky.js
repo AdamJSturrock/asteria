@@ -441,11 +441,13 @@ export function createSky( { scene, planet, radius, seed, sun, suns, camera } ) 
 
 	}
 
+	let lastStorm = 0;
 	function update( x, z, altitude, time ) {
 
 		const h = Math.max( 0, altitude );
 		const climate = strength === 0 || ( ! wet && mode === 'auto' ) ? 'clear' : mode;
 		const { storm } = front.step( x, z, time, climate );
+		lastStorm = storm;
 		// Altitude is clamped in the flight controller. Use the actual eye
 		// radius to follow the curved surface, including far from the landing.
 		eye.value.copy( camera.position );
@@ -464,9 +466,9 @@ export function createSky( { scene, planet, radius, seed, sun, suns, camera } ) 
 		haze.value.copy( pale ).lerp( stormTint, localStorm );
 		sky.visible = h < 165000;
 		sky.position.copy( camera.position );
-		// Leave room for depth quantization at the far plane, especially
-		// with a centimetre near plane on the ground.
-		sky.scale.setScalar( Math.min( camera.far * 0.8, Math.max( 100000, camera.near * 1e6 ) ) );
+		// With reversed depth the far plane keeps plenty of precision; place
+		// the sky dome past the planet horizon while staying inside camera.far.
+		sky.scale.setScalar( camera.reversedDepth || camera.far >= 1e7 ? camera.far * 0.5 : Math.min( camera.far * 0.8, Math.max( 100000, camera.near * 1e6 ) ) );
 		if ( clouds ) {
 
 			clouds.visible = h < 280000 && airWeight > 0;
@@ -546,6 +548,11 @@ export function createSky( { scene, planet, radius, seed, sun, suns, camera } ) 
 		get swell() {
 
 			return front.swell;
+
+		},
+		get storm() {
+
+			return lastStorm;
 
 		}
 	};

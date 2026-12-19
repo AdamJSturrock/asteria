@@ -145,7 +145,7 @@ function meadow( flowers, foliage ) {
 // Cache only CPU data across landings. Each world owns its GPU resources.
 const projections = [];
 
-export function createFlora( { scene, planet, radius, seed, terrain } ) {
+export function createFlora( { scene, planet, radius, seed, terrain, alien = false } ) {
 
 	if ( planet.surface !== 'earth' && planet.surface !== 'ocean' ) return { update() {}, dispose() {} };
 
@@ -154,6 +154,7 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 	scene.add( group );
 	const breeze = uniform( 0 );
 	const observer = uniform( new THREE.Vector3() );
+	const focus = uniform( new THREE.Vector3() );
 	const matrix = new THREE.Matrix4(), color = new THREE.Color(), scale = new THREE.Vector3();
 	// positionLocal includes the instance transform. Use geometry height to
 	// pin roots, and world coordinates for a gust travelling across the slope.
@@ -174,8 +175,8 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 		} );
 		const height = positionGeometry.y.max( 0 );
 		const bend = gust( height, grass ? 0.23 : 0.009 );
-		const distance = positionLocal.sub( observer ).length();
-		const sink = smoothstep( grass ? 22 : NEAR_SINK[ 0 ], grass ? 34 : NEAR_SINK[ 1 ], distance ).mul( height ).mul( grass ? 1.7 : 1.5 );
+		const distance = positionLocal.sub( observer ).length().min( positionLocal.sub( focus ).length() );
+		const sink = smoothstep( grass ? 46 : NEAR_SINK[ 0 ], grass ? 62 : NEAR_SINK[ 1 ], distance ).mul( height ).mul( grass ? 1.7 : 1.5 );
 		material.positionNode = positionLocal.add( vec3( bend, sink.negate(), bend.mul( 0.42 ) ) );
 		const mesh = new THREE.InstancedMesh( geometry, material, limit );
 		mesh.name = grass ? 'Meadow' : leaf ? 'Tree foliage' : 'Tree wood';
@@ -190,8 +191,8 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 	}
 
-	const grass = batch( meadow( false, planet.foliage ), 3600, true );
-	const blooms = batch( meadow( true, planet.foliage ), 720, true );
+	const grass = batch( meadow( false, planet.foliage ), 5800, true );
+	const blooms = batch( meadow( true, planet.foliage ), 1100, true );
 
 	// Distant canopy: one three-view crown per species, sized and
 	// coloured from its foliage. Each stands on a near tree's site with the
@@ -246,12 +247,16 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 	}
 
-	// Earth keeps its own four trees. Other worlds load the plants that suit
-	// their climate while the ship is still on its way down.
-	const own = planet.foliage ? plantsOf( planet ).trees : null;
+	// Earth keeps its own four trees. Exoplanets use AstrobotanyJS when alien
+	// mode is active; otherwise load climate-matched packed trees.
+	const own = alien ? [] : planet.foliage ? plantsOf( planet ).trees : null;
 	const queue = [];
 	let disposed = false;
-	if ( own ) {
+	if ( alien ) {
+
+		// Grass and wildflowers only; AstrobotanyJS supplies the alien trees and shrubs.
+
+	} else if ( own ) {
 
 		own.forEach( ( id, order ) => loadPlant( id ).then( buffer => {
 
@@ -407,7 +412,7 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 	function rebuildGrass( x, z ) {
 
-		const step = 1.24, reach = 39, n = Math.ceil( reach / step );
+		const step = 1.55, reach = 64, n = Math.ceil( reach / step );
 		const cx = Math.round( x / step ), cz = Math.round( z / step );
 		grass.count = blooms.count = 0;
 		for ( let j = cz - n; j <= cz + n; j ++ ) {
@@ -418,11 +423,12 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 				const pz = ( j + 0.83 * ( random( i, j, 2 ) - 0.5 ) ) * step;
 				if ( ( px - x ) ** 2 + ( pz - z ) ** 2 > reach ** 2 ) continue;
 				if ( planet.surface === 'earth' && px > 51 && px < 104 && pz > - 57 && pz < - 27 ) continue;
-				if ( terrain.landingMargin( px, pz ) < 2 ) continue;
+				// Clear only the ship's landing hull footprint, not the whole pad.
+				if ( terrain.landingMargin( px, pz ) < 2 && px * px + pz * pz < 42 * 42 ) continue;
 				const y = ground( px, pz, false );
 				if ( y === undefined ) continue;
 				const cover = random( i, j, 3 ), variation = random( i, j, 4 );
-				matrix.makeRotationY( random( i, j, 5 ) * tau ).scale( scale.setScalar( 0.7 + 0.5 * variation ) );
+				matrix.makeRotationY( random( i, j, 5 ) * tau ).scale( scale.setScalar( 0.8 + 0.55 * variation ) );
 				matrix.setPosition( px, y - 0.018, pz );
 				color.setRGB( 0.78 + variation * 0.52, 0.77 + cover * 0.38, 0.9 + variation * 0.22 );
 				put( grass );
@@ -490,10 +496,10 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 	let treeX = Infinity, treeZ = Infinity, grassX = Infinity, grassZ = Infinity;
 	let canopyX = Infinity, canopyZ = Infinity, revision = terrain.revision;
-	function update( x, z, altitude, time ) {
+	function update( x, z, altitude, time, craft = null ) {
 
 		// Unpack one species a frame, in order, so the mix stays the same.
-		if ( own && kinds.length < own.length ) {
+		if ( ! alien && own && kinds.length < own.length ) {
 
 			const at = queue.findIndex( item => item.order === kinds.length );
 			if ( at >= 0 ) {
@@ -520,30 +526,32 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 		}
 
+		const fx = craft ? craft.x : x, fz = craft ? craft.z : z;
 		breeze.value = time * 1.57;
 		observer.value.set( x, terrain.heightAt( x, z ) + altitude, z );
+		focus.value.set( fx, terrain.heightAt( fx, fz ) + altitude, fz );
 		// Above 235 m every near tree has sunk.
-		const near = altitude < 235;
-		if ( near && ( treeX - x ) ** 2 + ( treeZ - z ) ** 2 > 16 ** 2 ) {
+		const near = ! alien && altitude < 235;
+		if ( near && ( treeX - fx ) ** 2 + ( treeZ - fz ) ** 2 > 16 ** 2 ) {
 
-			rebuildTrees( x, z );
-			treeX = x;
-			treeZ = z;
+			rebuildTrees( fx, fz );
+			treeX = fx;
+			treeZ = fz;
 
 		}
 
 		for ( const mesh of trees ) mesh.visible = near && mesh.count > 0;
 
-		grass.visible = blooms.visible = altitude < 38;
-		if ( altitude < 38 && ( ( grassX - x ) ** 2 + ( grassZ - z ) ** 2 > 4 ** 2 ) ) {
+		grass.visible = blooms.visible = altitude < 95;
+		if ( altitude < 95 && ( ( grassX - fx ) ** 2 + ( grassZ - fz ) ** 2 > 5 ** 2 ) ) {
 
-			rebuildGrass( x, z );
-			grassX = x;
-			grassZ = z;
+			rebuildGrass( fx, fz );
+			grassX = fx;
+			grassZ = fz;
 
 		}
 
-		if ( pending || ( canopyX - x ) ** 2 + ( canopyZ - z ) ** 2 > CANOPY_MOVE ** 2 ) {
+		if ( ! alien && ( pending || ( canopyX - x ) ** 2 + ( canopyZ - z ) ** 2 > CANOPY_MOVE ** 2 ) ) {
 
 			rebuildCanopy( x, z );
 			canopyX = x;

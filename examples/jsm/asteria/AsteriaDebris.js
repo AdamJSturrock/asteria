@@ -1,17 +1,17 @@
-// Ice and rock close to the camera, wherever it is inside a ring or a belt.
+// Rock close to the camera, wherever it is inside a belt. Rings have their
+// own ice, in AsteriaRingField.
 //
-// From afar a ring is a painted band and a belt a haze of points. Close in,
-// the camera sits among their bodies. Space is cut into cells in the ring's
-// or belt's own frame, and each cell is seeded by its address, so the same
-// chunks are always in the same place as you fly through them. Units are
-// metres with the camera at the origin, so a boulder beside the ship and a
-// planet 60,000 km away never share one depth range.
+// From afar a belt is a haze of points. Close in, the camera sits among its
+// bodies. Space is cut into cells in the belt's own frame, and each cell is
+// seeded by its address, so the same chunks are always in the same place as
+// you fly through them. Units are metres with the camera at the origin, so a
+// boulder beside the ship and a planet 60,000 km away never share one depth range.
 import * as THREE from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import { rockGeometry, rockMaterial } from './AsteriaBelts.js';
 import { debrisCells } from './AsteriaSmallBodies.js';
 
-export { beltSource, ringBand, ringSource } from './AsteriaSmallBodies.js';
+export { beltSource } from './AsteriaSmallBodies.js';
 
 const AU_M = 149597870700;
 const clamp = ( v, a, b ) => Math.max( a, Math.min( b, v ) );
@@ -116,7 +116,7 @@ export function createDebris( { quality = 1 } = {} ) {
 		},
 
 		/**
-		 * eye: the camera in AU. source: from ringSource or beltSource, with
+		 * eye: the camera in AU. source: from beltSource, with
 		 * origin (AU) and quaternion placing its frame, or null. star: the
 		 * star's position in AU. shade: 0 to 1, how much of the star is
 		 * unshadowed.

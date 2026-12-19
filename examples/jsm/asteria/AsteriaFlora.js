@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu';
-import { attribute, positionGeometry, positionLocal, sin, smoothstep, uniform, vec3 } from 'three/tsl';
+import { attribute, normalLocal, positionGeometry, positionLocal, sin, smoothstep, transformNormalToView, uniform, vec3 } from 'three/tsl';
 import { loadPlant, plantsOf, unpackPlant } from './AsteriaPlants.js';
+import { createForest } from './AsteriaForest.js';
 import {
 	CANOPY_BUDGET, CANOPY_BURY, CANOPY_CAPACITY, CANOPY_FADE, CANOPY_MOVE, CANOPY_REACH, CANOPY_RISE,
-	NEAR_REACH, NEAR_SINK, TREE_STEP, cellKey, crownProxy, hash, prune, spiral
+	NEAR_REACH, NEAR_SINK, TREE_STEP, cellKey, crownNormals, crownProxy, hash, prune, spiral
 } from './AsteriaCanopy.js';
 
 // Packed forest LOD. Millimetre-scale XYZ, repeating bark UVs or normalized leaf UVs,
@@ -145,7 +146,7 @@ function meadow( flowers, foliage ) {
 // Cache only CPU data across landings. Each world owns its GPU resources.
 const projections = [];
 
-export function createFlora( { scene, planet, radius, seed, terrain, alien = false } ) {
+export function createFlora( { scene, planet, radius, seed, terrain, camera, sun, alien = false } ) {
 
 	if ( planet.surface !== 'earth' && planet.surface !== 'ocean' ) return { update() {}, dispose() {} };
 
@@ -173,6 +174,10 @@ export function createFlora( { scene, planet, radius, seed, terrain, alien = fal
 		const material = new THREE.MeshLambertNodeMaterial( {
 			map, vertexColors: true, side: leaf || grass ? THREE.DoubleSide : THREE.FrontSide, alphaTest: leaf ? 0.31 : 0
 		} );
+		// Light both sides of a blade from above, and a crown of leaves as one
+		// mass. Turning the normal round on the back drew half of them in black.
+		if ( leaf ) crownNormals( geometry );
+		if ( leaf || grass ) material.normalNode = transformNormalToView( normalLocal ).normalize();
 		const height = positionGeometry.y.max( 0 );
 		const bend = gust( height, grass ? 0.23 : 0.009 );
 		const distance = positionLocal.sub( observer ).length().min( positionLocal.sub( focus ).length() );
@@ -218,15 +223,19 @@ export function createFlora( { scene, planet, radius, seed, terrain, alien = fal
 		const roots = new THREE.InstancedBufferAttribute( new Float32Array( CANOPY_CAPACITY * 3 ), 3 );
 		geometry.setAttribute( 'root', roots.setUsage( THREE.DynamicDrawUsage ) );
 		geometry.computeVertexNormals();
+		crownNormals( geometry );
 
 		const root = attribute( 'root', 'vec3' );
 		const anchor = root.sub( vec3( 0, CANOPY_BURY, 0 ) );
 		const range = root.sub( observer ).length();
-		const growth = smoothstep( CANOPY_RISE[ 0 ], CANOPY_RISE[ 1 ], range )
+		const fading = smoothstep( CANOPY_RISE[ 0 ], CANOPY_RISE[ 1 ], range )
 			.mul( smoothstep( CANOPY_FADE[ 0 ], CANOPY_FADE[ 1 ], range ).oneMinus() );
+		// The distant forest takes each crown over within the same fade.
+		const growth = forest ? forest.canopy( root, range, fading ) : fading;
 		const bend = gust( positionGeometry.y.max( 0 ), 0.009 );
 		const swayed = positionLocal.add( vec3( bend, 0, bend.mul( 0.42 ) ) );
 		const material = new THREE.MeshLambertNodeMaterial( { map, side: THREE.DoubleSide, alphaTest: 0.32 } );
+		material.normalNode = transformNormalToView( normalLocal ).normalize();
 		// Scaling about the anchor keeps a growing crown below ground on any
 		// slope. At zero growth every vertex meets there and nothing is drawn.
 		material.positionNode = anchor.add( swayed.sub( anchor ).mul( growth ) );
@@ -236,13 +245,16 @@ export function createFlora( { scene, planet, radius, seed, terrain, alien = fal
 		mesh.count = 0;
 		mesh.visible = false;
 		mesh.frustumCulled = false;
-		mesh.receiveShadow = true;
+		// From the air these are the only trees in sight. Plants that load after
+		// the flight has turned shadows on would otherwise never cast them.
+		mesh.castShadow = mesh.receiveShadow = true;
 		mesh.instanceMatrix.setUsage( THREE.DynamicDrawUsage );
 		mesh.instanceColor = new THREE.InstancedBufferAttribute( new Float32Array( CANOPY_CAPACITY * 3 ), 3 );
 		mesh.instanceColor.setUsage( THREE.DynamicDrawUsage );
 		group.add( mesh );
 		canopy.push( mesh );
 
+		forest?.addKind( kinds.length, { parts: models, proxy, map, geometry } );
 		kinds.push( { near, crown: mesh } );
 
 	}
@@ -250,6 +262,8 @@ export function createFlora( { scene, planet, radius, seed, terrain, alien = fal
 	// Earth keeps its own four trees. Exoplanets use AstrobotanyJS when alien
 	// mode is active; otherwise load climate-matched packed trees.
 	const own = alien ? [] : planet.foliage ? plantsOf( planet ).trees : null;
+	// The same woods from the canopy's edge to the horizon (AsteriaForest.js).
+	const forest = alien ? null : createForest( { scene, camera, planet, radius, seed, terrain, sun, kinds: own ? own.length : 4, shares: own ? [ 0.4, 0.66, 0.84, 0.93, 1 ] : null } );
 	const queue = [];
 	let disposed = false;
 	if ( alien ) {
@@ -298,7 +312,8 @@ export function createFlora( { scene, planet, radius, seed, terrain, alien = fal
 
 		const biome = terrain.biomeAt( x, z );
 		if ( biome !== 'Forest' && biome !== 'Grassland' ) return;
-		if ( tree && biome !== 'Forest' && random( Math.floor( x ), Math.floor( z ), 8 ) > 0.23 ) return;
+		// Open country holds a few trees, and a dry belt fewer still.
+		if ( tree && biome !== 'Forest' && random( Math.floor( x ), Math.floor( z ), 8 ) > 0.23 * ( 1 - 0.8 * ( terrain.drynessAt?.( x, z ) ?? 0 ) ) ) return;
 		const y = terrain.heightAt( x, z );
 		const d = x * x + z * z;
 		const sea = - d / ( radius + Math.sqrt( Math.max( 0, radius * radius - d ) ) );
@@ -513,6 +528,7 @@ export function createFlora( { scene, planet, radius, seed, terrain, alien = fal
 
 		}
 
+		forest?.update( x, z, altitude );
 		// The canopy's own distance fade retires it smoothly with altitude.
 		group.visible = altitude < CANOPY_FADE[ 1 ];
 		if ( ! group.visible ) return;
@@ -575,10 +591,11 @@ export function createFlora( { scene, planet, radius, seed, terrain, alien = fal
 		}
 
 		sites.clear();
+		forest?.dispose();
 
 	}
 
-	return { update, dispose };
+	return { update, dispose, forest };
 
 }
 

@@ -1,7 +1,8 @@
 // Undergrowth and loose stone around the pilot, on every world with ground.
 import * as THREE from 'three/webgpu';
-import { positionGeometry, positionLocal, sin, smoothstep, uniform, vec3 } from 'three/tsl';
-import { hash } from './AsteriaCanopy.js';
+import { attribute, mix, normalLocal, positionGeometry, positionLocal, sin, smoothstep, texture, transformNormalToView, uniform, uv, vec3 } from 'three/tsl';
+import { crownNormals, hash } from './AsteriaCanopy.js';
+import { layersOf } from './AsteriaGround.js';
 import { loadPlant, plantsOf, stonesOf, unpackPlant } from './AsteriaPlants.js';
 
 const tau = Math.PI * 2;
@@ -15,18 +16,46 @@ export function createScatter( { scene, planet, seed, terrain, alien = false } )
 	const observer = uniform( new THREE.Vector3() ), focus = uniform( new THREE.Vector3() ), breeze = uniform( 0 );
 	const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), tip = new THREE.Euler();
 	const place = new THREE.Vector3(), scale = new THREE.Vector3(), color = new THREE.Color();
-	const ground = new THREE.Color( planet.color || 0xa09080 ).lerp( new THREE.Color( 0xffffff ), 0.45 );
+	// Loose stones broke off the bedrock, so they share its colour.
+	const { color: ground } = layersOf( planet ).list[ 3 ];
 	let disposed = false;
 
 	// Stones thin out with distance, so their cells can be wider apart.
 	const layers = [ { step: 7.5, reach: 210, limit: 620, stone: true, salt: 31, models: [], ids: stonesOf( planet ) } ];
 	if ( ! alien && wet && planet.foliage ) layers.push( { step: 3.4, reach: 140, limit: 760, stone: false, salt: 57, models: [], ids: plantsOf( planet ).herbs } );
 
+	// Average brightness of one model, from a sample of its texture and shades.
+	function brightness( geometry, map ) {
+
+		const { data } = map.image, shades = geometry.attributes.color.array, step = 4 * Math.max( 1, Math.floor( data.length / 4096 ) );
+		const sum = new THREE.Color( 0 ), shade = new THREE.Color( 0 );
+		let n = 0;
+		for ( let i = 0; i < data.length; i += step, n ++ ) sum.add( color.setRGB( data[ i ] / 255, data[ i + 1 ] / 255, data[ i + 2 ] / 255, THREE.SRGBColorSpace ) );
+		for ( let i = 0; i < shades.length; i += 3 ) shade.add( color.fromArray( shades, i ) );
+		sum.multiply( shade ).multiplyScalar( 3 / n / shades.length );
+		return Math.max( 0.004, 0.2126 * sum.r + 0.7152 * sum.g + 0.0722 * sum.b );
+
+	}
+
 	function addModel( layer, buffer ) {
 
 		const meshes = unpackPlant( buffer, layer.stone ? null : planet.foliage ).map( ( { geometry, map, leaf } ) => {
 
 			const material = new THREE.MeshLambertNodeMaterial( { map, vertexColors: true, side: layer.stone ? THREE.FrontSide : THREE.DoubleSide, alphaTest: leaf && map.image.width > 1 ? 0.31 : 0 } );
+			if ( layer.stone ) {
+
+				// Keep the grain of the model and a hint of its hue.
+				const own = texture( map, uv() ).rgb.mul( attribute( 'color', 'vec3' ) ).div( brightness( geometry, map ) );
+				material.vertexColors = false;
+				material.colorNode = mix( vec3( own.dot( vec3( 0.2126, 0.7152, 0.0722 ) ) ), own, 0.25 ).clamp( 0.35, 2 );
+
+			} else {
+
+				crownNormals( geometry );
+				material.normalNode = transformNormalToView( normalLocal ).normalize();
+
+			}
+
 			const height = positionGeometry.y.max( 0 );
 			// Sink into the ground at the edge of the layer instead of popping.
 			const dist = positionLocal.sub( observer ).length().min( positionLocal.sub( focus ).length() );
@@ -97,7 +126,7 @@ export function createScatter( { scene, planet, seed, terrain, alien = false } )
 
 					if ( biome !== 'Forest' && biome !== 'Grassland' ) continue;
 					if ( patch > 0.62 ) continue;
-					keep = biome === 'Forest' ? 0.42 : 0.17;
+					keep = biome === 'Forest' ? 0.42 : 0.17 * ( 1 - 0.6 * ( terrain.drynessAt?.( px, pz ) ?? 0 ) );
 					size = 0.6 + 0.75 * hash( seed, i, j, salt + 4 );
 
 				}

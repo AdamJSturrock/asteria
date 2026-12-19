@@ -82,11 +82,16 @@ function voices( context, output, buffer, now ) {
 
 	}
 
-	function release( t ) {
+	function release( t, onEnded ) {
 
 		// Schedule the entire tail on the audio clock, even if this is the last frame.
 		mix.gain.setTargetAtTime( 0, t, .057 );
-		sources[ 0 ].onended = () => mix.disconnect();
+		sources[ 0 ].onended = () => {
+
+			mix.disconnect();
+			onEnded?.();
+
+		};
 		for ( const source of sources ) source.stop( t + .42 );
 
 	}
@@ -121,10 +126,91 @@ function arrival( context, output, t ) {
 
 }
 
+export const VOLUME_RAMP_SECONDS = 0.04;
+
+// Parse and clamp a master volume ratio in [0, 1].
+export function clampVolume( value, fallback = 1 ) {
+
+	if ( value === null || value === undefined || value === '' ) return fallback;
+	const n = Number( value );
+	if ( ! Number.isFinite( n ) ) return fallback;
+	return Math.max( 0, Math.min( 1, n ) );
+
+}
+
+// Smoothly ramp an AudioParam toward target so slider drags never click.
+export function rampGain( param, target, now, seconds = VOLUME_RAMP_SECONDS ) {
+
+	if ( ! param ) return;
+	const level = clampVolume( target, 0 );
+	param.cancelScheduledValues?.( now );
+	if ( typeof param.setTargetAtTime === 'function' ) {
+
+		param.setTargetAtTime( level, now, Math.max( 0.004, seconds / 3 ) );
+
+	} else if ( typeof param.linearRampToValueAtTime === 'function' ) {
+
+		param.linearRampToValueAtTime( level, now + Math.max( 0, seconds ) );
+
+	} else {
+
+		param.value = level;
+
+	}
+
+}
+
 // Pass the soundtrack's master bus to inherit mute and visibility behaviour.
 export function createFlightAudio( context, output = context.destination ) {
 
-	let buffer, active, disposed = false, armed = false, next = 0;
+	const bus = context.createGain();
+	bus.gain.value = 1;
+	bus.connect( output );
+	let buffer, active, disposed = false, armed = false, next = 0, volume = 1, releasing = 0;
+
+	function disconnectBus() {
+
+		if ( disposed && releasing === 0 ) bus.disconnect();
+
+	}
+
+	function releaseActive( now ) {
+
+		if ( ! active ) return;
+		const group = active;
+		active = null;
+		if ( context.state === 'running' ) {
+
+			releasing ++;
+			group.release( now, () => {
+
+				releasing --;
+				disconnectBus();
+
+			} );
+
+		} else if ( context.state !== 'closed' ) {
+
+			group.release( now );
+
+		}
+
+	}
+
+	function setVolume( level, seconds = VOLUME_RAMP_SECONDS ) {
+
+		volume = clampVolume( level, volume );
+		if ( disposed || context.state === 'closed' ) return volume;
+		rampGain( bus.gain, volume, context.currentTime, seconds );
+		return volume;
+
+	}
+
+	function getVolume() {
+
+		return volume;
+
+	}
 
 	function update( {
 		warp = 0, heat = 0, speed = 0, thrust = 0, reverse = 0, altitude = 0, mode = 'idle',
@@ -141,14 +227,13 @@ export function createFlightAudio( context, output = context.destination ) {
 		if ( armed && warp < .42 ) {
 
 			armed = false;
-			arrival( context, output, now );
+			arrival( context, bus, now );
 
 		}
 
 		if ( mode === 'idle' && warp <= 0 ) {
 
-			active.release( now );
-			active = null;
+			releaseActive( now );
 			return;
 
 		}
@@ -156,7 +241,7 @@ export function createFlightAudio( context, output = context.destination ) {
 		if ( context.state !== 'running' || ( active && now < next ) ) return;
 		next = now + 1 / 30;
 		buffer ??= makeAir( context );
-		active ??= voices( context, output, buffer, now );
+		active ??= voices( context, bus, buffer, now );
 
 		const flight = mode === 'flight';
 		const engine = flight ? thrust : 0;
@@ -189,12 +274,14 @@ export function createFlightAudio( context, output = context.destination ) {
 
 	function dispose() {
 
+		if ( disposed ) return;
 		disposed = true;
-		active?.release( context.currentTime );
-		active = buffer = null;
+		releaseActive( context.currentTime );
+		disconnectBus();
+		buffer = null;
 
 	}
 
-	return { update, dispose };
+	return { update, setVolume, getVolume, dispose };
 
 }

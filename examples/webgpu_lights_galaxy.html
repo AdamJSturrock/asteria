@@ -590,7 +590,7 @@
 				<thead><tr><th></th><th>Galaxies</th><th>Stars represented</th></tr></thead>
 				<tbody>
 					<tr title="Galaxies with centres in frame and their full model populations"><th>In view</th><td id="seen-galaxies"></td><td id="seen-stars"></td></tr>
-					<tr><th>This region<small>700 million ly across</small></th><td id="all-galaxies"></td><td id="all-stars"></td></tr>
+					<tr><th>Nearby<small>2.1 billion ly across</small></th><td id="all-galaxies"></td><td id="all-stars"></td></tr>
 					<tr><th>Observable universe<small>≈ 93 billion ly across</small></th><td><a href="https://arxiv.org/abs/1607.03909" target="_blank" rel="noopener">200B–2T</a></td><td><a href="https://www.esa.int/articles/about-us/directorates/science/how-many-stars-are-there-in-the-universe" target="_blank" rel="noopener">≈ 10²²–10²⁴</a></td></tr>
 				</tbody>
 			</table>
@@ -985,6 +985,7 @@
 			import { createFlightAudio, clampVolume, rampGain } from 'three/addons/asteria/AsteriaSound.js';
 			import { createHelp } from 'three/addons/asteria/AsteriaHelp.js';
 			import { TODAY, END, ageToTrack, emissionAt, eventHorizonAt, expansionAt, fadingAt, hubbleRadiusAt, stellarFraction, trackToAge } from 'three/addons/asteria/AsteriaCosmos.js';
+			import * as Universe from 'three/addons/asteria/AsteriaUniverse.js';
 			import { createHorizons } from 'three/addons/asteria/AsteriaHorizon.js';
 			import {
 				context, highpModelViewMatrix, highpModelNormalViewMatrix,
@@ -1024,9 +1025,11 @@
 
 			// Old links still select their destination, without overriding its demographics.
 			query.delete( 'millions' );
-			const regionCount = 2500000;
+			// A region is one cell of the seamless universe grid, 700 million
+			// light-years a side. Cell 0 holds the Milky Way at the origin.
+			const regionCount = Universe.totals().cells;
 			const requestedRegion = Number( query.get( 'region' ) );
-			let regionId = Number.isInteger( requestedRegion ) && requestedRegion >= 0 && requestedRegion < regionCount ? requestedRegion : 0;
+			let regionId = Number.isInteger( requestedRegion ) && Universe.cellIdExists( requestedRegion ) ? requestedRegion : 0;
 			const universeRadius = 46500000;
 			const el = id => document.getElementById( id );
 			// Fictional survey. The hash selects styling only. Catalogue fields stay separate
@@ -1651,6 +1654,18 @@
 			let regionPrefix = regionId ? ' R' + surveyCode( regionId, 5 ) : '';
 			let regionKey = regionId ? 'r-' + regionId + '-' : '';
 
+			// A galaxy's identity comes from its grid address, so it is the same
+			// galaxy from every cell it can be seen from. makeMap fills mapHashes;
+			// before that, ids are indices in the current cell.
+			let mapHashes = null;
+			function galaxySeed( id ) {
+
+				if ( ! regionId && id === 0 ) return 0;
+				if ( mapHashes !== null && id >= 0 && id < mapHashes.length ) return mapHashes[ id ];
+				return surveyHash( Universe.galaxyHash( regionId, id ) );
+
+			}
+
 			function localHash( id ) {
 
 				return ! regionId && id === 0 ? 0 : surveyHash( id ^ regionSalt );
@@ -1740,7 +1755,7 @@
 				const densityScale = edited ? design.densityScale ?? 1 : 1;
 				if ( universeAbundance !== 1 || regionId || widthScale !== 1 || heightScale !== 1 || densityScale !== 1 ) {
 
-					const variation = salt => regionId ? 0.9 + 0.2 * localHash( id ^ salt ) / 4294967296 : 1;
+					const variation = salt => regionId ? 0.9 + 0.2 * surveyHash( galaxySeed( id ) ^ salt ) / 4294967296 : 1;
 					const diameter = Math.round( data.diameter * variation( 6142 ) );
 					const thickness = Math.min( diameter, Math.round( data.thickness * variation( 3153 ) ) );
 					data.diameter = Math.round( diameter * widthScale );
@@ -1770,9 +1785,9 @@
 				// clockwise from above makes +Y galactic north, as on real maps.
 				if ( ! regionId && id === 0 ) return { widthScale: 1, heightScale: 1, densityScale: 1, coreLight: 1, dustAmount: 1, clumps: 0.15, bulge: 1, warp: 1, name: 'Milky Way', type: 'Spiral', arms: 4, twist: 1, spread: 1, speed: 1, direction: 'cw', core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
 
-				const h = localHash( id );
-				const shape = localHash( id + 0x9e3779b9 );
-				const motion = localHash( id + 0x243f6a88 );
+				const h = galaxySeed( id );
+				const shape = surveyHash( galaxySeed( id ) + 0x9e3779b9 );
+				const motion = surveyHash( galaxySeed( id ) + 0x243f6a88 );
 				const name = surveyRoots[ h & 31 ] + surveyMiddles[ ( h >>> 5 ) & 15 ] + surveyEndings[ ( h >>> 9 ) & 15 ] + regionPrefix + ' G' + surveyCode( id, 4 );
 				const roll = surveyHash( id ) >>> 24;
 				const type = roll < 158 ? 'Spiral' : roll < 218 ? 'Elliptical' : 'Irregular';
@@ -1804,11 +1819,11 @@
 				}
 
 				// Repeatable variations affect the light field without changing star addresses.
-				const coreLight = ( 74 + localHash( id ^ 34721 ) % 55 ) / 100;
-				const clumps = ( ( type === 'Irregular' ? 38 : 4 ) + localHash( id ^ 1202 ) % 47 ) / 100;
-				const dustAmount = ( 55 + localHash( id ^ 34561 ) % 75 ) / 100;
-				const bulge = ( 70 + localHash( id ^ 2794 ) % 56 ) / 100;
-				const warp = ( 45 + localHash( id ^ 8213 ) % 101 ) / 100;
+				const coreLight = ( 74 + surveyHash( galaxySeed( id ) ^ 34721 ) % 55 ) / 100;
+				const clumps = ( ( type === 'Irregular' ? 38 : 4 ) + surveyHash( galaxySeed( id ) ^ 1202 ) % 47 ) / 100;
+				const dustAmount = ( 55 + surveyHash( galaxySeed( id ) ^ 34561 ) % 75 ) / 100;
+				const bulge = ( 70 + surveyHash( galaxySeed( id ) ^ 2794 ) % 56 ) / 100;
+				const warp = ( 45 + surveyHash( galaxySeed( id ) ^ 8213 ) % 101 ) / 100;
 				return { name, type, arms, twist, spread, speed, direction, core, armsColor, knots, bulge, warp, widthScale: 1, heightScale: 1, densityScale: 1, coreLight, clumps, dustAmount };
 
 			}
@@ -1829,14 +1844,14 @@
 
 				}
 
-				const h = localHash( galaxyId + 0x85ebca6b ) + armIndex * 13;
+				const h = surveyHash( galaxySeed( galaxyId ) + 0x85ebca6b ) + armIndex * 13;
 				return surveyRoots[ h & 31 ] + surveyEndings[ ( h >>> 5 ) & 15 ] + ' ' + surveyArmTitles[ h & 7 ];
 
 			}
 
 			function starName( galaxyId, seed, child, leaf ) {
 
-				const h = surveyHash( surveyHash( surveyHash( localHash( galaxyId ) ^ seed ) ^ child ) ^ leaf );
+				const h = surveyHash( surveyHash( surveyHash( galaxySeed( galaxyId ) ^ seed ) ^ child ) ^ leaf );
 				const shortName = surveyRoots[ h & 31 ] + surveyEndings[ ( h >>> 5 ) & 15 ];
 				return shortName + regionPrefix + ' G' + surveyCode( galaxyId, 4 ) + '-' + surveyCode( seed, 4 ) + '-' + surveyCode( child, 2 ) + '-' + surveyCode( leaf, 2 );
 
@@ -1865,7 +1880,7 @@
 
 				if ( ! regionId && galaxyId === 0 && seed === 0 && child === 0 && leaf === 0 ) return profile( 'G2 V', 'Yellow dwarf', 5772, 1, 1 );
 
-				const h = surveyHash( surveyHash( surveyHash( localHash( galaxyId ) ^ seed ) ^ child ) ^ leaf );
+				const h = surveyHash( surveyHash( surveyHash( galaxySeed( galaxyId ) ^ seed ) ^ child ) ^ leaf );
 				const draw = salt => surveyHash( h ^ Math.imul( salt, 0x9e3779b9 ) ) / 4294967296;
 				const roll = draw( 1 ), u = draw( 2 ), v = draw( 3 );
 				const host = galaxyId === 0 ? 0 : surveyHash( galaxyId ) >>> 24;
@@ -2535,7 +2550,7 @@
 
 				const frame = new THREE.Matrix3();
 				if ( ! regionId && id === 0 ) return frame;
-				const seed = localHash( id );
+				const seed = galaxySeed( id );
 				const angle = ( seed & 255 ) * 2 * Math.PI / 256;
 				const tilt = 0.23 + ( ( seed >>> 16 ) % 256 ) / 256 * 0.76;
 				const x = surveyRight.clone().multiplyScalar( Math.cos( angle ) ).addScaledVector( surveyUp, Math.sin( angle ) );
@@ -2697,7 +2712,7 @@
 				shapeType.value = profile.type === 'Spiral' ? 0 : profile.type === 'Elliptical' ? 1 : 2;
 				bulgeDepth.value = profile.type === 'Elliptical' ? depthRatio.value : Math.max( depthRatio.value, 1.55 * design.bulge );
 				armWarp.value = profile.type === 'Elliptical' ? 0 : design.warp;
-				galaxyPhase.value = ( localHash( currentGalaxy ) % 1024 ) * turn / 1024;
+				galaxyPhase.value = ( galaxySeed( currentGalaxy ) % 1024 ) * turn / 1024;
 				handedness.value = design.direction === 'cw' ? - 1 : 1;
 				armCount.value = design.arms;
 				twist.value = design.twist;
@@ -4063,26 +4078,96 @@
 			const withinReach = distance => smoothstep( reachLimit.mul( 0.985 ), reachLimit.mul( 1.015 ), distance ).mul( reachShade ).oneMinus();
 			// A warped Voronoi foam, after van de Weygaert (2007), arXiv:0707.2877.
 			// The central neighbourhood is illustrative. These are generated positions.
-			let map = makeMap();
+
+			// Real galaxies around the current cell's galaxy 0, which sits at the
+			// origin. Every galaxy is drawn within webFull; beyond it only the
+			// brightest, thinning with distance to nothing at webEdge, so the
+			// sample is a sphere and no cell edge shows. Cells list their galaxies
+			// brightest first, so the drawn ones are always the same galaxies.
+			// Positions are survey units; ids keep their grid addresses.
+			const webFull = 300000, webFade = 850000, webEdge = 1050000;
+			let map;
+			function webShare( distance ) {
+
+				const fall = distance < webFull ? 1 : ( webFull / distance ) ** 2.2;
+				return fall * ( 1 - THREE.MathUtils.smoothstep( distance, webFade, webEdge ) );
+
+			}
 
 			function makeMap() {
 
-				const map = cosmicWeb( 913 ^ regionSalt );
-				for ( let i = 1; i <= 96; i ++ ) {
+				const seed = universeSalt;
+				const home = Universe.galaxyAt( { cell: regionId, index: 0 }, { seed } ).worldKly;
+				const [ ox, oy, oz ] = home;
+				const [ ci, cj, ck ] = Universe.unpackCell( regionId );
+				const half = Universe.CELL_SIZE / 2;
+				const cells = [];
+				for ( let dk = - 2; dk <= 2; dk ++ ) for ( let dj = - 2; dj <= 2; dj ++ ) for ( let di = - 2; di <= 2; di ++ ) {
 
-					const index = 3 * ( map.count - i );
-					const a = localHash( i ) * turn / 4294967296;
-					const radius = 0.0028 + 0.046 * ( i / 96 ) ** 1.5;
-					map.positions[ index ] = Math.cos( a ) * radius;
-					map.positions[ index + 1 ] = ( localHash( i + 200 ) / 4294967296 - 0.5 ) * radius;
-					map.positions[ index + 2 ] = Math.sin( a ) * radius;
-					map.colors.set( [ 0.89, 0.84, 1.04 ], index );
+					const i = ci + di, j = cj + dj, k = ck + dk;
+					if ( ! Universe.cellExists( i, j, k ) ) continue;
+					const cell = Universe.packCell( i, j, k );
+					const [ cx, cy, cz ] = Universe.cellCenterKly( cell );
+					const near = Math.hypot( Math.max( 0, Math.abs( ox - cx ) - half ), Math.max( 0, Math.abs( oy - cy ) - half ), Math.max( 0, Math.abs( oz - cz ) - half ) );
+					const share = webShare( near );
+					if ( cell !== regionId && share <= 0 ) continue;
+					const expected = Universe.cellSummary( cell, { seed } ).count;
+					const data = Universe.generateCell( cell, { seed, limit: Math.ceil( expected * share ) + 1 } );
+					// Keep galaxy n when it is among the brightest webShare(d) of its cell.
+					const keep = [];
+					for ( let n = 0; n < data.count; n ++ ) {
+
+						const g = n * 3;
+						const d = Math.hypot( data.originKly[ 0 ] + data.positions[ g ] - ox, data.originKly[ 1 ] + data.positions[ g + 1 ] - oy, data.originKly[ 2 ] + data.positions[ g + 2 ] - oz );
+						if ( n < data.totalCount * webShare( d ) || ( cell === regionId && n === 0 ) ) keep.push( n );
+
+					}
+
+					// The current cell comes first, so its galaxy 0 is map id 0.
+					const entry = { ...data, keep };
+					if ( cell === regionId ) cells.unshift( entry );
+					else cells.push( entry );
 
 				}
 
-				return map;
+				let total = 0;
+				for ( const c of cells ) total += c.keep.length;
+				const positions = new Float32Array( ( total - 1 ) * 3 ), colors = new Float32Array( ( total - 1 ) * 3 );
+				const hashes = new Uint32Array( total ), addressCells = new Int32Array( total ), addressIndices = new Int32Array( total );
+				let id = 0;
+				for ( const c of cells ) {
+
+					for ( const i of c.keep ) {
+
+						const g = i * 3;
+						if ( id ) {
+
+							// Float64 differences before the Float32 store keep distant cells exact.
+							const k = ( id - 1 ) * 3;
+							positions[ k ] = ( c.originKly[ 0 ] - ox + c.positions[ g ] ) / surveyRadius;
+							positions[ k + 1 ] = ( c.originKly[ 1 ] - oy + c.positions[ g + 1 ] ) / surveyRadius;
+							positions[ k + 2 ] = ( c.originKly[ 2 ] - oz + c.positions[ g + 2 ] ) / surveyRadius;
+							colors[ k ] = c.colors[ g ];
+							colors[ k + 1 ] = c.colors[ g + 1 ];
+							colors[ k + 2 ] = c.colors[ g + 2 ];
+
+						}
+
+						addressCells[ id ] = c.cell;
+						addressIndices[ id ] = i;
+						hashes[ id ] = ! c.cell && ! i ? 0 : surveyHash( Universe.galaxyHash( c.cell, i ) );
+						id ++;
+
+					}
+
+				}
+
+				mapHashes = hashes;
+				return { positions, colors, count: total - 1, strands: [], cells: addressCells, indices: addressIndices };
 
 			}
+
+			map = makeMap();
 
 			function galaxyLocation( index ) {
 
@@ -4112,7 +4197,7 @@
 
 					}
 
-					const h = localHash( i );
+					const h = galaxySeed( i );
 					const dimensions = physical( i, false );
 					centres[ j + 3 ] = dimensions.diameter / 2000;
 					colours[ j ] = i ? map.colors[ k ] : 2;
@@ -4169,7 +4254,8 @@
 				// The catalogue has a spherical cutoff. Dissolve its rim into the
 				// surrounding filaments and compensate for projected point density.
 				const range = skyRange.div( scaleFactor.mul( expansion.max( 0.001 ) ) ).mul( 0.25 );
-				const rim = smoothstep( 0.54, 1, data.xyz.length() ).mul( smoothstep( 260000, 790000, range ) ).oneMinus();
+				// Real galaxies thin out to webEdge, where the cell glows take over.
+				const rim = smoothstep( webFade / surveyRadius, webEdge / surveyRadius, data.xyz.length() ).mul( smoothstep( 260000, 790000, range ) ).oneMinus();
 				// Roll off as projected area, without a slope change at the handoff.
 				const density = float( 1 ).div( range.div( 740000 ).pow2().pow2().add( 1 ).sqrt() );
 				// The share of its own light a disc keeps once its image is blurred.
@@ -4494,45 +4580,18 @@
 			}
 
 			// Coordinates and camera distances are in thousands of light-years.
-			// A block has 25 independently visitable regions. At a distance we draw
-			// the first centre. Near the observer its neighbours also resolve.
-			const blockCount = 100000;
-			const centresLimit = universeRadius - surveyRadius;
-			const coverage = 1000000;
-
+			// A region's centre is its cell's galaxy 0, the origin of its map.
 			function regionCentre( id, out = new THREE.Vector3() ) {
 
-				const block = id % blockCount;
-				if ( block === 0 ) out.setScalar( 0 );
-				else if ( block <= 2 ) out.set( block === 1 ? centresLimit : - centresLimit, 0, 0 );
-				else sampleBall( block, out ).multiplyScalar( centresLimit );
-				if ( id >= blockCount ) {
-
-					out.addScaledVector( sampleBall( id, new THREE.Vector3() ), coverage );
-					// Reflect the outermost neighbourhoods back inside the survey.
-					const radius = out.length();
-					if ( radius > centresLimit ) out.setLength( 2 * centresLimit - radius );
-
-				}
-
-				return out;
-
-			}
-
-			function sampleBall( id, out ) {
-
-				const unit = salt => atlasHash( id + salt ) / 4294967296;
-				const z = 2 * unit( 0xe9367a31 ) - 1;
-				const a = 2 * Math.PI * unit( 0x46e8af );
-				const r = Math.sqrt( 1 - z * z );
-				return out.set( Math.cos( a ) * r, Math.sin( a ) * r, z ).multiplyScalar( Math.cbrt( unit( 0x126ba31 ) ) );
+				return out.fromArray( Universe.galaxyAt( { cell: id, index: 0 }, { seed: universeSalt } ).worldKly );
 
 			}
 
 			const originRegion = regionCentre( regionId );
 			const atlasOrigin = uniform( new THREE.Vector3() );
-			const atlasDetail = uniform( 0 );
 			const atlasOpacity = uniform( 0 );
+			// Where the web's real galaxies are drawn, cell glows step aside.
+			const atlasHole = uniform( 1 );
 			let atlas, inAtlas = false;
 
 
@@ -4541,7 +4600,8 @@
 
 			function updateSurroundings( range ) {
 
-				// Keep a trace of the largest structures beneath the region centres.
+				// The largest structures as a soft trace beneath the cell glows. It is
+				// decoration: a click here selects the nearest cell, as on the glows.
 				const span = range / Math.max( expansion.value, 0.001 );
 				const entry = THREE.MathUtils.smoothstep( span, 210000, 720000 );
 				const remote = THREE.MathUtils.smoothstep( span, 550000, 2900000 );
@@ -4627,31 +4687,34 @@
 
 			}
 
+			// One glow per cell of the grid, carrying the summed light of its
+			// galaxies, like the far bins of a galaxy's stars. Each sits at a fixed
+			// random point in its cell: light-weighted centres fall near the cube
+			// centres and line up into visible rows. Selecting one flies into
+			// that cell, where its galaxies resolve.
 			function buildAtlas() {
 
-				const positions = [], addresses = [];
-				const centre = new THREE.Vector3();
-				function add( id ) {
+				const addresses = Universe.allCells().ids;
+				const positions = new Float32Array( addresses.length * 4 ), lights = new Float32Array( addresses.length );
+				let mean = 0;
+				for ( let i = 0; i < addresses.length; i ++ ) {
 
-					const v = regionCentre( id, centre );
-					const colour = surveyHash( id ^ 0x728fa8 ) / 4294967296;
-					positions.push( v.x, v.y, v.z, id < blockCount ? colour : - colour );
-					addresses.push( id );
-
-				}
-
-				for ( let block = 0; block < blockCount; block ++ ) {
-
-					add( block );
-					if ( centre.distanceToSquared( originRegion ) < 8500000 ** 2 ) {
-
-						for ( let id = block + blockCount; id < regionCount; id += blockCount ) add( id );
-
-					}
+					const cell = Universe.cellSummary( addresses[ i ], { seed: universeSalt } );
+					const [ cx, cy, cz ] = Universe.cellCenterKly( addresses[ i ] );
+					const h = surveyHash( addresses[ i ] ^ 0x3c6ef372 );
+					positions[ i * 4 ] = cx + ( ( h & 1023 ) / 1023 - 0.5 ) * Universe.CELL_SIZE;
+					positions[ i * 4 + 1 ] = cy + ( ( ( h >>> 10 ) & 1023 ) / 1023 - 0.5 ) * Universe.CELL_SIZE;
+					positions[ i * 4 + 2 ] = cz + ( ( ( h >>> 20 ) & 1023 ) / 1023 - 0.5 ) * Universe.CELL_SIZE;
+					positions[ i * 4 + 3 ] = surveyHash( addresses[ i ] ^ 0x728fa8 ) / 4294967296;
+					lights[ i ] = cell.rgb[ 0 ] + cell.rgb[ 1 ] + cell.rgb[ 2 ];
+					mean += lights[ i ];
 
 				}
 
-				const values = new Float32Array( positions );
+				mean /= addresses.length;
+				for ( let i = 0; i < lights.length; i ++ ) lights[ i ] /= mean;
+				const cellLight = instancedArray( lights, 'float' ).toReadOnly().element( instanceIndex );
+				const values = positions;
 				const data = instancedArray( values, 'vec4' ).toReadOnly().element( instanceIndex );
 				const location = worldToDisc.mul( data.xyz.sub( atlasOrigin ) ).mul( scaleFactor ).mul( expansion );
 				const view = cameraViewMatrix.mul( vec4( location, 1 ) ).xyz;
@@ -4665,13 +4728,14 @@
 				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
 				const ice = mix( vec3( 0.13, 0.31, 0.74 ), vec3( 0.48, 0.64, 1 ), data.w.abs() );
 				const tint = mix( ice, vec3( 1, 0.64, 0.34 ), smoothstep( 0.94, 1, data.w.abs() ) );
-				const isNeighbour = data.w.lessThan( 0 );
-				const strength = data.w.abs().pow( 8 ).mul( 0.58 ).add( 0.14 ).mul( isNeighbour.select( atlasDetail, 1 ) ).mul( radius.div( filtered ).pow2() );
+				// Many more points than the old region centres, so each carries less light.
+				const strength = data.w.pow( 8 ).mul( 0.58 ).add( 0.14 ).mul( cellLight ).mul( 0.09 ).mul( radius.div( filtered ).pow2() );
 				const distance = view.length().div( skyRange.mul( 0.25 ) );
 				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.58, 1.33, distance ).mul( 0.78 ).oneMinus() );
 				const transfer = lightFrom( data.xyz.sub( atlasOrigin ).length() );
 				const shifted = redshiftColour( tint, transfer );
-				const glow = varying( shifted.mul( strength ).mul( depth ).mul( atlasOpacity ).mul( withinReach( data.xyz.sub( atlasOrigin ).length() ) ) );
+				const hole = mix( float( 1 ), smoothstep( webFade, webEdge, data.xyz.sub( atlasOrigin ).length() ), atlasHole );
+				const glow = varying( shifted.mul( strength ).mul( depth ).mul( atlasOpacity ).mul( hole ).mul( withinReach( data.xyz.sub( atlasOrigin ).length() ) ) );
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 10 ).exp().add( r.mul( - 4 ).exp().mul( 0.19 ) ) );
 				const mesh = new THREE.Mesh( triangle, mat );
@@ -4731,6 +4795,7 @@
 				scene.remove( surveyMesh );
 				surveyMesh.material.dispose();
 				surveyMesh = buildSurvey();
+
 				if ( surroundings ) {
 
 					scene.remove( surroundings );
@@ -4763,20 +4828,22 @@
 
 			}
 
+			// Every cell can be selected, including those whose light has not
+			// reached us: they hold galaxies today, only too young to be seen.
 			function pickRegion( x, y ) {
 
-				const v = new THREE.Vector3();
+				const m = new THREE.Matrix4().multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse )
+					.multiply( new THREE.Matrix4().setFromMatrix3( worldToDisc.value ).scale( new THREE.Vector3().setScalar( scaleFactor.value * expansion.value ) ) ).elements;
+				const ox = atlasOrigin.value.x, oy = atlasOrigin.value.y, oz = atlasOrigin.value.z, values = atlas.values;
 				let closest = 16 ** 2, match;
 				for ( let i = 0; i < atlas.addresses.length; i ++ ) {
 
-					if ( atlas.addresses[ i ] >= blockCount && atlasDetail.value < 0.1 ) continue;
-					v.fromArray( atlas.values, i * 4 );
-					// Ignore shells whose light has yet to reach this galaxy.
-					const bin = Math.min( 255, Math.round( v.distanceTo( atlasOrigin.value ) * 255 / universeRadius ) );
-					if ( lookbackTexels[ 4 * bin ] === 0 ) continue;
-					projectRegion( v );
-					if ( v.z > 1 || v.z < 0 || Math.abs( v.x ) > 1 || Math.abs( v.y ) > 1 ) continue;
-					const dx = ( v.x + 1 ) * 0.5 * innerWidth - x, dy = ( 1 - v.y ) * 0.5 * innerHeight - y;
+					const px = values[ i * 4 ] - ox, py = values[ i * 4 + 1 ] - oy, pz = values[ i * 4 + 2 ] - oz;
+					const w = m[ 3 ] * px + m[ 7 ] * py + m[ 11 ] * pz + m[ 15 ];
+					if ( w <= camera.near ) continue;
+					const nx = ( m[ 0 ] * px + m[ 4 ] * py + m[ 8 ] * pz + m[ 12 ] ) / w, ny = ( m[ 1 ] * px + m[ 5 ] * py + m[ 9 ] * pz + m[ 13 ] ) / w;
+					if ( Math.abs( nx ) > 1 || Math.abs( ny ) > 1 ) continue;
+					const dx = ( nx + 1 ) * 0.5 * innerWidth - x, dy = ( 1 - ny ) * 0.5 * innerHeight - y;
 					const d = dx * dx + dy * dy;
 					if ( d < closest ) {
 
@@ -4872,15 +4939,17 @@
 
 				const framing = range * Math.min( 1, camera.aspect ) / Math.max( expansion.value, 0.001 );
 				const fade = THREE.MathUtils.smoothstep( framing, 1250000, 4200000 );
-				atlasDetail.value = 0.42 * ( 1 - THREE.MathUtils.smoothstep( framing, 4200000, 18000000 ) );
 				// An early, small atlas projects many points onto the same pixels.
 				// Fade by its projected area before the unresolved core can clip.
 				const span = framing / universeRadius;
 				const coverage = 1 / Math.sqrt( 1 + ( span / 4.8 ) ** 4 );
-				atlasOpacity.value = fade * mapExposure.value * coverage * 1.14;
-				if ( fade > 0 ) atlas ??= buildAtlas();
+				// Cell glows appear once the edge of the real galaxies is in frame.
+				const glowIn = THREE.MathUtils.smoothstep( framing, 450000, 1500000 );
+				atlasOpacity.value = glowIn * mapExposure.value * coverage * 1.14;
+				atlasHole.value = 1 - fade;
+				if ( glowIn > 0 ) atlas ??= buildAtlas();
 
-				if ( atlas ) atlas.mesh.visible = fade > 0 && epochLight.value > 0 && expansion.value > 0;
+				if ( atlas ) atlas.mesh.visible = glowIn > 0 && epochLight.value > 0 && expansion.value > 0;
 				const active = fade >= 0.5;
 				if ( inAtlas !== active ) {
 
@@ -4894,11 +4963,9 @@
 					if ( active ) {
 
 
-						countView ??= createCensus();
-						const { total, totalStars } = countView();
-						el( 'model-galaxies' ).textContent = integer.format( total * regionCount );
-						const delta = BigInt( catalogueSize - physical( currentGalaxy, false ).population );
-						modelStars = ( totalStars - delta ) * BigInt( regionCount ) + delta;
+						const model = Universe.totals( { seed: universeSalt } );
+						el( 'model-galaxies' ).textContent = integer.format( model.galaxies );
+						modelStars = model.stars + BigInt( catalogueSize - physical( currentGalaxy, false ).population );
 						showModelCount();
 
 					}
@@ -9181,7 +9248,7 @@
 			function binaryFor( id, mass ) {
 
 				if ( ! mass || ( id === 0 && ! regionId ) ) return null;
-				const h = localHash( id ^ 573017 );
+				const h = surveyHash( galaxySeed( id ) ^ 573017 );
 				if ( id !== nearbyBinary && id !== 11502 && ( mass < 1e7 || h % 31 !== 0 ) ) return null;
 				const ratio = 1.2 + 0.8 * ( ( h >>> 8 ) & 255 ) / 255;
 				const primary = Math.round( mass * ratio / ( 1 + ratio ) );
@@ -9212,7 +9279,7 @@
 				const near = [];
 				const point = new THREE.Vector3();
 				let limit = 0;
-				for ( let i = 0; i < 96; i ++ ) limit = Math.max( limit, galaxyLocation( map.count - i ).lengthSq() );
+				limit = 0.06 ** 2;
 				for ( let id = 1; id <= map.count; id ++ ) {
 
 					const radius = point.fromArray( map.positions, ( id - 1 ) * 3 ).lengthSq();
@@ -10054,7 +10121,7 @@
 
 				const readout = hasNucleus && distanceToCore < 1.5 && controls.target.length() < 0.25 ?
 					( ! regionId && ! currentGalaxy ? 'Sagittarius A*' : binaryFor( currentGalaxy, currentStats.mass ) ? 'Binary black holes' : 'Galactic nucleus' ) +
-					' · ' + compact.format( currentStats.mass ) + ' M☉ · ' + precision.format( distanceToCore / unitsPerAU() ) + ' AU from centre' : trueScale ? formatDistance( standardDistance() * 1000 / scaleFactor.value ) + ' from centre · ' + readoutText : inAtlas ? '2.5 million regions · 700 million light-years each' : distant ? 'Procedural cosmic web · ' + formatDistance( surveyRadius * expansion.value * 2000 ) + ' across' :
+					' · ' + compact.format( currentStats.mass ) + ' M☉ · ' + precision.format( distanceToCore / unitsPerAU() ) + ' AU from centre' : trueScale ? formatDistance( standardDistance() * 1000 / scaleFactor.value ) + ' from centre · ' + readoutText : inAtlas ? compact.format( regionCount ) + ' cells · 700 million light-years each' : distant ? 'Procedural cosmic web · ' + formatDistance( surveyRadius * expansion.value * 2000 ) + ' across' :
 						readoutText;
 				if ( el( 'measure' ).textContent !== readout ) el( 'measure' ).textContent = readout;
 				selectedCore.visible = ! outside && auto && pick !== null && pick.id !== undefined;

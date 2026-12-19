@@ -989,6 +989,7 @@
 			import { createHelp } from 'three/addons/asteria/AsteriaHelp.js';
 			import { TODAY, END, ageToTrack, emissionAt, eventHorizonAt, expansionAt, fadingAt, hubbleRadiusAt, stellarFraction, trackToAge } from 'three/addons/asteria/AsteriaCosmos.js';
 			import * as Universe from 'three/addons/asteria/AsteriaUniverse.js';
+			import { UniverseStream } from 'three/addons/asteria/AsteriaUniverseStream.js';
 			import { createHorizons } from 'three/addons/asteria/AsteriaHorizon.js';
 			import {
 				context, highpModelViewMatrix, highpModelNormalViewMatrix,
@@ -1678,13 +1679,13 @@
 			// the current cell.
 			function galaxyCell( id ) {
 
-				return map ? map.cells[ id ] : regionId;
+				return map && id >= 0 && id < map.cells.length ? map.cells[ id ] : regionId;
 
 			}
 
 			function galaxyIndex( id ) {
 
-				return map ? map.indices[ id ] : id;
+				return map && id >= 0 && id < map.indices.length ? map.indices[ id ] : id;
 
 			}
 
@@ -4159,47 +4160,116 @@
 			// brightest first, so the drawn ones are always the same galaxies.
 			// Positions are survey units; ids keep their grid addresses.
 			const webFull = 180000, webFade = 850000, webEdge = 1050000;
-			function webShare( distance ) {
+			// The near zone shrinks where the web is dense (on a giant strand), so
+			// about the same number of galaxies is drawn wherever you are.
+			function webFullFor( cell ) {
 
-				const fall = distance < webFull ? 1 : ( webFull / distance ) ** 2.4;
+				const density = Universe.cellSummary( cell, { seed: universeSalt } ).count / 250000;
+				return density > 1 ? webFull * density ** ( - 1 / 2.7 ) : webFull;
+
+			}
+
+			function webShare( distance, full = webFull ) {
+
+				const fall = distance < full ? 1 : ( full / distance ) ** 2.4;
 				return fall * ( 1 - THREE.MathUtils.smoothstep( distance, webFade, webEdge ) );
 
 			}
 
-			// include: addresses that must stay loaded (the galaxy you are in, the
-			// selected one), wherever they are.
-			function makeMap( include = [] ) {
+			const webStream = new UniverseStream( { seed: universeSalt } );
+			let webToken = 0;
+			let webPending = [];
+			let webInFlight = null;
+			let swapWarned = false;
 
+			function cancelWebStream() {
+
+				webToken ++;
+				for ( const cell of webPending ) webStream.cancel( cell );
+				webPending = [];
+				webInFlight = null;
+
+			}
+
+			// Plan which cells and galaxy limits the loaded web needs around
+			// centerCell / focus, plus any out-of-range include addresses.
+			function planWeb( include = [], options = {} ) {
+
+				const { cell: centerCell = webCell, focus = webFocus, single = false, maxLimit = Infinity } = options;
 				const seed = universeSalt;
-				const home = Universe.galaxyAt( { cell: webCell, index: 0 }, { seed } ).worldKly;
-				const [ ox, oy, oz ] = home;
-				const [ fx, fy, fz ] = webFocus ?? home;
-				const [ ci, cj, ck ] = Universe.unpackCell( webCell );
+				const nearFull = webFullFor( centerCell );
+				const home = Universe.galaxyAt( { cell: centerCell, index: 0 }, { seed } ).worldKly;
+				const [ fx, fy, fz ] = focus ?? home;
+				const [ ci, cj, ck ] = Universe.unpackCell( centerCell );
 				const half = Universe.CELL_SIZE / 2;
-				const cells = [], gas = [], unresolved = [], loaded = new Set();
-				const needed = cell => include.filter( a => a.cell === cell ).map( a => a.index );
-				for ( let dk = - 2; dk <= 2; dk ++ ) for ( let dj = - 2; dj <= 2; dj ++ ) for ( let di = - 2; di <= 2; di ++ ) {
+				const jobs = [], loaded = new Set();
+				const needed = cell => [ ...new Set( include.filter( a => a.cell === cell ).map( a => a.index ) ) ];
+				const span = single ? 0 : 2;
+				for ( let dk = - span; dk <= span; dk ++ ) for ( let dj = - span; dj <= span; dj ++ ) for ( let di = - span; di <= span; di ++ ) {
 
 					const i = ci + di, j = cj + dj, k = ck + dk;
 					if ( ! Universe.cellExists( i, j, k ) ) continue;
 					const cell = Universe.packCell( i, j, k );
 					const [ cx, cy, cz ] = Universe.cellCenterKly( cell );
 					const near = Math.hypot( Math.max( 0, Math.abs( fx - cx ) - half ), Math.max( 0, Math.abs( fy - cy ) - half ), Math.max( 0, Math.abs( fz - cz ) - half ) );
-					const share = webShare( near );
+					const share = webShare( near, nearFull );
 					const must = needed( cell );
-					if ( cell !== webCell && share <= 0 && ! must.length ) continue;
+					if ( cell !== centerCell && share <= 0 && ! must.length ) continue;
 					loaded.add( cell );
 					const expected = Universe.cellSummary( cell, { seed } ).count;
 					// The estimate can miss a cell's real count by ~15%; load a margin so the
 					// thinning never runs out of galaxies at a face.
-					const data = Universe.generateCell( cell, { seed, limit: Math.max( Math.ceil( expected * share * 1.25 ) + 16, ...must.map( n => n + 1 ) ) } );
+					const baseLimit = Math.min( Math.ceil( expected * share * 1.25 ) + 16, maxLimit );
+					const limit = Math.max( baseLimit, ...must.map( n => n + 1 ) );
+					jobs.push( { cell, limit, must, distance: Math.hypot( fx - cx, fy - cy, fz - cz ), inRange: true } );
+
+				}
+
+				// Kept galaxies in cells beyond the loaded neighbourhood.
+				for ( const address of include ) {
+
+					if ( loaded.has( address.cell ) ) continue;
+					loaded.add( address.cell );
+					const must = needed( address.cell );
+					const [ cx, cy, cz ] = Universe.cellCenterKly( address.cell );
+					jobs.push( { cell: address.cell, limit: Math.max( ...must ) + 1, must, distance: Math.hypot( fx - cx, fy - cy, fz - cz ), inRange: false } );
+
+				}
+
+				return jobs;
+
+			}
+
+			// Assemble generated cell data into the survey, gas and unresolved buffers.
+			function assembleWeb( jobs, results, include = [], options = {} ) {
+
+				const { cell: centerCell = webCell, focus = webFocus, maxLimit = Infinity } = options;
+				const seed = universeSalt;
+				const nearFull = webFullFor( centerCell );
+				const home = Universe.galaxyAt( { cell: centerCell, index: 0 }, { seed } ).worldKly;
+				const [ ox, oy, oz ] = home;
+				const [ fx, fy, fz ] = focus ?? home;
+				const half = Universe.CELL_SIZE / 2;
+				const cells = [], gas = [], unresolved = [];
+				for ( let idx = 0; idx < jobs.length; idx ++ ) {
+
+					const job = jobs[ idx ];
+					const data = results[ idx ];
+					const { cell, must } = job;
+					if ( job.inRange === false ) {
+
+						cells.push( { ...data, keep: must.filter( n => n < data.count ) } );
+						continue;
+
+					}
+
 					// Keep galaxy n when it is among the brightest webShare(d) of its cell.
 					const keep = [];
 					for ( let n = 0; n < data.count; n ++ ) {
 
 						const g = n * 3;
 						const d = Math.hypot( data.originKly[ 0 ] + data.positions[ g ] - fx, data.originKly[ 1 ] + data.positions[ g + 1 ] - fy, data.originKly[ 2 ] + data.positions[ g + 2 ] - fz );
-						if ( n < data.totalCount * webShare( d ) || ( cell === webCell && n === 0 ) || must.includes( n ) ) keep.push( n );
+						if ( ( n < maxLimit && n < data.totalCount * webShare( d, nearFull ) ) || ( cell === centerCell && n === 0 ) || must.includes( n ) ) keep.push( n );
 
 					}
 
@@ -4241,24 +4311,15 @@
 
 					// The current cell comes first, so its galaxy 0 is map id 0.
 					const entry = { ...data, keep };
-					if ( cell === webCell ) cells.unshift( entry );
+					if ( cell === centerCell ) cells.unshift( entry );
 					else cells.push( entry );
-
-				}
-
-				// Kept galaxies in cells beyond the loaded neighbourhood.
-				for ( const address of include ) {
-
-					if ( loaded.has( address.cell ) ) continue;
-					loaded.add( address.cell );
-					const data = Universe.generateCell( address.cell, { seed, limit: Math.max( ...needed( address.cell ) ) + 1 } );
-					cells.push( { ...data, keep: needed( address.cell ) } );
 
 				}
 
 				let total = 0;
 				for ( const c of cells ) total += c.keep.length;
-				const positions = new Float32Array( ( total - 1 ) * 3 ), colors = new Float32Array( ( total - 1 ) * 3 );
+				const count = Math.max( 0, total - 1 );
+				const positions = new Float32Array( count * 3 ), colors = new Float32Array( count * 3 );
 				const hashes = new Uint32Array( total ), addressCells = new Int32Array( total ), addressIndices = new Int32Array( total );
 				let id = 0;
 				for ( const c of cells ) {
@@ -4288,23 +4349,81 @@
 
 				}
 
-				mapHashes = hashes;
-				return { positions, colors, count: total - 1, strands: [], cells: addressCells, indices: addressIndices, gas, unresolved };
+				return { positions, colors, count, strands: [], cells: addressCells, indices: addressIndices, hashes, gas, unresolved };
+
+			}
+
+			// include: addresses that must stay loaded (the galaxy you are in, the
+			// selected one), wherever they are.
+			function makeMap( include = [] ) {
+
+				const jobs = planWeb( include );
+				const next = assembleWeb( jobs, jobs.map( j => Universe.generateCell( j.cell, { seed: universeSalt, limit: j.limit } ) ), include );
+				mapHashes = next.hashes;
+				return next;
+
+			}
+
+			async function streamWeb( include, apply, options = {} ) {
+
+				const token = ++ webToken;
+				for ( const cell of webPending ) webStream.cancel( cell );
+				webPending = [];
+
+				const centerCell = options.cell ?? webCell;
+				const focus = options.focus !== undefined ? options.focus : webFocus;
+				const planOpts = { ...options, cell: centerCell, focus };
+				const jobs = planWeb( include, planOpts );
+				const focusPoint = focus ?? Universe.galaxyAt( { cell: centerCell, index: 0 }, { seed: universeSalt } ).worldKly;
+				webPending = jobs.map( j => j.cell );
+				webInFlight = { token, focus: focusPoint };
+
+				let results;
+				try {
+
+					results = await Promise.all( jobs.map( j => webStream.request( j.cell, j.limit, - j.distance ) ) );
+
+				} catch ( error ) {
+
+					if ( token === webToken ) {
+
+						for ( const cell of webPending ) webStream.cancel( cell );
+						webPending = [];
+						webInFlight = null;
+
+					}
+
+					if ( error?.cancelled || token !== webToken ) return;
+					console.error( 'Web stream failed', error );
+					return;
+
+				}
+
+				if ( token !== webToken ) return;
+				webPending = [];
+				webInFlight = null;
+				apply( assembleWeb( jobs, results, include, planOpts ) );
 
 			}
 
 			{
 
 				// Links name a galaxy by its index in its own cell.
+				// Start with only the home cell's brightest ~20,000 galaxies so the
+				// first frame is quick, then stream the full neighbourhood in.
 				const start = { cell: regionId, index: currentGalaxy };
-				map = makeMap( [ start ] );
+				const startCell = webCell;
+				const quickJobs = planWeb( [ start ], { cell: startCell, focus: null, single: true, maxLimit: 20000 } );
+				map = assembleWeb( quickJobs, quickJobs.map( j => Universe.generateCell( j.cell, { seed: universeSalt, limit: j.limit } ) ), [ start ], { cell: startCell, focus: null, maxLimit: 20000 } );
+				mapHashes = map.hashes;
 				currentGalaxy = mapIdOf( start );
+				streamWeb( [ start ], next => swapWeb( next, startCell, null ), { cell: startCell, focus: null } );
 
 			}
 
-			function mapIdOf( address ) {
+			function mapIdOf( address, source = map ) {
 
-				for ( let id = 0; id <= map.count; id ++ ) if ( map.indices[ id ] === address.index && map.cells[ id ] === address.cell ) return id;
+				for ( let id = 0; id <= source.count; id ++ ) if ( source.indices[ id ] === address.index && source.cells[ id ] === address.cell ) return id;
 				return - 1;
 
 			}
@@ -4982,6 +5101,7 @@
 
 				clearTarget();
 				journey = null;
+				cancelWebStream();
 				setIdentityCell( id );
 				webCell = id;
 				webFocus = null;
@@ -5048,34 +5168,67 @@
 
 			}
 
+			// Swap a streamed web in atomically, keeping the current and selected
+			// galaxies at their grid addresses so nothing on screen jumps.
+			function swapWeb( next, nextCell, nextFocus ) {
+
+				const current = { cell: galaxyCell( currentGalaxy ), index: galaxyIndex( currentGalaxy ) };
+				const picked = pick?.galaxy !== undefined ? { cell: galaxyCell( pick.galaxy ), index: galaxyIndex( pick.galaxy ) } : null;
+				const dest = journey?.destination !== undefined ? { cell: galaxyCell( journey.destination ), index: galaxyIndex( journey.destination ) } : null;
+				const nextCurrent = mapIdOf( current, next );
+				const nextPicked = picked ? mapIdOf( picked, next ) : - 1;
+				const nextDest = dest ? mapIdOf( dest, next ) : - 1;
+				if ( nextCurrent < 0 || ( picked && nextPicked < 0 ) || ( dest && nextDest < 0 ) ) {
+
+					if ( ! swapWarned ) {
+
+						swapWarned = true;
+						console.warn( 'Web swap skipped: active galaxy missing from streamed map', { current, picked, dest } );
+
+					}
+
+					return;
+
+				}
+
+				webCell = nextCell;
+				webFocus = nextFocus;
+				regionCentre( nextCell, originRegion );
+				map = next;
+				mapHashes = next.hashes;
+				currentGalaxy = nextCurrent;
+				if ( picked ) pick.galaxy = nextPicked;
+				if ( dest ) journey.destination = nextDest;
+				webOrigin.value.copy( galaxyLocation( currentGalaxy ) );
+				rebuildWebMeshes();
+				addNucleusDestinations();
+				countView = null;
+				lastCensus = - Infinity;
+
+			}
+
 			// The loaded web follows the camera. When the view centre drifts more
 			// than 260 million light-years from where the web thins out from, it
-			// re-centres there. The galaxy you are in and the selected one stay
-			// loaded with the same identities, so nothing on screen jumps.
+			// streams a re-centred neighbourhood off the main thread and swaps it
+			// in atomically so nothing on screen jumps or pauses.
 			let lastFollow = 0;
 			function followWeb() {
 
 				if ( journey || ! distant || inAtlas || performance.now() - lastFollow < 1500 ) return;
 				const s = scaleFactor.value * Math.max( expansion.value, 0.001 );
 				const focus = controls.target.clone().applyMatrix3( worldToDisc.value.clone().transpose() ).divideScalar( s ).add( atlasOrigin.value );
-				const from = webFocus ? new THREE.Vector3().fromArray( webFocus ) : originRegion;
+				const anchor = webInFlight ? webInFlight.focus : webFocus;
+				const from = anchor ? new THREE.Vector3().fromArray( anchor ) : originRegion;
 				if ( focus.distanceTo( from ) < 260000 ) return;
 				lastFollow = performance.now();
 				const cell = Universe.cellIdOfPoint( focus.x, focus.y, focus.z );
 				if ( ! Universe.cellIdExists( cell ) ) return;
+				const nextCell = cell;
+				const nextFocus = focus.toArray();
 				const current = { cell: galaxyCell( currentGalaxy ), index: galaxyIndex( currentGalaxy ) };
 				const picked = pick?.galaxy !== undefined ? { cell: galaxyCell( pick.galaxy ), index: galaxyIndex( pick.galaxy ) } : null;
-				webCell = cell;
-				webFocus = focus.toArray();
-				regionCentre( cell, originRegion );
-				map = makeMap( picked ? [ current, picked ] : [ current ] );
-				currentGalaxy = mapIdOf( current );
-				if ( picked ) pick.galaxy = mapIdOf( picked );
-				webOrigin.value.copy( galaxyLocation( currentGalaxy ) );
-				rebuildWebMeshes();
-				addNucleusDestinations();
-				countView = null;
-				lastCensus = - Infinity;
+				const include = picked && ( picked.cell !== current.cell || picked.index !== current.index ) ? [ current, picked ] : [ current ];
+				streamWeb( include, next => swapWeb( next, nextCell, nextFocus ), { cell: nextCell, focus: nextFocus } );
 
 			}
 
@@ -9771,6 +9924,7 @@
 					const target = Number( e.target.value );
 					const nucleus = e.target.selectedOptions[ 0 ].dataset.nucleus;
 					e.target.value = '';
+					if ( target < 0 || target > map.count ) return;
 					nucleusFlight = null;
 					if ( nucleus ) setScale( false );
 					if ( target === currentGalaxy ) {

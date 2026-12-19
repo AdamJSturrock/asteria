@@ -11871,13 +11871,17 @@
 
 			let intro = null;
 			const introSession = 'asteria.intro.v1';
-			const introChapters = [
-				[ 1.87, 5.03, 'The Big Bang' ],
-				[ 5.5, 9.3, 'The observable universe' ],
-				[ 9.8, 12.9, 'The cosmic web' ],
-				[ 13.5, 16.9, 'The Milky Way' ],
-				[ 19, 22.2, 'Orion Spur' ],
-				[ 23, 26.8, 'Sol' ]
+			// The Big Bang is timed; every later caption follows the camera's
+			// distance (kly), so each names the level of detail on screen as the
+			// zoom passes through it, whatever the path's pacing.
+			const introChapters = [ [ 1.87, 5.03, 'The Big Bang' ] ];
+			const introScales = [
+				[ 15000000, Infinity, 'The observable universe' ],
+				[ 400000, 15000000, 'The cosmic web' ],
+				[ 1500, 30000, 'The Local Group' ],
+				[ 25, 600, 'The Milky Way' ],
+				[ 0.6, 12, 'Orion Spur' ],
+				[ 0, 0.05, 'Sol' ]
 			];
 
 			function shouldPlayIntro() {
@@ -12005,6 +12009,13 @@
 				const caption = el( 'intro-title' );
 				let opacity = 0;
 
+				// Physical distances are in thousands of light-years. The final leg
+				// follows Sol in the rotating frame used by the star picker.
+				const scale = scaleFactor.value;
+				const far = 2.4 * universeRadius * scale / Math.min( 1, camera.aspect );
+				const progress = introProgress( t );
+				const distance = far * ( systemDistance() / far ) ** progress;
+
 				for ( const [ start, end, text ] of introChapters ) {
 
 					if ( t < start || t > end ) continue;
@@ -12013,13 +12024,18 @@
 
 				}
 
+				// Fade each scale caption in and out over a quarter decade of distance.
+				const decade = Math.log10( Math.max( 1e-9, distance / scale ) );
+				if ( t > 5.5 ) for ( const [ low, high, text ] of introScales ) {
+
+					const lo = Math.log10( Math.max( 1e-9, low ) ), hi = Math.log10( high );
+					if ( decade < lo || decade > hi ) continue;
+					if ( caption.textContent !== text ) caption.textContent = text;
+					opacity = ( low > 0 ? smooth( decade, lo, lo + 0.25 ) : 1 ) * ( high < Infinity ? 1 - smooth( decade, hi - 0.25, hi ) : 1 );
+
+				}
+
 				caption.style.opacity = opacity;
-				// Physical distances are in thousands of light-years. The final leg
-				// follows Sol in the rotating frame used by the star picker.
-				const scale = scaleFactor.value;
-				const far = 2.4 * universeRadius * scale / Math.min( 1, camera.aspect );
-				const progress = introProgress( t );
-				const distance = far * ( systemDistance() / far ) ** progress;
 
 				controls.target.copy( targetPoint() ).multiplyScalar( smooth( t, 14.6, 16.8 ) );
 				camera.position.copy( surveyView ).applyAxisAngle( north, 0.49 * ( 1 - smooth( t, 0, 27 ) ) );

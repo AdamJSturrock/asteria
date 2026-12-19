@@ -587,108 +587,43 @@ function getSuperWebOffset( salt ) {
 
 }
 
+// Smooth value noise in [-1, 1]: hashed lattice values, smoothstep blend.
+function gwNoise( x, y, z, scale, salt ) {
+
+	const fx = x / scale, fy = y / scale, fz = z / scale;
+	const ix = Math.floor( fx ), iy = Math.floor( fy ), iz = Math.floor( fz );
+	let tx = fx - ix, ty = fy - iy, tz = fz - iz;
+	tx = tx * tx * ( 3 - 2 * tx ); ty = ty * ty * ( 3 - 2 * ty ); tz = tz * tz * ( 3 - 2 * tz );
+	let sum = 0;
+	for ( let c = 0; c < 8; c ++ ) {
+
+		const dx = c & 1, dy = ( c >> 1 ) & 1, dz = c >> 2;
+		const h = hash4( ix + dx, iy + dy, iz + dz, salt ) * INV_2P32 * 2 - 1;
+		sum += h * ( dx ? tx : 1 - tx ) * ( dy ? ty : 1 - ty ) * ( dz ? tz : 1 - tz );
+
+	}
+
+	return sum;
+
+}
+
+const GW_SCALE = 7000000;     // feature size of the giant web, kly
+const GW_WIDTH = 0.13;        // strand half-width in noise units (~1 Gly)
+const GW_INV_2W2 = 1 / ( 2 * GW_WIDTH * GW_WIDTH );
+const GW_VOID = 0.2, GW_GAIN = 3.2;
+
 function rawSuperWeb( x, y, z, salt ) {
 
-	const off = getSuperWebOffset( salt );
-	const px = ( SR00 * x + SR01 * y + SR02 * z ) * INV_SW_STEP + off[ 0 ];
-	const py = ( SR10 * x + SR11 * y + SR12 * z ) * INV_SW_STEP + off[ 1 ];
-	const pz = ( SR20 * x + SR21 * y + SR22 * z ) * INV_SW_STEP + off[ 2 ];
-
-	const suMin = Math.ceil( px - 1.57 ), suMax = Math.floor( px + 0.57 );
-	const svMin = Math.ceil( py - 1.57 ), svMax = Math.floor( py + 0.57 );
-	const swMin = Math.ceil( pz - 1.57 ), swMax = Math.floor( pz + 0.57 );
-
-	let W = 0;
-
-	// 1. Odd super-nodes + 4 hashed strands per overlapping BCC unit cube.
-	for ( let u = suMin; u <= suMax; u ++ ) {
-
-		for ( let v = svMin; v <= svMax; v ++ ) {
-
-			for ( let w = swMin; w <= swMax; w ++ ) {
-
-				const oh = hash4( u, v, w, 0x62b4d8f3 ^ salt );
-				const ox = u + 0.5 + ( ( oh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-				const oy = v + 0.5 + ( ( ( oh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-				const oz = w + 0.5 + ( ( ( oh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-
-				const qx = px - ox, qy = py - oy, qz = pz - oz;
-				const od2 = qx * qx + qy * qy + qz * qz;
-				if ( od2 < SW_NODE_R2 ) {
-
-					const un = hash32( oh ^ 0x9e3779b9 ) * INV_2P32;
-					const k = 1 - od2 * SW_INV_NODE_R2;
-					W += ( 0.25 + 1.35 * un * un ) * k * k * k;
-
-				}
-
-				const ch = hash4( u, v, w, 0x73c5e9a5 ^ salt );
-				const setBase = ( ch % 70 ) * 4;
-				for ( let s = 0; s < 4; s ++ ) {
-
-					const c = SW_CORNER_SETS[ setBase + s ];
-					const eu = u + ( c & 1 );
-					const ev = v + ( ( c >>> 1 ) & 1 );
-					const ew = w + ( ( c >>> 2 ) & 1 );
-					const eh = hash4( eu, ev, ew, 0x51a3c7e1 ^ salt );
-					const ex = eu + ( ( eh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-					const ey = ev + ( ( ( eh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-					const ez = ew + ( ( ( eh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-
-					const dx = ex - ox, dy = ey - oy, dz = ez - oz;
-					const len2 = dx * dx + dy * dy + dz * dz;
-					let t = len2 > 1e-12 ? ( qx * dx + qy * dy + qz * dz ) / len2 : 0;
-					if ( t < 0 ) t = 0;
-					else if ( t > 1 ) t = 1;
-					const rx = qx - dx * t, ry = qy - dy * t, rz = qz - dz * t;
-					const d2 = rx * rx + ry * ry + rz * rz;
-					if ( d2 < SW_EDGE_R2 ) {
-
-						const k = 1 - d2 * SW_INV_EDGE_R2;
-						const es = 0.65 + 0.80 * ( ( hash32( ch ^ Math.imul( s + 1, 0x85ebca6b ) ) & 0xffff ) * ( 1 / 65536 ) );
-						W += es * k * k * k;
-
-					}
-
-				}
-
-			}
-
-		}
-
-	}
-
-	// 2. Even super-nodes within SW_NODE_R.
-	const euMin = Math.ceil( px - 0.61 ), euMax = Math.floor( px + 0.61 );
-	const evMin = Math.ceil( py - 0.61 ), evMax = Math.floor( py + 0.61 );
-	const ewMin = Math.ceil( pz - 0.61 ), ewMax = Math.floor( pz + 0.61 );
-	for ( let u = euMin; u <= euMax; u ++ ) {
-
-		for ( let v = evMin; v <= evMax; v ++ ) {
-
-			for ( let w = ewMin; w <= ewMax; w ++ ) {
-
-				const eh = hash4( u, v, w, 0x51a3c7e1 ^ salt );
-				const ex = u + ( ( eh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-				const ey = v + ( ( ( eh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-				const ez = w + ( ( ( eh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-				const rx = px - ex, ry = py - ey, rz = pz - ez;
-				const d2 = rx * rx + ry * ry + rz * rz;
-				if ( d2 < SW_NODE_R2 ) {
-
-					const un = hash32( eh ^ 0x9e3779b9 ) * INV_2P32;
-					const k = 1 - d2 * SW_INV_NODE_R2;
-					W += ( 0.25 + 1.35 * un * un ) * k * k * k;
-
-				}
-
-			}
-
-		}
-
-	}
-
-	return SW_VOID_FLOOR + ( SW_GAIN * W ) / ( 1 + SW_SAT * W );
+	// Giant filaments where two independent smooth fields both cross zero:
+	// a random, non-repeating network (a lattice lines up into stripes when
+	// you look through the whole ball). Each field is value noise on its own
+	// rotated axes, so no grid direction is preferred.
+	const ax = SR00 * x + SR01 * y + SR02 * z, ay = SR10 * x + SR11 * y + SR12 * z, az = SR20 * x + SR21 * y + SR22 * z;
+	const bx = SR00 * x + SR10 * y + SR20 * z, by = SR01 * x + SR11 * y + SR21 * z, bz = SR02 * x + SR12 * y + SR22 * z;
+	const n1 = gwNoise( ax, ay, az, GW_SCALE, ( salt ^ 0x2b7e1516 ) | 0 );
+	const n2 = gwNoise( bx, by, bz, GW_SCALE, ( salt ^ 0x28aed2a6 ) | 0 );
+	const strand = Math.exp( - ( n1 * n1 + n2 * n2 ) * GW_INV_2W2 );
+	return GW_VOID + GW_GAIN * strand;
 
 }
 
@@ -742,165 +677,11 @@ function superWebMod( x, y, z, salt ) {
 
 }
 
-// Fast 4-point tetrahedral cube average of largeScaleMod * superWebMod over a
-// 700 Mly cell, evaluating the super-web lattice once for all 4 quadrature points.
+// A cell's density from one sample at its centre: the giant web's strands
+// are about a billion light-years wide, so a 700 Mly cell is close to flat.
 function cellDensityMod( cx, cy, cz, salt ) {
 
-	const off = getSuperWebOffset( salt );
-	const pcx = ( SR00 * cx + SR01 * cy + SR02 * cz ) * INV_SW_STEP + off[ 0 ];
-	const pcy = ( SR10 * cx + SR11 * cy + SR12 * cz ) * INV_SW_STEP + off[ 1 ];
-	const pcz = ( SR20 * cx + SR21 * cy + SR22 * cz ) * INV_SW_STEP + off[ 2 ];
-
-	const tc = SW_TET.coords;
-	const p0x = pcx + tc[ 0 ], p0y = pcy + tc[ 1 ], p0z = pcz + tc[ 2 ];
-	const p1x = pcx + tc[ 3 ], p1y = pcy + tc[ 4 ], p1z = pcz + tc[ 5 ];
-	const p2x = pcx + tc[ 6 ], p2y = pcy + tc[ 7 ], p2z = pcz + tc[ 8 ];
-	const p3x = pcx + tc[ 9 ], p3y = pcy + tc[ 10 ], p3z = pcz + tc[ 11 ];
-
-	const pad = SW_TET.maxAbs;
-	const suMin = Math.ceil( pcx - 1.57 - pad ), suMax = Math.floor( pcx + 0.57 + pad );
-	const svMin = Math.ceil( pcy - 1.57 - pad ), svMax = Math.floor( pcy + 0.57 + pad );
-	const swMin = Math.ceil( pcz - 1.57 - pad ), swMax = Math.floor( pcz + 0.57 + pad );
-
-	let w0 = 0, w1 = 0, w2 = 0, w3 = 0;
-
-	for ( let u = suMin; u <= suMax; u ++ ) {
-
-		for ( let v = svMin; v <= svMax; v ++ ) {
-
-			for ( let w = swMin; w <= swMax; w ++ ) {
-
-				const oh = hash4( u, v, w, 0x62b4d8f3 ^ salt );
-				const ox = u + 0.5 + ( ( oh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-				const oy = v + 0.5 + ( ( ( oh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-				const oz = w + 0.5 + ( ( ( oh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-
-				const q0x = p0x - ox, q0y = p0y - oy, q0z = p0z - oz;
-				const q1x = p1x - ox, q1y = p1y - oy, q1z = p1z - oz;
-				const q2x = p2x - ox, q2y = p2y - oy, q2z = p2z - oz;
-				const q3x = p3x - ox, q3y = p3y - oy, q3z = p3z - oz;
-
-				const od0 = q0x * q0x + q0y * q0y + q0z * q0z;
-				const od1 = q1x * q1x + q1y * q1y + q1z * q1z;
-				const od2 = q2x * q2x + q2y * q2y + q2z * q2z;
-				const od3 = q3x * q3x + q3y * q3y + q3z * q3z;
-				if ( od0 < SW_NODE_R2 || od1 < SW_NODE_R2 || od2 < SW_NODE_R2 || od3 < SW_NODE_R2 ) {
-
-					const un = hash32( oh ^ 0x9e3779b9 ) * INV_2P32;
-					const nw = 0.25 + 1.35 * un * un;
-					if ( od0 < SW_NODE_R2 ) { const k = 1 - od0 * SW_INV_NODE_R2; w0 += nw * k * k * k; }
-					if ( od1 < SW_NODE_R2 ) { const k = 1 - od1 * SW_INV_NODE_R2; w1 += nw * k * k * k; }
-					if ( od2 < SW_NODE_R2 ) { const k = 1 - od2 * SW_INV_NODE_R2; w2 += nw * k * k * k; }
-					if ( od3 < SW_NODE_R2 ) { const k = 1 - od3 * SW_INV_NODE_R2; w3 += nw * k * k * k; }
-
-				}
-
-				const ch = hash4( u, v, w, 0x73c5e9a5 ^ salt );
-				const setBase = ( ch % 70 ) * 4;
-				for ( let s = 0; s < 4; s ++ ) {
-
-					const c = SW_CORNER_SETS[ setBase + s ];
-					const eu = u + ( c & 1 );
-					const ev = v + ( ( c >>> 1 ) & 1 );
-					const ew = w + ( ( c >>> 2 ) & 1 );
-					const eh = hash4( eu, ev, ew, 0x51a3c7e1 ^ salt );
-					const ex = eu + ( ( eh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-					const ey = ev + ( ( ( eh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-					const ez = ew + ( ( ( eh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-
-					const dx = ex - ox, dy = ey - oy, dz = ez - oz;
-					const len2 = dx * dx + dy * dy + dz * dz;
-					const invLen2 = len2 > 1e-12 ? 1 / len2 : 0;
-
-					let t0 = ( q0x * dx + q0y * dy + q0z * dz ) * invLen2;
-					if ( t0 < 0 ) t0 = 0; else if ( t0 > 1 ) t0 = 1;
-					const r0x = q0x - dx * t0, r0y = q0y - dy * t0, r0z = q0z - dz * t0;
-					const d0 = r0x * r0x + r0y * r0y + r0z * r0z;
-
-					let t1 = ( q1x * dx + q1y * dy + q1z * dz ) * invLen2;
-					if ( t1 < 0 ) t1 = 0; else if ( t1 > 1 ) t1 = 1;
-					const r1x = q1x - dx * t1, r1y = q1y - dy * t1, r1z = q1z - dz * t1;
-					const d1 = r1x * r1x + r1y * r1y + r1z * r1z;
-
-					let t2 = ( q2x * dx + q2y * dy + q2z * dz ) * invLen2;
-					if ( t2 < 0 ) t2 = 0; else if ( t2 > 1 ) t2 = 1;
-					const r2x = q2x - dx * t2, r2y = q2y - dy * t2, r2z = q2z - dz * t2;
-					const d2 = r2x * r2x + r2y * r2y + r2z * r2z;
-
-					let t3 = ( q3x * dx + q3y * dy + q3z * dz ) * invLen2;
-					if ( t3 < 0 ) t3 = 0; else if ( t3 > 1 ) t3 = 1;
-					const r3x = q3x - dx * t3, r3y = q3y - dy * t3, r3z = q3z - dz * t3;
-					const d3 = r3x * r3x + r3y * r3y + r3z * r3z;
-
-					if ( d0 < SW_EDGE_R2 || d1 < SW_EDGE_R2 || d2 < SW_EDGE_R2 || d3 < SW_EDGE_R2 ) {
-
-						const es = 0.65 + 0.80 * ( ( hash32( ch ^ Math.imul( s + 1, 0x85ebca6b ) ) & 0xffff ) * ( 1 / 65536 ) );
-						if ( d0 < SW_EDGE_R2 ) { const k = 1 - d0 * SW_INV_EDGE_R2; w0 += es * k * k * k; }
-						if ( d1 < SW_EDGE_R2 ) { const k = 1 - d1 * SW_INV_EDGE_R2; w1 += es * k * k * k; }
-						if ( d2 < SW_EDGE_R2 ) { const k = 1 - d2 * SW_INV_EDGE_R2; w2 += es * k * k * k; }
-						if ( d3 < SW_EDGE_R2 ) { const k = 1 - d3 * SW_INV_EDGE_R2; w3 += es * k * k * k; }
-
-					}
-
-				}
-
-			}
-
-		}
-
-	}
-
-	const euMin = Math.ceil( pcx - 0.61 - pad ), euMax = Math.floor( pcx + 0.61 + pad );
-	const evMin = Math.ceil( pcy - 0.61 - pad ), evMax = Math.floor( pcy + 0.61 + pad );
-	const ewMin = Math.ceil( pcz - 0.61 - pad ), ewMax = Math.floor( pcz + 0.61 + pad );
-	for ( let u = euMin; u <= euMax; u ++ ) {
-
-		for ( let v = evMin; v <= evMax; v ++ ) {
-
-			for ( let w = ewMin; w <= ewMax; w ++ ) {
-
-				const eh = hash4( u, v, w, 0x51a3c7e1 ^ salt );
-				const ex = u + ( ( eh & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-				const ey = v + ( ( ( eh >>> 10 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-				const ez = w + ( ( ( eh >>> 20 ) & 0x3ff ) * ( 2 / 1023 ) - 1 ) * SW_JITTER;
-
-				let rx = p0x - ex, ry = p0y - ey, rz = p0z - ez;
-				const d0 = rx * rx + ry * ry + rz * rz;
-				rx = p1x - ex; ry = p1y - ey; rz = p1z - ez;
-				const d1 = rx * rx + ry * ry + rz * rz;
-				rx = p2x - ex; ry = p2y - ey; rz = p2z - ez;
-				const d2 = rx * rx + ry * ry + rz * rz;
-				rx = p3x - ex; ry = p3y - ey; rz = p3z - ez;
-				const d3 = rx * rx + ry * ry + rz * rz;
-
-				if ( d0 < SW_NODE_R2 || d1 < SW_NODE_R2 || d2 < SW_NODE_R2 || d3 < SW_NODE_R2 ) {
-
-					const un = hash32( eh ^ 0x9e3779b9 ) * INV_2P32;
-					const nw = 0.25 + 1.35 * un * un;
-					if ( d0 < SW_NODE_R2 ) { const k = 1 - d0 * SW_INV_NODE_R2; w0 += nw * k * k * k; }
-					if ( d1 < SW_NODE_R2 ) { const k = 1 - d1 * SW_INV_NODE_R2; w1 += nw * k * k * k; }
-					if ( d2 < SW_NODE_R2 ) { const k = 1 - d2 * SW_INV_NODE_R2; w2 += nw * k * k * k; }
-					if ( d3 < SW_NODE_R2 ) { const k = 1 - d3 * SW_INV_NODE_R2; w3 += nw * k * k * k; }
-
-				}
-
-			}
-
-		}
-
-	}
-
-	const s0 = SW_VOID_FLOOR + ( SW_GAIN * w0 ) / ( 1 + SW_SAT * w0 );
-	const s1 = SW_VOID_FLOOR + ( SW_GAIN * w1 ) / ( 1 + SW_SAT * w1 );
-	const s2 = SW_VOID_FLOOR + ( SW_GAIN * w2 ) / ( 1 + SW_SAT * w2 );
-	const s3 = SW_VOID_FLOOR + ( SW_GAIN * w3 ) / ( 1 + SW_SAT * w3 );
-
-	const l0 = largeScaleMod( cx + TET_OFF, cy + TET_OFF, cz + TET_OFF, salt );
-	const l1 = largeScaleMod( cx + TET_OFF, cy - TET_OFF, cz - TET_OFF, salt );
-	const l2 = largeScaleMod( cx - TET_OFF, cy + TET_OFF, cz - TET_OFF, salt );
-	const l3 = largeScaleMod( cx - TET_OFF, cy - TET_OFF, cz + TET_OFF, salt );
-
-	return 0.25 * ( l0 * s0 + l1 * s1 + l2 * s2 + l3 * s3 ) / superWebMean( salt );
+	return largeScaleMod( cx, cy, cz, salt ) * rawSuperWeb( cx, cy, cz, salt ) / superWebMean( salt );
 
 }
 

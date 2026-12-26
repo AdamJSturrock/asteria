@@ -17,6 +17,8 @@ Open the local address printed in the terminal. Each fresh visit suggests a diff
 
 In **Galaxy settings**, adjust **Core bulge** to round out the centre and **Arm warp** (or **Disc warp** in irregular galaxies) to bend the outer disc. Set both to zero for a flat profile. **Copy link** saves the shape with your visit.
 
+[Visit a stellar nursery](https://adamjsturrock.github.io/asteria/?seed=Asteria&nursery=0). Drag to orbit the cloud or fly through its red filaments. Switch on **Near-infrared vision** in **Galaxy settings** to see stars behind the dust. Change `nursery=0` to `nursery=1` to visit the next region in the same galaxy.
+
 Open **Timeline** to run the universe from the Big Bang to 150 billion years. **Log scale** gives each tenfold age the same length. In the **Cosmic web** and **Universe** views, **Horizons** marks the Hubble radius and the event horizon, the furthest that light leaving now can ever travel. Add `?age=100` to open at 100 billion years.
 
 **Distant galaxies** in **Galaxy settings** sets how they look from inside a galaxy. *Stylised* keeps the web as a soft glow. *Realistic* dims each galaxy by the light that reaches you. **Realistic light** in the toolbar switches between them.

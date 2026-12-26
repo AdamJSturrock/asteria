@@ -1,6 +1,7 @@
 // Volumetric 3D galactic nebulae (H-II nurseries, reflection clouds, supernova
 // remnants, planetary nebulae) and close-up Class I Protostar cradles
 // (flared protoplanetary disc, L1527 hourglass cavities, bipolar Herbig-Haro jets).
+import { createNurseries } from './AsteriaNursery.js';
 import * as THREE from 'three/webgpu';
 import {
 	Fn, attribute, cos, float, length, mix, normalView, positionGeometry,
@@ -196,7 +197,7 @@ export function createGalacticNebulae( { scene, noiseMap, infrared, epochLight, 
 		const colour = mix( baseCol, irCol, infrared );
 
 		const glow = colour.mul( density ).add( vec3( 1.0, 0.85, 0.62 ).mul( birthSpark ) );
-		return glow.mul( edgeMask ).mul( sliceFade ).mul( meta.z ).mul( uVisibility ).mul( epochLight ).mul( homeFade );
+		return glow.mul( meta.w ).mul( edgeMask ).mul( sliceFade ).mul( meta.z ).mul( uVisibility ).mul( epochLight ).mul( homeFade );
 
 	} )();
 
@@ -207,6 +208,11 @@ export function createGalacticNebulae( { scene, noiseMap, infrared, epochLight, 
 	mesh.renderOrder = 1.2;
 	mesh.instanceMatrix.setUsage( THREE.DynamicDrawUsage );
 	group.add( mesh );
+	const nurseries = createNurseries( {
+		noiseMap, random: seededRandom( 0x44c6921c ), capacity: MAX_NEBULAE,
+		infrared, visibility: uVisibility.mul( epochLight ).mul( homeFade )
+	} );
+	group.add( nurseries.mesh );
 
 	let specs = [];
 	const matrix = new THREE.Matrix4();
@@ -295,6 +301,7 @@ export function createGalacticNebulae( { scene, noiseMap, infrared, epochLight, 
 				: ( 0.13 + rng() * 0.08 );
 
 			specs.push( {
+				matrix: new THREE.Matrix4(),
 				rx: Math.cos( theta ) * r,
 				ry: y,
 				rz: Math.sin( theta ) * r,
@@ -323,30 +330,69 @@ export function createGalacticNebulae( { scene, noiseMap, infrared, epochLight, 
 
 	}
 
-	function update( { time, orbitAngleAt, warpAt, depthRatio = 1, visibility = 1 } ) {
+	function place( s, time, orbitAngleAt, warpAt, depthRatio ) {
+
+		const a = orbitAngleAt ? orbitAngleAt( time, s.r ) : 0;
+		const ca = Math.cos( a ), sa = Math.sin( a );
+		const wx = ca * s.rx + sa * s.rz;
+		const wz = ca * s.rz - sa * s.rx;
+		const wy = s.ry * depthRatio + ( warpAt ? warpAt( s.rx, s.rz, s.r ) : 0 );
+		pos.set( wx, wy, wz );
+		euler.set( s.rotX, s.rotY + a, s.rotZ );
+		quat.setFromEuler( euler );
+		scale.set( s.sx, s.sy, s.sz );
+		matrix.compose( pos, quat, scale );
+
+	}
+
+	// Number only the H II regions, in stable generation order. Derive the
+	// viewing axis from the same moving ellipsoid used by the renderer.
+	function nurseryView( index, { time, orbitAngleAt, warpAt, depthRatio = 1 } ) {
+
+		const s = specs.filter( spec => spec.kind === 0 )[ index ];
+		if ( ! s ) return null;
+		place( s, time, orbitAngleAt, warpAt, depthRatio );
+		const target = new THREE.Vector3().setFromMatrixPosition( matrix );
+		const eye = new THREE.Vector3( 0, 0, 1.25 ).applyMatrix4( matrix );
+		return { target, eye };
+
+	}
+
+	function update( { time, orbitAngleAt, warpAt, depthRatio = 1, visibility = 1, cameraPosition, quality = 1 } ) {
 
 		uTime.value = time;
 		uVisibility.value = visibility;
 		mesh.visible = visibility > 0.005 && specs.length > 0;
-		if ( ! mesh.visible ) return;
+		if ( ! mesh.visible ) {
+
+			nurseries.mesh.visible = false;
+			return;
+
+		}
+		let changed = false;
 
 		for ( let i = 0; i < specs.length; i ++ ) {
 
 			const s = specs[ i ];
-			const a = orbitAngleAt ? orbitAngleAt( time, s.r ) : 0;
-			const ca = Math.cos( a ), sa = Math.sin( a );
-			const wx = ca * s.rx + sa * s.rz;
-			const wz = ca * s.rz - sa * s.rx;
-			const wy = s.ry * depthRatio + ( warpAt ? warpAt( s.rx, s.rz, s.r ) : 0 );
-			pos.set( wx, wy, wz );
-			euler.set( s.rotX, s.rotY + a, s.rotZ );
-			quat.setFromEuler( euler );
-			scale.set( s.sx, s.sy, s.sz );
-			matrix.compose( pos, quat, scale );
+			place( s, time, orbitAngleAt, warpAt, depthRatio );
 			mesh.setMatrixAt( i, matrix );
+			if ( s.kind === 0 ) {
+
+				const volume = cameraPosition ? nurseries.include( s, matrix, cameraPosition ) : 0;
+				const sheets = Math.fround( 1 - volume );
+				if ( aMeta.getW( i ) !== sheets ) {
+
+					aMeta.setW( i, sheets );
+					changed = true;
+
+				}
+
+			}
 
 		}
 
+		if ( changed ) aMeta.needsUpdate = true;
+		nurseries.update( cameraPosition, quality );
 		mesh.instanceMatrix.needsUpdate = true;
 
 	}
@@ -354,12 +400,14 @@ export function createGalacticNebulae( { scene, noiseMap, infrared, epochLight, 
 	function dispose() {
 
 		group.removeFromParent();
+		nurseries.dispose();
+		mesh.dispose();
 		geometry.dispose();
 		material.dispose();
 
 	}
 
-	return { group, mesh, configure, update, dispose };
+	return { group, mesh, configure, nurseryView, update, dispose };
 
 }
 

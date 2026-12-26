@@ -1560,6 +1560,15 @@
 
 			}
 
+			// Keep malformed links on the normal launch path. Other destinations
+			// and navigation modes take precedence over a nursery viewpoint.
+			const nursery = query.get( 'nursery' );
+			if ( ! /^(0|[1-9][0-9]?)$/.test( nursery ) || Number( nursery ) >= 52 ||
+				[ 'visit', 'system', 'here', 'horizon', 'objects', 'intro', 'web', 'universe', 'zoom', 'fly', 'compare', 'cinematic', 'scale' ].some( key => query.has( key ) ) ) {
+
+				query.delete( 'nursery' );
+
+			}
 			const launch = Array.from( query.keys() ).every( k => k === 'seed' || universeKeys.includes( k ) || ( k === 'view' && query.get( 'view' ) === 'auto' ) );
 			const soundtrack = createSoundtrack( launch );
 			if ( launch ) {
@@ -11822,6 +11831,7 @@
 				const hasNucleus = !! currentStats.mass && ! outside && auto && epochLight.value > 0;
 				updateNucleus( hasNucleus && dustOn, distanceToCore, dustAmount.value * 0.7 );
 				galacticNebulae.update( {
+					cameraPosition: camera.position, quality,
 					time: seconds,
 					orbitAngleAt: orbitAngle,
 					warpAt,
@@ -12714,6 +12724,23 @@
 
 				}
 
+				if ( mode === 'auto' && query.has( 'nursery' ) ) {
+
+					const view = galacticNebulae.nurseryView( Number( nursery ), {
+						time: seconds, orbitAngleAt: orbitAngle, warpAt, depthRatio: depthRatio.value
+					} );
+					if ( view ) {
+
+						controls.target.copy( view.target );
+						camera.position.copy( view.eye );
+						camera.lookAt( view.target );
+						controls.update();
+						frozen = true;
+
+					}
+					query.delete( 'nursery' );
+
+				}
 				if ( query.has( 'here' ) ) showSol();
 				restoreVisit();
 				if ( query.has( 'system' ) ) {
